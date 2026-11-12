@@ -390,10 +390,20 @@ namespace CajaGigaTech
 
         static string Safe(string s) { return Regex.Replace(s ?? "x", @"[^\w\-]+", "_"); }
 
+        static int CountFiles(string dir) { try { return Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Count(); } catch { return 0; } }
+
+        public static bool Run(List<Leftover> items, string progName, Action<string> log, out string backupDir) { return Run(items, progName, log, null, out backupDir); }
+
         // Borra lo marcado. Devuelve true si algo quedó bloqueado y se borrará al reiniciar.
-        public static bool Run(List<Leftover> items, string progName, Action<string> log, out string backupDir)
+        // progress(hechos, total, elemento actual) permite enseñar una barra de progreso; log recibe una línea por CADA archivo, clave o servicio.
+        public static bool Run(List<Leftover> items, string progName, Action<string> log, Action<int, int, string> progress, out string backupDir)
         {
             bool reboot = false; backupDir = null;
+            // cuántas cosas hay que borrar (para el porcentaje): cada archivo suelto, cada archivo dentro de las carpetas, cada clave, valor y servicio
+            int total = 0, done = 0;
+            if (progress != null) progress(0, 0, "Contando lo que hay que borrar…");
+            foreach (var l in items) total += l.Kind == LeftKind.Dir ? CountFiles(l.Path) + 1 : 1;
+            Action<string> step = delegate (string what) { done++; if (progress != null) progress(done, total, what); };
             // 1) copia de seguridad de las claves de registro que se van a tocar
             var keys = items.Where(l => l.Kind == LeftKind.RegKey || l.Kind == LeftKind.RegValue).Select(l => l.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (keys.Count > 0)
@@ -411,55 +421,65 @@ namespace CajaGigaTech
             // 2) servicios (primero, para que suelten sus archivos)
             foreach (var l in items.Where(x => x.Kind == LeftKind.Service))
             {
+                step("Servicio: " + l.Path);
                 Sys.Run("sc.exe", "stop \"" + l.Path + "\"", null, 20000, false); Thread.Sleep(700);
                 int rc = Sys.Run("sc.exe", "delete \"" + l.Path + "\"", null, 20000, false);
                 log((rc == 0 ? "✔ Servicio eliminado: " : "✖ No se pudo eliminar el servicio: ") + l.Path);
             }
-            // 3) archivos y carpetas
+            // 3) archivos y carpetas: cada archivo se borra y se anota uno por uno (así se ve qué se está quitando)
             foreach (var l in items.Where(x => x.Kind == LeftKind.File))
             {
+                step(l.Path);
                 try { ClearAttr(l.Path); File.Delete(l.Path); log("✔ " + l.Path); }
                 catch { if (MoveFileEx(l.Path, null, DelayUntilReboot)) { reboot = true; log("⏳ En uso, se borrará al reiniciar: " + l.Path); } else log("✖ No se pudo borrar: " + l.Path); }
             }
             foreach (var l in items.Where(x => x.Kind == LeftKind.Dir))
             {
-                bool rb; bool ok = DeleteDir(l.Path, out rb);
-                if (ok) log("✔ " + l.Path); else if (rb) { reboot = true; log("⏳ Algunos archivos están en uso; se borrarán al reiniciar: " + l.Path); } else log("✖ No se pudo borrar: " + l.Path);
+                log("▶ Carpeta: " + l.Path);
+                bool rb; bool ok = DeleteDir(l.Path, log, step, out rb);
+                if (ok) log("✔ Carpeta eliminada: " + l.Path); else if (rb) { reboot = true; log("⏳ Algunos archivos están en uso; se borrarán al reiniciar: " + l.Path); } else log("✖ No se pudo borrar del todo: " + l.Path);
             }
             // 4) registro
             foreach (var l in items.Where(x => x.Kind == LeftKind.RegKey))
             {
+                step(l.Path);
                 try
                 {
                     int i = l.Path.IndexOf('\\'); var hive = l.Path.Substring(0, i).Equals("HKLM", StringComparison.OrdinalIgnoreCase) ? RegistryHive.LocalMachine : RegistryHive.CurrentUser;
                     string sub = l.Path.Substring(i + 1);
                     using (var b = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64)) b.DeleteSubKeyTree(sub, false);
-                    log("✔ " + l.Path);
+                    log("✔ Clave de registro: " + l.Path);
                 }
                 catch (Exception ex) { log("✖ " + l.Path + ": " + ex.Message); }
             }
             foreach (var l in items.Where(x => x.Kind == LeftKind.RegValue))
             {
-                try { using (var k = LeftoverScanner.OpenKey(l.Path, true)) if (k != null) k.DeleteValue(l.ValueName, false); log("✔ " + l.Show); }
+                step(l.Show);
+                try { using (var k = LeftoverScanner.OpenKey(l.Path, true)) if (k != null) k.DeleteValue(l.ValueName, false); log("✔ Valor de registro: " + l.Show); }
                 catch (Exception ex) { log("✖ " + l.Show + ": " + ex.Message); }
             }
             return reboot;
         }
-
         static void ClearAttr(string p) { try { File.SetAttributes(p, FileAttributes.Normal); } catch { } }
 
         // Borra una carpeta entera. Si algo está en uso, lo programa para el próximo reinicio (rb = true) y devuelve false.
-        static bool DeleteDir(string dir, out bool rb)
+        static bool DeleteDir(string dir, Action<string> log, Action<string> step, out bool rb)
         {
             rb = false;
-            try { if (!Directory.Exists(dir)) return true; Directory.Delete(dir, true); return true; } catch { }
+            if (!Directory.Exists(dir)) return true;
             var left = new List<string>();
             try
             {
-                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
-                    try { ClearAttr(f); File.Delete(f); } catch { left.Add(f); }
+                // archivo por archivo (en vez de borrar la carpeta de golpe) para poder enseñar cuál se está quitando y llevar la cuenta
+                foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).ToList())
+                {
+                    step(f);
+                    try { ClearAttr(f); File.Delete(f); log("  ✔ " + f); }
+                    catch { left.Add(f); log("  ⏳ en uso: " + f); }
+                }
                 var dirs = Directory.GetDirectories(dir, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length).ToList(); dirs.Add(dir);
-                foreach (string d in dirs) try { Directory.Delete(d, false); } catch { left.Add(d); }
+                foreach (string d in dirs) { try { Directory.Delete(d, false); } catch { left.Add(d); } }
+                step(dir);
             }
             catch { }
             if (!Directory.Exists(dir)) return true;
@@ -468,12 +488,11 @@ namespace CajaGigaTech
             return false;
         }
     }
-
     // ============================================================ DESINSTALAR PROGRAMAS (lista + asistente)
     class UninstallForm : ToolBase
     {
         ListView lv; TextBox filter; ComboBox cCat; Label st; List<ProgInfo> all = new List<ProgInfo>(); int sortCol = 0; bool desc, busy;
-        Button bU, bQ, bF, bE, bX, bR;
+        Button bU, bQ, bF, bE, bX, bR; PBar wiz;
 
         public UninstallForm() : base("Desinstalar programas", "Desinstala y limpia los restos que deja cada programa: carpetas, accesos directos y registro", 980, 620)
         {
@@ -492,7 +511,8 @@ namespace CajaGigaTech
             bar.Controls.AddRange(new Control[] { bU, bQ, bF, bE, bX, bR, st });
             Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bR, bX, bE, bF, bQ, bU }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } };
             bar.Resize += delegate { place(); };
-            Compose(host, bar, top); place();
+            wiz = new PBar(Sc) { Visible = false };
+            Compose(host, bar, wiz, top); place();
             var tt = new ToolTip();
             tt.SetToolTip(bU, "Ejecuta el desinstalador del programa y luego busca los restos que deje para que elijas qué borrar");
             tt.SetToolTip(bQ, "Igual, pero sin ventanas del desinstalador (si el programa lo permite)");
@@ -594,7 +614,8 @@ namespace CajaGigaTech
         // ese programa y se avisa al final, para no proponer borrar algo cuya desinstalación el usuario canceló.
         void Wizard(List<ProgInfo> progs, bool quiet, bool force)
         {
-            SetBusy(true); bool batch = progs.Count > 1;
+            SetBusy(true); bool batch = progs.Count > 1; wiz.Visible = true; wiz.Active = true; wiz.Set(-1, "Preparando…", "");
+            Action<int, string> stage = delegate (int pct, string text) { UI(delegate { wiz.Set(pct, text, batch ? "" : ""); st.Text = text; }); Brand.Percent(this, pct); Brand.Status(this, text); };
             var th = Brand.Work(this, delegate ()
             {
                 var found = new List<Leftover>(); var skipped = new List<string>(); bool skipAll = false; int n = 0;
@@ -602,16 +623,16 @@ namespace CajaGigaTech
                 {
                     foreach (var p in progs)
                     {
-                        n++; string tag = batch ? " (" + n + " de " + progs.Count + ")" : "";
+                        n++; string tag = batch ? " (" + n + " de " + progs.Count + ")" : ""; int basePct = batch ? (n - 1) * 100 / progs.Count : -1;
                         LeftoverScanner.Prepare(p);                                                 // se anota la carpeta de instalación mientras todo existe
                         if (!force)
                         {
                             string silent = quiet ? ProgCore.Command(p, true) : null; string cmd = silent ?? ProgCore.Command(p, false);
                             if (cmd == null) { skipped.Add(p.Name + " (sin desinstalador)"); continue; }
-                            UI(delegate { st.Text = "Desinstalando " + p.Name + tag + "…"; });
+                            stage(basePct, "Desinstalando " + p.Name + tag + "  (usa la ventana del desinstalador)");
                             try { var ps = Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"") { UseShellExecute = false, CreateNoWindow = silent != null }); ps.WaitForExit(30 * 60 * 1000); } catch { }
                             // algunos desinstaladores se relanzan y terminan antes de acabar: se espera a que su entrada desaparezca
-                            for (int i = 0; i < 30; i++) { using (var k = LeftoverScanner.OpenKey(p.RegPath, false)) if (k == null) break; Thread.Sleep(1000); }
+                            for (int i = 0; i < 30; i++) { using (var k = LeftoverScanner.OpenKey(p.RegPath, false)) if (k == null) break; stage(basePct, "Esperando a que termine el desinstalador de " + p.Name + "… " + (i + 1) + " s"); Thread.Sleep(1000); }
                             bool stillThere; using (var k = LeftoverScanner.OpenKey(p.RegPath, false)) stillThere = k != null;
                             if (batch) { if (stillThere) { skipped.Add(p.Name + " (sigue instalado: se canceló o falló)"); continue; } }
                             else
@@ -623,14 +644,14 @@ namespace CajaGigaTech
                                 if (!go) { skipAll = true; continue; }
                             }
                         }
-                        UI(delegate { st.Text = "Buscando restos de " + p.Name + tag + "…"; });
+                        stage(batch ? basePct + 50 / progs.Count : -1, "Buscando restos de " + p.Name + tag + ": carpetas, accesos directos y registro…");
                         found.AddRange(LeftoverScanner.Scan(p, null));
                     }
                 }
                 catch (Exception ex) { UI(delegate { MessageBox.Show(this, "Error: " + ex.Message, "Desinstalar"); }); }
                 UI(delegate
                 {
-                    SetBusy(false);
+                    SetBusy(false); wiz.Active = false; wiz.Visible = false;
                     if (skipped.Count > 0) MessageBox.Show(this, "No se buscaron restos de estos programas:\n\n" + string.Join("\n", skipped.Take(15).Select(s => "  • " + s).ToArray()), "Programas omitidos", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     if (!skipAll)
                     {
@@ -648,8 +669,11 @@ namespace CajaGigaTech
     // ---------------------------------------------------- ventana de revision de restos
     class LeftoversDialog : ToolBase
     {
-        ListView lv; Label info; RichTextBox log; Button bSure, bAll, bNone, bDel, bClose; string label; bool busy; bool updating, multi;
+        ListView lv; Label info, cur; RichTextBox log; Panel logHost; PBar pb; Button bSure, bAll, bNone, bDel, bClose; string label; bool busy; bool updating, multi;
         public bool Removed;
+        // borrado en vivo: el hilo de trabajo anota líneas y progreso; un temporizador los pinta por tandas (así miles de archivos no bloquean la ventana)
+        readonly System.Collections.Concurrent.ConcurrentQueue<string> q = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        volatile int pDone, pTotal; volatile string pCur = ""; System.Windows.Forms.Timer flush; Stopwatch swRemove;
 
         // label = nombre del programa, o «N programas» cuando es una limpieza en masa (entonces se añade la columna «Programa»)
         public LeftoversDialog(string label, List<Leftover> items, bool multi) : base("Restos de " + label, multi ? "Revisa lo que dejaron los programas y borra solo lo que quieras" : "Revisa lo que dejó el programa y borra solo lo que quieras", 1060, 660)
@@ -669,15 +693,19 @@ namespace CajaGigaTech
                 lv.Items.Add(it);
             }
             var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), 0, Sc(12), Sc(4)) }; host.Controls.Add(lv);
-            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Brand.Panel, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
-            var logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(120), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(4)) }; logHost.Controls.Add(log);
+            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 8.5f), WordWrap = false };
+            var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
+            logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(240), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(6)), BackColor = Brand.Bg, Visible = false }; logHost.Controls.Add(logFrame);      // el registro en vivo aparece al borrar
+            pb = new PBar(Sc) { Visible = false };
+            cur = new Label { Dock = DockStyle.Top, Height = Sc(22), Visible = false, AutoEllipsis = true, Font = new Font("Consolas", 8.5f), ForeColor = Color.FromArgb(70, 78, 72), Padding = new Padding(Sc(16), Sc(2), Sc(16), 0), BackColor = Brand.Bg };
+            flush = new System.Windows.Forms.Timer { Interval = 100 }; flush.Tick += delegate { Flush(); };
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
             bSure = Btn("Marcar las seguras", false, 140); bAll = Btn("Marcar todo", false, 100); bNone = Btn("Desmarcar todo", false, 120); bDel = Btn("Eliminar lo marcado", true, 160); bClose = Btn("Cerrar", false, 90);
             bar.Controls.AddRange(new Control[] { bSure, bAll, bNone, bDel, bClose });
             bSure.Location = new Point(Sc(12), Sc(8)); bAll.Location = new Point(Sc(160), Sc(8)); bNone.Location = new Point(Sc(268), Sc(8));
             Action place = delegate { bClose.Location = new Point(bar.ClientSize.Width - Sc(12) - bClose.Width, Sc(8)); bDel.Location = new Point(bClose.Left - Sc(8) - bDel.Width, Sc(8)); };
             bar.Resize += delegate { place(); };
-            Compose(host, logHost, bar, info); place();
+            Compose(host, logHost, bar, cur, pb, info); place();
             bSure.Click += delegate { Mark(delegate (Leftover l) { return l.Sure; }); };
             bAll.Click += delegate { Mark(delegate (Leftover l) { return true; }); };
             bNone.Click += delegate { Mark(delegate (Leftover l) { return false; }); };
@@ -701,7 +729,23 @@ namespace CajaGigaTech
             bDel.Enabled = n > 0 && !busy;
         }
 
-        void L(string s) { UI(delegate { log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); }); }
+        void L(string s) { q.Enqueue(s); }
+
+        // pinta por tandas lo que el hilo de borrado va anotando, y mueve la barra con el porcentaje real
+        void Flush()
+        {
+            var sb = new StringBuilder(); string s; int n = 0;
+            while (n < 500 && q.TryDequeue(out s)) { sb.AppendLine(s); n++; }
+            if (n > 0)
+            {
+                log.AppendText(sb.ToString());
+                if (log.TextLength > 600000) { log.Select(0, 300000); log.SelectedText = ""; }         // no crece sin límite
+                log.SelectionStart = log.TextLength; log.ScrollToCaret();
+            }
+            int d = pDone, t = pTotal; int pct = t > 0 ? (int)(Math.Min(d, t) * 100L / t) : -1;
+            pb.Set(pct, t > 0 ? "Borrando " + d.ToString("N0") + " de " + t.ToString("N0") + " elementos" : "Preparando…", swRemove != null ? swRemove.Elapsed.ToString(@"mm\:ss") : "");
+            cur.Text = "  " + pCur; Brand.Percent(this, pct); Brand.Status(this, "Borrando restos");
+        }
 
         void DoRemove()
         {
@@ -719,14 +763,17 @@ namespace CajaGigaTech
                     foreach (var r in run) { try { Process.GetProcessById(r.Key).Kill(); } catch { } }
                 Thread.Sleep(800);
             }
-            busy = true; bDel.Enabled = bSure.Enabled = bAll.Enabled = bNone.Enabled = false; log.Clear(); L("Eliminando " + chosen.Count + " elementos…");
+            busy = true; bDel.Enabled = bSure.Enabled = bAll.Enabled = bNone.Enabled = false; log.Clear(); logHost.Visible = true; pb.Visible = cur.Visible = true; pb.Active = true;
+            pDone = 0; pTotal = 0; pCur = ""; swRemove = Stopwatch.StartNew(); flush.Start(); L("Eliminando " + chosen.Count + " elementos…");
             var th = Brand.Work(this, delegate ()
             {
                 bool reboot = false; string bk = null;
-                try { reboot = LeftoverRemover.Run(chosen, label, L, out bk); } catch (Exception ex) { L("ERROR: " + ex.Message); }
-                try { File.WriteAllText(Path.Combine(bk ?? Path.GetTempPath(), "RegistroDeBorrado_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt"), log.Text, Encoding.UTF8); } catch { }
+                var all = new List<string>();
+                try { reboot = LeftoverRemover.Run(chosen, label, delegate (string s) { all.Add(s); L(s); }, delegate (int d, int t, string c) { pDone = d; pTotal = t; pCur = c; }, out bk); } catch (Exception ex) { L("ERROR: " + ex.Message); all.Add("ERROR: " + ex.Message); }
+                try { File.WriteAllLines(Path.Combine(bk ?? Path.GetTempPath(), "RegistroDeBorrado_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt"), all.ToArray(), Encoding.UTF8); } catch { }
                 UI(delegate
                 {
+                    flush.Stop(); Flush(); swRemove.Stop(); pb.Set(100, "Borrado terminado", swRemove.Elapsed.ToString(@"mm\:ss")); pb.Active = false; cur.Text = "";
                     busy = false; Removed = true; bSure.Enabled = bAll.Enabled = bNone.Enabled = true;
                     updating = true; var gone = new List<ListViewItem>();
                     foreach (ListViewItem it in lv.Items) { var l = (Leftover)it.Tag; if (chosen.Contains(l) && Gone(l)) gone.Add(it); }

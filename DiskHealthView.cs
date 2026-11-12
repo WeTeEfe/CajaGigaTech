@@ -5,18 +5,24 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Linq;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using Microsoft.Win32.SafeHandles;
 
 namespace CajaGigaTech
 {
     // ===================================================== SALUD DE DISCO
     // Datos de un disco físico (SMART + contadores de fiabilidad de Windows) y su veredicto en lenguaje claro
     class DiskVol { public string Letter = "", Label = ""; public long Free, Size; }
+    // Un atributo SMART (como la tabla de CrystalDiskInfo): Level 0 bien, 1 atención, 2 mal
+    class SmartAttr { public int Id; public string Name = ""; public int Cur, Worst, Thresh; public long Raw; public string RawHex = ""; public int Level; }
     class DiskData
     {
         public long Index, Size, Temp = -1, Wear = -1, Poh = -1, Realloc = -1, Pending = -1, Uncorr = -1, Cycles = -1, Parks = -1;
-        public string Model = "", Media = "", Bus = "", Serial = "", Firmware = "", Iface = "", WinHealth = "";
+        public string Model = "", Media = "", Bus = "", Serial = "", Firmware = "", Iface = "", WinHealth = "", Rotation = "";
+        public List<SmartAttr> Attrs = new List<SmartAttr>();          // tabla SMART de discos SATA/ATA
+        public List<string[]> Nvme = new List<string[]>();              // registro de salud de discos NVMe: { nombre, valor, nivel }
         public bool PredFail, NoData;
         public int Level;                                  // 0 bueno, 1 atención, 2 malo, 3 sin datos
         public List<string> Bad = new List<string>(), Warn = new List<string>();
@@ -78,12 +84,52 @@ namespace CajaGigaTech
             return d;
         }
 
+        // Nombres de los atributos SMART habituales (los mismos que muestra CrystalDiskInfo)
+        static readonly Dictionary<int, string> AttrNames = new Dictionary<int, string> {
+            { 0x01, "Tasa de errores de lectura" }, { 0x02, "Rendimiento (throughput)" }, { 0x03, "Tiempo de arranque del motor" }, { 0x04, "Ciclos de arranque/parada" }, { 0x05, "Sectores reasignados" },
+            { 0x07, "Tasa de errores de posicionamiento" }, { 0x08, "Tiempo de posicionamiento" }, { 0x09, "Horas encendido" }, { 0x0A, "Reintentos de arranque del motor" }, { 0x0B, "Reintentos de recalibración" },
+            { 0x0C, "Ciclos de encendido" }, { 0x0D, "Errores de lectura suaves" }, { 0xAA, "Bloques reservados disponibles" }, { 0xAB, "Fallos de programación (total)" }, { 0xAC, "Fallos de borrado (total)" },
+            { 0xAD, "Desgaste: borrados promedio" }, { 0xAE, "Apagados inesperados" }, { 0xAF, "Fallos de programación (peor caso)" }, { 0xB0, "Fallos de borrado (peor caso)" }, { 0xB1, "Variación del desgaste" },
+            { 0xB2, "Bloques reservados usados" }, { 0xB3, "Bloques reservados usados (total)" }, { 0xB4, "Bloques reservados sin usar" }, { 0xB5, "Fallos de programación" }, { 0xB6, "Fallos de borrado" },
+            { 0xB7, "Errores SATA / bloques defectuosos" }, { 0xB8, "Errores de extremo a extremo" }, { 0xBB, "Errores incorregibles informados" }, { 0xBC, "Tiempos de espera de comandos" }, { 0xBD, "Escrituras con cabezal alto" },
+            { 0xBE, "Temperatura del flujo de aire" }, { 0xBF, "Errores de golpes (G-Sense)" }, { 0xC0, "Retracciones por apagado" }, { 0xC1, "Ciclos de carga/descarga" }, { 0xC2, "Temperatura" },
+            { 0xC3, "Errores corregidos por ECC" }, { 0xC4, "Eventos de reasignación" }, { 0xC5, "Sectores pendientes" }, { 0xC6, "Sectores incorregibles" }, { 0xC7, "Errores CRC UltraDMA" },
+            { 0xC8, "Tasa de errores de escritura" }, { 0xC9, "Errores de lectura suaves (incorregibles)" }, { 0xCA, "Errores de marca de dirección de datos" }, { 0xCB, "Errores ECC en ejecución" }, { 0xCC, "Corrección ECC por software" },
+            { 0xCD, "Errores por temperatura térmica" }, { 0xCE, "Altura de vuelo del cabezal" }, { 0xDC, "Desplazamiento del disco" }, { 0xDE, "Horas de carga" }, { 0xE1, "Escrituras totales del host (carga/descarga)" },
+            { 0xE2, "Tiempo de carga del cabezal" }, { 0xE3, "Tiempo de torque (ciclos)" }, { 0xE4, "Ciclos de retracción" }, { 0xE6, "Rango de la palanca de carga" }, { 0xE7, "Vida restante del SSD" },
+            { 0xE8, "Resistencia restante" }, { 0xE9, "Indicador de desgaste de la memoria" }, { 0xEA, "Escrituras totales del controlador" }, { 0xF0, "Horas de vuelo del cabezal" }, { 0xF1, "Escrituras totales del host" },
+            { 0xF2, "Lecturas totales del host" }, { 0xF9, "Escrituras totales en NAND" }, { 0xFA, "Lecturas de NAND" }, { 0xFE, "Protección contra caídas" } };
+
+        // Críticos: un valor bruto mayor que 0 ya es motivo de atención
+        static readonly HashSet<int> Critical = new HashSet<int> { 0x05, 0xB8, 0xBB, 0xC4, 0xC5, 0xC6, 0xC7 };
+
+        static List<SmartAttr> ParseAttrs(byte[] v, byte[] thr)
+        {
+            var l = new List<SmartAttr>(); if (v == null) return l;
+            var th = new Dictionary<int, int>();
+            if (thr != null) for (int i = 2; i + 11 < thr.Length && i < 362; i += 12) if (thr[i] != 0) th[thr[i]] = thr[i + 1];
+            for (int i = 2; i + 11 < v.Length && i < 362; i += 12)
+            {
+                int id = v[i]; if (id == 0) continue;
+                long raw = 0; for (int b = 5; b >= 0; b--) raw = raw * 256 + v[i + 5 + b];
+                string nm; if (!AttrNames.TryGetValue(id, out nm)) nm = "Atributo del fabricante";
+                var a = new SmartAttr { Id = id, Name = nm, Cur = v[i + 3], Worst = v[i + 4], Raw = raw, Thresh = th.ContainsKey(id) ? th[id] : 0 };
+                a.RawHex = raw.ToString("X12");
+                if (a.Thresh > 0 && a.Cur > 0 && a.Cur <= a.Thresh) a.Level = 2;
+                else if (Critical.Contains(id) && raw > 0) a.Level = (id == 0x05 && raw >= 50) || (id != 0x05 && raw >= 10) ? 2 : 1;
+                else if (a.Thresh > 0 && a.Cur > 0 && a.Cur <= a.Thresh + 10) a.Level = 1;
+                l.Add(a);
+            }
+            return l;
+        }
+
         public static List<DiskData> Read()
         {
             var r = new List<DiskData>();
             var phys = Q(@"root\Microsoft\Windows\Storage", "SELECT * FROM MSFT_PhysicalDisk");
             var ata = Q(@"root\wmi", "SELECT * FROM MSStorageDriver_ATAPISmartData");
             var pred = Q(@"root\wmi", "SELECT * FROM MSStorageDriver_FailurePredictStatus");
+            var thrs = Q(@"root\wmi", "SELECT * FROM MSStorageDriver_FailurePredictThresholds");
 
             foreach (var dd in Q("root\\cimv2", "SELECT * FROM Win32_DiskDrive").OrderBy(x => L(x, "Index", 0)))
             {
@@ -102,7 +148,18 @@ namespace CajaGigaTech
                 string pnp = S(dd, "PNPDeviceID");
                 var sm = new Dictionary<int, long>();
                 var a = ata.FirstOrDefault(x => S(x, "InstanceName").StartsWith(pnp, StringComparison.OrdinalIgnoreCase));
-                if (a != null) { try { sm = Smart((byte[])a["VendorSpecific"]); } catch { } }
+                if (a != null)
+                {
+                    try { sm = Smart((byte[])a["VendorSpecific"]); } catch { }
+                    try
+                    {
+                        var tt = thrs.FirstOrDefault(x => S(x, "InstanceName").StartsWith(pnp, StringComparison.OrdinalIgnoreCase));
+                        d.Attrs = ParseAttrs((byte[])a["VendorSpecific"], tt == null ? null : (byte[])tt["VendorSpecific"]);
+                    }
+                    catch { }
+                }
+                if (pd != null) { try { uint sp = Convert.ToUInt32(pd["SpindleSpeed"]); if (d.Media == "HDD" && sp > 0 && sp < 100000) d.Rotation = sp + " RPM"; } catch { } }
+                if (d.Bus == "NVMe") NvmeHealth.Fill(d);
                 var pf = pred.FirstOrDefault(x => S(x, "InstanceName").StartsWith(pnp, StringComparison.OrdinalIgnoreCase));
                 if (pf != null) { try { d.PredFail = Convert.ToBoolean(pf["PredictFailure"]); } catch { } }
 
@@ -168,6 +225,76 @@ namespace CajaGigaTech
             }
             if (r.Count == 0) r.Add(new Item("Discos", "Sin datos", "No se pudo leer ningún disco"));
             return r;
+        }
+    }
+
+    // ---------------------------------------------------- registro de salud de un disco NVMe (el equivalente a SMART)
+    // Se pide directamente al disco con IOCTL_STORAGE_QUERY_PROPERTY (propiedad «específica del protocolo», página de registro 02h).
+    static class NvmeHealth
+    {
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr inBuf, uint inSize, IntPtr outBuf, uint outSize, out uint ret, IntPtr ov);
+
+        static ulong U(byte[] b, int off, int len) { ulong v = 0; for (int i = len - 1; i >= 0; i--) v = (v << 8) | b[off + i]; return v; }
+        static string Big(double units512k)
+        {
+            double bytes = units512k * 512000.0, gb = bytes / 1e9;
+            return gb >= 1000 ? (gb / 1000).ToString("0.##") + " TB" : gb.ToString("0.#") + " GB";
+        }
+
+        public static byte[] Query(long diskIndex)
+        {
+            using (var h = CreateFile(@"\\.\PhysicalDrive" + diskIndex, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+            {
+                if (h == null || h.IsInvalid) return null;
+                const int total = 8 + 40 + 512; IntPtr buf = Marshal.AllocHGlobal(total);
+                try
+                {
+                    for (int i = 0; i < total; i++) Marshal.WriteByte(buf, i, 0);
+                    Marshal.WriteInt32(buf, 0, 50);       // StorageDeviceProtocolSpecificProperty
+                    Marshal.WriteInt32(buf, 4, 0);        // PropertyStandardQuery
+                    Marshal.WriteInt32(buf, 8, 3);        // ProtocolTypeNvme
+                    Marshal.WriteInt32(buf, 12, 2);       // NVMeDataTypeLogPage
+                    Marshal.WriteInt32(buf, 16, 2);       // log page 02h = SMART / Health Information
+                    Marshal.WriteInt32(buf, 20, 0);
+                    Marshal.WriteInt32(buf, 24, 40);      // ProtocolDataOffset
+                    Marshal.WriteInt32(buf, 28, 512);     // ProtocolDataLength
+                    uint ret; if (!DeviceIoControl(h, 0x2D1400, buf, (uint)total, buf, (uint)total, out ret, IntPtr.Zero)) return null;
+                    int off = 8 + Marshal.ReadInt32(buf, 8 + 24); if (off <= 8 || off + 512 > total) off = 8 + 40;      // los datos van tras el descriptor
+                    var data = new byte[512]; Marshal.Copy(buf + off, data, 0, 512); return data;
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+        }
+
+        public static void Fill(DiskData d)
+        {
+            byte[] b; try { b = Query(d.Index); } catch { b = null; }
+            if (b == null) return;
+            int crit = b[0], kelvin = (int)U(b, 1, 2), spare = b[3], spareThr = b[4], used = b[5];
+            ulong cycles = U(b, 112, 8), poh = U(b, 128, 8), unsafeOff = U(b, 144, 8), media = U(b, 160, 8), errLog = U(b, 176, 8), busy = U(b, 96, 8);
+            double rd = (double)U(b, 32, 8), wr = (double)U(b, 48, 8);
+            if (kelvin > 200 && kelvin < 500) { d.Temp = kelvin - 273; }
+            if (d.Poh < 0) d.Poh = (long)poh;
+            d.Wear = used;                      // el porcentaje de uso del propio disco manda sobre el contador de Windows
+            if (d.Cycles < 0) d.Cycles = (long)cycles;
+            string cw = crit == 0 ? "Ninguna" : string.Join(", ", new[] { (crit & 1) != 0 ? "reserva baja" : null, (crit & 2) != 0 ? "temperatura" : null, (crit & 4) != 0 ? "fiabilidad degradada" : null, (crit & 8) != 0 ? "solo lectura" : null, (crit & 16) != 0 ? "memoria volátil" : null }.Where(x => x != null).ToArray());
+            Action<string, string, int> add = delegate (string n, string v, int lvl) { d.Nvme.Add(new[] { n, v, lvl.ToString() }); };
+            add("Advertencia crítica", cw + "  (" + crit.ToString("X2") + ")", crit == 0 ? 0 : 2);
+            add("Temperatura compuesta", d.Temp + " °C  (" + kelvin + " K)", 0);
+            add("Reserva disponible", spare + " %", spare <= spareThr ? 2 : spare < 20 ? 1 : 0);
+            add("Umbral de la reserva", spareThr + " %", 0);
+            add("Porcentaje de vida usada", used + " %", used >= 90 ? 2 : used >= 70 ? 1 : 0);
+            add("Total leído por el host", Big(rd), 0);
+            add("Total escrito por el host", Big(wr), 0);
+            add("Comandos de lectura", U(b, 64, 8).ToString("N0"), 0);
+            add("Comandos de escritura", U(b, 80, 8).ToString("N0"), 0);
+            add("Tiempo ocupado del controlador", busy.ToString("N0") + " min", 0);
+            add("Ciclos de encendido", cycles.ToString("N0"), 0);
+            add("Horas encendido", poh.ToString("N0") + "  (" + Math.Round(poh / 24.0) + " días)", 0);
+            add("Apagados inesperados", unsafeOff.ToString("N0"), 0);
+            add("Errores de integridad de datos", media.ToString("N0"), media > 0 ? (media >= 10 ? 2 : 1) : 0);
+            add("Entradas del registro de errores", errLog.ToString("N0"), 0);
         }
     }
 
@@ -258,20 +385,83 @@ namespace CajaGigaTech
         {
             var l = new List<string[]>();
             Action<string, string> a = delegate (string k, string v) { if (!string.IsNullOrWhiteSpace(v)) l.Add(new[] { k, v }); };
-            a("N° de serie", d.Serial); a("Firmware", d.Firmware); a("Interfaz", d.Iface);
+            a("Modelo", d.Model); a("Firmware", d.Firmware); a("N° de serie", d.Serial); a("Interfaz", (d.Bus + " " + d.Iface).Trim());
+            a("Capacidad", DiskHealth.Gb(d.Size) + "  (" + d.Size.ToString("N0") + " bytes)"); a("Tipo", (d.Media + (d.Rotation != "" ? "  ·  " + d.Rotation : "")).Trim());
+            a("Unidades", string.Join(", ", d.Vols.Select(v => v.Letter).ToArray()));
             a("Estado según Windows", d.WinHealth == "0" ? "Saludable" : d.WinHealth == "1" ? "Advertencia" : d.WinHealth == "2" ? "No saludable" : "");
-            a("Predicción de fallo", d.NoData ? "" : d.PredFail ? "Sí" : "No");
-            if (d.Realloc >= 0) a("Sectores reasignados", d.Realloc.ToString());
-            if (d.Pending >= 0) a("Sectores pendientes", d.Pending.ToString());
-            if (d.Uncorr >= 0) a("Sectores incorregibles", d.Uncorr.ToString());
-            if (d.Parks >= 0) a("Ciclos de estacionamiento", d.Parks.ToString("N0"));
+            a("Predicción de fallo del disco", d.NoData ? "" : d.PredFail ? "Sí" : "No");
+            if (d.Temp > 0) a("Temperatura", d.Temp + " °C");
+            if (d.Poh >= 0) a("Horas encendido", d.Poh.ToString("N0") + "  (" + Math.Round(d.Poh / 24.0) + " días)");
             if (d.Cycles >= 0) a("Veces encendido", d.Cycles.ToString("N0"));
+            if (d.Wear >= 0 && d.Media != "HDD") a("Vida usada", d.Wear + " %");
             return l;
         }
+
+        static readonly Color[] Dot = { Color.FromArgb(40, 120, 220), Color.FromArgb(230, 170, 0), Color.FromArgb(200, 40, 35) };     // azul bien · amarillo atención · rojo mal (como CrystalDiskInfo)
 
         int Build(Graphics g, bool paint)
         {
             int W = Width, pad = Sc(18), x = pad, inner = W - 2 * pad, y = pad, lvl = d.Level;
+            return BuildBody(g, paint, W, pad, x, inner, y, lvl);
+        }
+
+        // Tabla SMART completa (ID, atributo, actual, peor, umbral, valor bruto) o, en NVMe, su registro de salud. Devuelve la nueva «y».
+        int Table(Graphics g, bool paint, int x, int y, int inner)
+        {
+            int rh = Sc(24);
+            if (d.Attrs.Count > 0)
+            {
+                if (paint) T(g, "ATRIBUTOS SMART", fCap, Soft, x, y, inner, Sc(16), line);
+                y += Sc(20);
+                int cId = Sc(64), cNum = Sc(76), cRaw = Sc(136), cName = Math.Max(Sc(160), inner - cId - 3 * cNum - cRaw);
+                int[] cx = { x, x + cId, x + cId + cName, x + cId + cName + cNum, x + cId + cName + 2 * cNum, x + cId + cName + 3 * cNum };
+                string[] hd = { "ID", "Atributo", "Actual", "Peor", "Umbral", "Valor bruto" };
+                if (paint)
+                {
+                    Box(g, new RectangleF(x, y, inner, rh), Sc(4), Color.FromArgb(240, 243, 241), Color.Empty);
+                    for (int c = 0; c < 6; c++) T(g, hd[c], fCap, Soft, cx[c] + (c == 0 ? Sc(22) : 0), y, (c < 5 ? cx[c + 1] : x + inner) - cx[c] - Sc(8), rh, c >= 2 ? right : line);
+                }
+                y += rh;
+                int n = 0;
+                foreach (var a in d.Attrs)
+                {
+                    if (paint)
+                    {
+                        if (n % 2 == 1) Box(g, new RectangleF(x, y, inner, rh), Sc(3), Color.FromArgb(250, 251, 250), Color.Empty);
+                        using (var b = new SolidBrush(Dot[a.Level])) g.FillEllipse(b, x + Sc(4), y + (rh - Sc(12)) / 2, Sc(12), Sc(12));
+                        T(g, a.Id.ToString("X2"), fSub, Brand.Dark, cx[0] + Sc(22), y, cId - Sc(22), rh, line);
+                        T(g, a.Name, fSub, a.Level == 0 ? Brand.Dark : Fg[a.Level == 1 ? 1 : 2], cx[1], y, cName - Sc(8), rh, line);
+                        T(g, a.Cur.ToString(), fSub, Brand.Dark, cx[2], y, cNum - Sc(8), rh, right);
+                        T(g, a.Worst.ToString(), fSub, Brand.Dark, cx[3], y, cNum - Sc(8), rh, right);
+                        T(g, a.Thresh > 0 ? a.Thresh.ToString() : "—", fSub, Soft, cx[4], y, cNum - Sc(8), rh, right);
+                        T(g, a.RawHex, new Font("Consolas", 9f), Brand.Dark, cx[5], y, cRaw - Sc(8), rh, right);
+                    }
+                    y += rh; n++;
+                }
+                if (paint) T(g, "● bien   ● atención   ● mal   ·   «Actual» y «Peor» son valores normalizados (más alto es mejor); el valor bruto está en hexadecimal.", fSmall, Soft, x, y + Sc(4), inner, Sc(18), line);
+                return y + Sc(26);
+            }
+            if (d.Nvme.Count > 0)
+            {
+                if (paint) T(g, "REGISTRO DE SALUD NVMe", fCap, Soft, x, y, inner, Sc(16), line);
+                y += Sc(20); int cols = inner >= Sc(780) ? 2 : 1, cw = inner / cols;
+                int rowsN = (d.Nvme.Count + cols - 1) / cols;
+                if (paint) for (int rr = 1; rr < rowsN; rr += 2) Box(g, new RectangleF(x, y + rr * rh, inner, rh), Sc(3), Color.FromArgb(250, 251, 250), Color.Empty);      // franjas primero, para no tapar el texto
+                for (int i = 0; i < d.Nvme.Count; i++)
+                {
+                    int cx = x + (i % cols) * cw, cy = y + (i / cols) * rh; int lv = int.Parse(d.Nvme[i][2]);
+                    if (!paint) continue;
+                    using (var b = new SolidBrush(Dot[lv])) g.FillEllipse(b, cx + Sc(4), cy + (rh - Sc(12)) / 2, Sc(12), Sc(12));
+                    T(g, d.Nvme[i][0], fSub, Soft, cx + Sc(22), cy, Sc(210), rh, line);
+                    T(g, d.Nvme[i][1], fSub, lv == 0 ? Brand.Dark : Fg[lv == 1 ? 1 : 2], cx + Sc(236), cy, cw - Sc(246), rh, line);
+                }
+                return y + ((d.Nvme.Count + cols - 1) / cols) * rh + Sc(8);
+            }
+            return y;
+        }
+
+        int BuildBody(Graphics g, bool paint, int W, int pad, int x, int inner, int y, int lvl)
+        {
             if (paint) Box(g, new RectangleF(0, 0, W - 1, Height - 1), Sc(8), Color.White, Border);
             if (paint) using (var b = new SolidBrush(Fg[lvl])) g.FillRectangle(b, 1, Sc(16), Sc(4), Sc(52));
 
@@ -371,7 +561,9 @@ namespace CajaGigaTech
                     T(g, det[i][0], fSub, Soft, cx, cy, Sc(180), rh, line);
                     T(g, det[i][1], fSub, Brand.Dark, cx + Sc(180), cy, cw - Sc(190), rh, line);
                 }
-                y += ((det.Count + cols - 1) / cols) * rh + Sc(4);
+                y += ((det.Count + cols - 1) / cols) * rh + Sc(10);
+                y = Table(g, paint, x, y, inner);
+                if (d.Attrs.Count == 0 && d.Nvme.Count == 0) { if (paint) T(g, "Este disco no expone la tabla SMART (frecuente en USB, RAID o discos virtuales).", fSub, Soft, x, y, inner, Sc(20), line); y += Sc(24); }
             }
             return y + pad - Sc(8);
         }

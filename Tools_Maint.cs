@@ -338,18 +338,19 @@ namespace CajaGigaTech
             new BackupItem("Firmas de Outlook", @"AppData\Roaming\Microsoft\Signatures"),
             new BackupItem("Notas adhesivas", @"AppData\Local\Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState") };
 
-        ComboBox cUser; TextBox tDest; CardList lv; RichTextBox log; Panel logHost; Label st; Button bSim, bRun, bRes, bSize; volatile bool busy;
+        ComboBox cUser; TextBox tDest; CardList lv; SummaryStrip strip; PBar pbar; RichTextBox log; Panel logHost; Label st; Button bSim, bRun, bRes, bOpen, bDetail; volatile bool busy;
+        readonly Dictionary<BackupItem, long> sizes = new Dictionary<BackupItem, long>(); int sizeGen; string lastRoot; DateTime sizesAt;
 
-        public BackupForm() : base("Respaldo de datos del cliente", "Copia (y restaura) escritorio, documentos y perfiles de navegador", 860, 640)
+        public BackupForm() : base("Respaldo de datos del cliente", "Copia (y restaura) escritorio, documentos y perfiles de navegador. Los tamaños se calculan solos", 1180, 740)
         {
-            var top = new Panel { Dock = DockStyle.Top, Height = Sc(84) };
-            top.Controls.Add(new Label { Text = "Usuario", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(8)) });
-            cUser = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(12), Sc(24)), Width = Sc(190), DropDownWidth = Sc(460) };
-            var bOther = Btn("…", false, 36); bOther.Location = new Point(Sc(206), Sc(21));
+            var top = new Panel { Dock = DockStyle.Top, Height = Sc(62) };
+            top.Controls.Add(new Label { Text = "Usuario", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(6)) });
+            cUser = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(12), Sc(22)), Width = Sc(260), DropDownWidth = Sc(520) };
+            var bOther = Btn("…", false, 36); bOther.Location = new Point(Sc(278), Sc(19));
             top.Controls.Add(bOther);
-            top.Controls.Add(new Label { Text = "Guardar en (disco externo o red)", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(250), Sc(8)) });
-            tDest = new TextBox { Location = new Point(Sc(250), Sc(24)), Width = Sc(470) };
-            var bBrowse = Btn("Elegir…", false, 90); bBrowse.Location = new Point(Sc(730), Sc(21));
+            top.Controls.Add(new Label { Text = "Guardar en (disco externo o red)", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(330), Sc(6)) });
+            tDest = new TextBox { Location = new Point(Sc(330), Sc(22)), Width = Sc(470) };
+            var bBrowse = Btn("Elegir…", false, 90); bBrowse.Location = new Point(Sc(810), Sc(19));
             top.Controls.AddRange(new Control[] { cUser, tDest, bBrowse });
             top.Resize += delegate { bBrowse.Left = top.ClientSize.Width - Sc(12) - bBrowse.Width; tDest.Width = Math.Max(Sc(120), bBrowse.Left - Sc(8) - tDest.Left); };
             foreach (var bp in FindProfiles()) cUser.Items.Add(bp);
@@ -366,35 +367,41 @@ namespace CajaGigaTech
                     cUser.Items.Add(new BackupProfile { Name = Path.GetFileName(path).Length > 0 ? Path.GetFileName(path) : path.Replace(":", "").Replace("\\", ""), Path = path }); cUser.SelectedIndex = cUser.Items.Count - 1;
                 }
             };
-            var chip = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(58)), Text = "Marca lo que quieres copiar. Se crea una carpeta con el nombre del equipo y la fecha." };
-            top.Controls.Add(chip);
 
+            strip = new SummaryStrip(Sc); strip.Set("…", "calculando lo que se va a copiar", "", Brand.Green);
+            pbar = new PBar(Sc) { Visible = false };
             lv = new CardList(Sc) { MinCardWidth = 330 };
             string[] glyphs = { "", "", "", "", "", "", "", "", "", "" };      // escritorio, documentos, descargas, imágenes, música, videos, favoritos, navegador, firmas, notas
             for (int gi = 0; gi < Items.Length; gi++)
             {
                 var it = Items[gi]; bool dflt = it.Rel.IndexOf("AppData") < 0 || it.Name.StartsWith("Firmas");
                 var c = lv.Add(it.Name, "", glyphs[Math.Min(gi, glyphs.Length - 1)], it, dflt); if (!dflt) c.SetBadge("Opcional", 0);
+                c.CheckedChanged += delegate { UpdateStrip(); };
             }
             var lvHost = new Panel { Dock = DockStyle.Fill }; lvHost.Controls.Add(lv);
             log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
             var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
-            logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(190), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(6)), BackColor = Brand.Bg, Visible = false }; logHost.Controls.Add(logFrame);      // el registro aparece al respaldar o restaurar
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
-            bSize = Btn("Calcular tamaños", false, 150); bSim = Btn("Simular", false, 90); bRes = Btn("Restaurar…", false, 110); bRun = Btn("Respaldar", true, 110);
-            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
-            bar.Controls.AddRange(new Control[] { bSize, bSim, bRes, bRun, st });
-            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bRun, bRes, bSim, bSize }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } };
+            logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(180), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(6)), BackColor = Brand.Bg, Visible = false }; logHost.Controls.Add(logFrame);      // detalle técnico: solo si se pide
+            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
+            bSim = Btn("Simular", false, 90); bRes = Btn("Restaurar…", false, 110); bRun = Btn("Respaldar", true, 130); bOpen = Btn("Abrir carpeta del respaldo", false, 210); bDetail = Btn("Ver detalle", false, 110);
+            bOpen.Visible = false;
+            st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
+            bar.Controls.AddRange(new Control[] { bSim, bRes, bRun, bOpen, bDetail, st });
+            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bRun, bRes, bSim, bDetail, bOpen }) { if (!b.Visible) continue; x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } st.Width = Math.Max(Sc(60), x - Sc(12)); };
             bar.Resize += delegate { place(); };
-            Compose(lvHost, logHost, bar, top); place();
+            bOpen.VisibleChanged += delegate { place(); };
+            Compose(lvHost, logHost, bar, pbar, strip, top); place();
 
-            cUser.SelectedIndexChanged += delegate { ShowPaths(); };
+            cUser.SelectedIndexChanged += delegate { ShowPaths(); AutoSizes(); };
+            tDest.TextChanged += delegate { UpdateStrip(); };
             bBrowse.Click += delegate { using (var d = new FolderBrowserDialog { Description = "Carpeta donde guardar el respaldo" }) if (d.ShowDialog(this) == DialogResult.OK) tDest.Text = d.SelectedPath; };
-            bSize.Click += delegate { Sizes(); };
             bSim.Click += delegate { Backup(true); };
             bRun.Click += delegate { Backup(false); };
             bRes.Click += delegate { Restore(); };
+            bDetail.Click += delegate { logHost.Visible = !logHost.Visible; bDetail.Text = logHost.Visible ? "Ocultar detalle" : "Ver detalle"; place(); };
+            bOpen.Click += delegate { try { if (lastRoot != null && Directory.Exists(lastRoot)) Process.Start("explorer.exe", "\"" + lastRoot + "\""); } catch { } };
             ShowPaths();
+            Shown += delegate { place(); AutoSizes(); };
         }
 
         string Profile() { return cUser.SelectedIndex < 0 ? null : ((BackupProfile)cUser.SelectedItem).Path; }
@@ -477,62 +484,159 @@ namespace CajaGigaTech
         void ShowPaths()
         {
             string p = Profile(); if (p == null) return;
-            foreach (var c in lv.Cards) { var b = (BackupItem)c.Data; string src = Src(p, b); bool ex = Directory.Exists(src); c.Sub = src; c.SetRight(ex ? "" : "no existe", ex ? 0 : 2); }
+            foreach (var c in lv.Cards) { var b = (BackupItem)c.Data; string src = Src(p, b); bool ex = Directory.Exists(src); c.Sub = src; c.SetRight(ex ? "calculando…" : "no existe", ex ? 0 : 2); }
         }
 
-        void Sizes()
+        // ---- tamaños: se calculan solos (al abrir y al cambiar de usuario), en segundo plano y de uno en uno
+        void AutoSizes()
         {
-            string p = Profile(); if (p == null || busy) return; st.Text = "Calculando tamaños…"; bSize.Enabled = false;
+            string p = Profile(); if (p == null) return;
+            int gen = ++sizeGen; lock (sizes) sizes.Clear(); UpdateStrip();
+            var cards = lv.Cards.ToList();
             var th = Brand.Work(this, delegate ()
             {
-                var todos = lv.Cards.ToList(); int hecho = 0; Brand.Percent(this, 0);
-                foreach (var card in todos)
+                int hecho = 0; Brand.Percent(this, 0);
+                foreach (var card in cards)
                 {
-                    Brand.Percent(this, hecho++ * 100 / todos.Count);
-                    var b = (BackupItem)card.Data; string src = Src(p, b); if (!Directory.Exists(src)) continue;
-                    long c = 0; long s = SpaceScanner.DirSize(src, ref c, delegate { return IsDisposed; });
-                    UI(delegate { card.SetRight(Sys.Fmt(s), s > 5368709120L ? 2 : 0); });
+                    if (gen != sizeGen || IsDisposed) return;
+                    var b = (BackupItem)card.Data; string src = Src(p, b); Brand.Status(this, "Midiendo " + b.Name); Brand.Percent(this, hecho++ * 100 / cards.Count);
+                    if (!Directory.Exists(src)) continue;
+                    long c = 0; long s = SpaceScanner.DirSize(src, ref c, delegate { return IsDisposed || gen != sizeGen; });
+                    if (gen != sizeGen) return;
+                    lock (sizes) sizes[b] = s;
+                    UI(delegate { if (gen != sizeGen) return; card.SetRight(Sys.Fmt(s), s > 5368709120L ? 2 : 0); UpdateStrip(); });
                 }
-                UI(delegate { st.Text = "Tamaños calculados"; bSize.Enabled = true; });
+                UI(delegate { if (gen == sizeGen) { sizesAt = DateTime.Now; UpdateStrip(); } });
             });
             th.IsBackground = true; th.Start();
         }
 
+        static long FreeAt(string dest)
+        {
+            try { string root = Path.GetPathRoot(Path.GetFullPath(dest)); if (string.IsNullOrEmpty(root) || root.StartsWith(@"\\")) return -1; return new DriveInfo(root).AvailableFreeSpace; } catch { return -1; }
+        }
+
+        void UpdateStrip()
+        {
+            if (busy) return;
+            long sum = 0; int n = 0, medidos = 0, total = lv.Cards.Count();
+            lock (sizes) foreach (var c in lv.Checked) { n++; long s; if (sizes.TryGetValue((BackupItem)c.Data, out s)) { sum += s; medidos++; } }
+            bool pend = lv.Checked.Any(c => { lock (sizes) return !sizes.ContainsKey((BackupItem)c.Data) && Directory.Exists(Src(Profile() ?? "", (BackupItem)c.Data)); });
+            string dest = tDest == null ? "" : tDest.Text.Trim(); long free = dest.Length > 0 ? FreeAt(dest) : -1;
+            string hint = n + " de " + total + " carpetas marcadas";
+            Color col = Brand.Green;
+            if (free >= 0) { hint += "  ·  el destino tiene " + Sys.Fmt(free) + " libres"; if (!pend && sum > free) { hint += "  ⚠ NO CABE"; col = Color.FromArgb(190, 35, 30); } }
+            else if (dest.Length == 0) hint += "  ·  elige dónde guardar el respaldo";
+            strip.Set(Sys.Fmt(sum) + (pend ? "…" : ""), pend ? "midiendo lo que se va a copiar" : n == 0 ? "nada marcado para copiar" : "es lo que se copiará", hint, n == 0 ? Brand.Muted : col);
+        }
+
         static string Q(string s) { return "\"" + s.TrimEnd('\\') + "\""; }
 
+        // /NFL /NDL: sin lista de archivos (el resultado se resume por carpeta); /BYTES: cifras exactas para el resumen
         static string RoboArgs(string src, string dst, BackupItem b, bool dry)
         {
             string x = b.ExcludeDirs != null && b.ExcludeDirs.Length > 0 ? " /XD " + string.Join(" ", b.ExcludeDirs.Select(d => Q(d)).ToArray()) : "";
-            return Q(src) + " " + Q(dst) + " /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NDL /NJH /MT:8 /XF Thumbs.db desktop.ini" + x + (dry ? " /L" : "");
+            return Q(src) + " " + Q(dst) + " /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NFL /NDL /NJH /BYTES /MT:8 /XF Thumbs.db desktop.ini" + x + (dry ? " /L" : "");
+        }
+
+        // Resumen de robocopy: busca las líneas de totales «Dirs / Files / Bytes» (con o sin idioma) → [archivos, copiados, omitidos, fallidos, bytes copiados]
+        class Stat { public long Files, Copied, Skipped, Failed, Bytes; public List<string> Errors = new List<string>(); }
+        static readonly System.Text.RegularExpressions.Regex Tot = new System.Text.RegularExpressions.Regex(@"^\s*[^:\d]+:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$");
+        static void Feed(Stat s, List<long[]> rows, string line)
+        {
+            var m = Tot.Match(line);
+            if (m.Success) { rows.Add(new[] { long.Parse(m.Groups[1].Value), long.Parse(m.Groups[2].Value), long.Parse(m.Groups[3].Value), long.Parse(m.Groups[4].Value), long.Parse(m.Groups[5].Value) }); return; }
+            if (line.IndexOf("ERROR", StringComparison.Ordinal) >= 0 && s.Errors.Count < 40) s.Errors.Add(line.Trim());
+        }
+        static Stat Finish(Stat s, List<long[]> rows)
+        {
+            // filas en este orden: Dirs, Files, Bytes (columnas: total, copiados, omitidos, no coinciden, fallidos)
+            if (rows.Count >= 3) { var f = rows[1]; var by = rows[2]; s.Files = f[0]; s.Copied = f[1]; s.Skipped = f[2]; s.Failed = f[4]; s.Bytes = by[1]; }
+            return s;
+        }
+
+        static string Plural(long n, string one, string many) { return n.ToString("N0") + " " + (n == 1 ? one : many); }
+
+        // Pone el progreso en la ventana: barra grande + barra de la cabecera con el mismo porcentaje
+        void Progress(int pct, string label, string extra) { UI(delegate { pbar.Set(pct, label, extra); }); Brand.Percent(this, pct); Brand.Status(this, label); }
+
+        void SetBusy(bool on)
+        {
+            busy = on; bRun.Enabled = bSim.Enabled = bRes.Enabled = !on; cUser.Enabled = tDest.Enabled = !on;
+            pbar.Active = on; if (on) { pbar.Visible = true; bOpen.Visible = false; }
         }
 
         void Backup(bool dry)
         {
             if (busy) return; string p = Profile(); string dest = tDest.Text.Trim();
             if (p == null || dest == "") { st.Text = "Elige el usuario y la carpeta de destino"; return; }
-            var sel = lv.Checked.Select(c => (BackupItem)c.Data).Where(b => Directory.Exists(Src(p, b))).ToList();
-            if (sel.Count == 0) { st.Text = "No hay nada que copiar"; return; }
+            var cards = lv.Checked.Where(c => Directory.Exists(Src(p, (BackupItem)c.Data))).ToList();
+            if (cards.Count == 0) { st.Text = "No hay nada que copiar"; return; }
+            long sumKnown; lock (sizes) sumKnown = cards.Where(c => sizes.ContainsKey((BackupItem)c.Data)).Sum(c => sizes[(BackupItem)c.Data]);
+            long free = FreeAt(dest);
+            if (!dry && free >= 0 && sumKnown > free && MessageBox.Show(this, "Lo marcado ocupa " + Sys.Fmt(sumKnown) + " y el destino solo tiene " + Sys.Fmt(free) + " libres.\n\n¿Intentar copiar de todas formas?", "Poco espacio en el destino", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             string root = Path.Combine(dest, Environment.MachineName + "_" + UserName() + "_" + DateTime.Now.ToString("yyyyMMdd_HHmm"));
-            busy = true; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = false; log.Clear(); logHost.Visible = true; st.Text = dry ? "Simulando…" : "Copiando…";
+            sizeGen++;                                                        // detiene el cálculo automático si seguía en marcha
+            log.Clear(); SetBusy(true); st.Text = dry ? "Simulando…" : "Copiando…"; foreach (var c in cards) c.SetRight("en espera", 0);
+            strip.Set("…", dry ? "simulando (no se copia nada)" : "respaldando", "no desconectes el disco de destino hasta que termine", Brand.Green);
             var th = Brand.Work(this, delegate ()
             {
+                var sw = System.Diagnostics.Stopwatch.StartNew(); long copiedBytes = 0, copiedFiles = 0; int okItems = 0, badItems = 0; var plan = cards.Select(c => new { card = c, b = (BackupItem)c.Data }).ToList();
                 try
                 {
                     L((dry ? "SIMULACIÓN (no se copia nada) → " : "Respaldo → ") + root);
-                    if (!dry) { Directory.CreateDirectory(root); File.WriteAllText(Path.Combine(root, "Respaldo_info.txt"), "Equipo: " + Environment.MachineName + "\r\nUsuario: " + UserName() + "\r\nCarpeta de origen: " + p + "\r\nFecha: " + DateTime.Now + "\r\nElementos: " + string.Join(", ", sel.Select(b => b.Name).ToArray()) + "\r\n", Encoding.UTF8); }
-                    int bad = 0, hecho = 0; Brand.Percent(this, 0);
-                    foreach (var b in sel)
+                    if (!dry) { Directory.CreateDirectory(root); File.WriteAllText(Path.Combine(root, "Respaldo_info.txt"), "Equipo: " + Environment.MachineName + "\r\nUsuario: " + UserName() + "\r\nCarpeta de origen: " + p + "\r\nFecha: " + DateTime.Now + "\r\nElementos: " + string.Join(", ", plan.Select(x => x.b.Name).ToArray()) + "\r\n", Encoding.UTF8); }
+                    // tamaño de cada carpeta (casi siempre ya está medido; si no, se mide ahora) para poder dar un porcentaje real
+                    Progress(0, "Preparando…", "");
+                    var size = new Dictionary<BackupItem, long>();
+                    foreach (var x in plan)
                     {
-                        Brand.Percent(this, hecho++ * 100 / sel.Count);
-                        L(""); L("▶ " + b.Name);
-                        string dst = Path.Combine(root, b.Name.Replace(" (perfil)", "").Replace(" (perfiles)", ""));
-                        int rc = Sys.Run("robocopy.exe", RoboArgs(Src(p, b), dst, b, dry), delegate (string s) { L("   " + s.Trim()); }, 6 * 3600000, false);
-                        if (rc >= 8) { bad++; L("   ✖ errores al copiar (código " + rc + ")"); }
+                        long s; lock (sizes) { if (!sizes.TryGetValue(x.b, out s)) s = -1; }
+                        if (s < 0) { long c0 = 0; s = SpaceScanner.DirSize(Src(p, x.b), ref c0, delegate { return IsDisposed; }); }
+                        size[x.b] = s;
                     }
-                    L(""); L(bad == 0 ? "✔ Terminado sin errores." : "⚠ Terminado con " + bad + " elementos con errores.");
+                    long total = Math.Max(1, size.Values.Sum()), done = 0; int n = 0;
+                    foreach (var x in plan)
+                    {
+                        n++; var b = x.b; var card = x.card; string label = (dry ? "Simulando " : "Copiando ") + b.Name + " (" + n + " de " + plan.Count + ")";
+                        UI(delegate { card.SetRight("copiando…", 0); });
+                        Progress((int)(done * 100 / total), label, Sys.Fmt(done) + " de " + Sys.Fmt(total));
+                        string dst = Path.Combine(root, b.Name.Replace(" (perfil)", "").Replace(" (perfiles)", ""));
+                        // mientras robocopy copia, se mide cuánto va ya en el destino para mover la barra
+                        long cur = 0; bool polling = false; long itemSize = size[b];
+                        System.Threading.Timer tm = null;
+                        if (!dry) tm = new System.Threading.Timer(delegate
+                        {
+                            if (polling) return; polling = true;
+                            try { long c1 = 0; long s2 = SpaceScanner.DirSize(dst, ref c1, delegate { return false; }); cur = Math.Min(s2, itemSize); Progress((int)(Math.Min(total, done + cur) * 100 / total), label, Sys.Fmt(Math.Min(total, done + cur)) + " de " + Sys.Fmt(total)); }
+                            catch { }
+                            finally { polling = false; }
+                        }, null, 800, 900);
+                        var stat = new Stat(); var rows = new List<long[]>();
+                        int rc = Sys.Run("robocopy.exe", RoboArgs(Src(p, b), dst, b, dry), delegate (string s) { Feed(stat, rows, s); }, 6 * 3600000, false);
+                        if (tm != null) tm.Dispose();
+                        Finish(stat, rows); done += itemSize; copiedBytes += stat.Bytes; copiedFiles += stat.Copied;
+                        bool bad = rc >= 8 || stat.Failed > 0;
+                        if (bad) badItems++; else okItems++;
+                        string res = dry ? (stat.Copied > 0 ? "se copiarían " + Plural(stat.Copied, "archivo", "archivos") + " · " + Sys.Fmt(stat.Bytes) : "nada nuevo que copiar")
+                                         : (stat.Copied > 0 ? Sys.Fmt(stat.Bytes) + " · " + Plural(stat.Copied, "archivo", "archivos") : (stat.Skipped > 0 ? "ya estaba al día" : "vacía"));
+                        UI(delegate { card.SetRight(bad ? "⚠ " + (stat.Failed > 0 ? Plural(stat.Failed, "error", "errores") : "con errores") : "✔ " + res, bad ? 2 : 1); });
+                        L("[" + b.Name + "] " + (dry ? "se copiarían " : "copiados ") + stat.Copied.ToString("N0") + " de " + stat.Files.ToString("N0") + " archivos (" + Sys.Fmt(stat.Bytes) + "), omitidos " + stat.Skipped.ToString("N0") + ", fallidos " + stat.Failed.ToString("N0") + (rc >= 8 ? "  ·  robocopy código " + rc : ""));
+                        foreach (string er in stat.Errors) L("    " + er);
+                        Progress((int)(Math.Min(total, done) * 100 / total), label, Sys.Fmt(Math.Min(total, done)) + " de " + Sys.Fmt(total));
+                    }
+                    L(""); L(badItems == 0 ? "✔ Terminado sin errores." : "⚠ Terminado con " + badItems + " carpetas con errores.");
                 }
-                catch (Exception ex) { L("ERROR: " + ex.Message); }
-                UI(delegate { busy = false; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = true; st.Text = "Listo"; });
+                catch (Exception ex) { L("ERROR: " + ex.Message); badItems++; }
+                string took = sw.Elapsed.TotalMinutes >= 1 ? (int)sw.Elapsed.TotalMinutes + " min " + sw.Elapsed.Seconds + " s" : sw.Elapsed.Seconds + " s";
+                UI(delegate
+                {
+                    SetBusy(false); lastRoot = dry ? null : root; bOpen.Visible = !dry && Directory.Exists(root);
+                    pbar.Set(100, badItems == 0 ? (dry ? "Simulación terminada" : "Respaldo terminado") : "Terminado con avisos", took); pbar.Active = false;
+                    strip.Set(Sys.Fmt(copiedBytes), dry ? "se copiarían (simulación)" : (badItems == 0 ? "copiados correctamente" : "copiados, con avisos"),
+                        okItems + " de " + plan.Count + " carpetas sin problema  ·  " + Plural(copiedFiles, "archivo", "archivos") + "  ·  " + took + (dry ? "" : "  ·  " + root), badItems == 0 ? Brand.Green : Color.FromArgb(190, 110, 0));
+                    st.Text = "Listo";
+                });
             });
             th.IsBackground = true; th.Start();
         }
@@ -544,20 +648,39 @@ namespace CajaGigaTech
             var plan = Items.Select(b => new { b, dir = Path.Combine(src, b.Name.Replace(" (perfil)", "").Replace(" (perfiles)", "")) }).Where(x => Directory.Exists(x.dir)).ToList();
             if (plan.Count == 0) { MessageBox.Show(this, "Esa carpeta no parece un respaldo de GigaTech.", "Restaurar"); return; }
             if (MessageBox.Show(this, "Se copiará hacia el perfil de " + UserName() + " (" + p + "):\n\n" + string.Join("\n", plan.Select(x => "  • " + x.b.Name).ToArray()) + "\n\nLos archivos existentes más antiguos se reemplazan. Cierra Chrome/Edge/Firefox antes. ¿Continuar?", "Restaurar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            busy = true; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = false; log.Clear(); logHost.Visible = true; st.Text = "Restaurando…";
+            sizeGen++; log.Clear(); SetBusy(true); st.Text = "Restaurando…";
+            var cardOf = lv.Cards.ToDictionary(c => (BackupItem)c.Data);
+            foreach (var x in plan) cardOf[x.b].SetRight("en espera", 0);
+            strip.Set("…", "restaurando", "cierra los navegadores y no apagues el equipo", Brand.Green);
             var th = Brand.Work(this, delegate ()
             {
-                int hecho = 0; Brand.Percent(this, 0);
-                foreach (var x in plan)
+                var sw = System.Diagnostics.Stopwatch.StartNew(); long bytes = 0, files = 0; int bad = 0, n = 0;
+                try
                 {
-                    Brand.Percent(this, hecho++ * 100 / plan.Count);
-                    L("▶ " + x.b.Name);
-                    string dst = Src(p, x.b);
-                    int rc = Sys.Run("robocopy.exe", Q(x.dir) + " " + Q(dst) + " /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NDL /NJH /MT:8", delegate (string s) { L("   " + s.Trim()); }, 6 * 3600000, false);
-                    if (rc >= 8) L("   ✖ errores (código " + rc + ")");
+                    Progress(0, "Midiendo el respaldo…", "");
+                    var size = plan.ToDictionary(x => x.b, x => { long c0 = 0; return SpaceScanner.DirSize(x.dir, ref c0, delegate { return IsDisposed; }); });
+                    long total = Math.Max(1, size.Values.Sum()), done = 0;
+                    foreach (var x in plan)
+                    {
+                        n++; var card = cardOf[x.b]; string label = "Restaurando " + x.b.Name + " (" + n + " de " + plan.Count + ")";
+                        UI(delegate { card.SetRight("copiando…", 0); }); Progress((int)(done * 100 / total), label, Sys.Fmt(done) + " de " + Sys.Fmt(total));
+                        var stat = new Stat(); var rows = new List<long[]>();
+                        int rc = Sys.Run("robocopy.exe", Q(x.dir) + " " + Q(Src(p, x.b)) + " /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NFL /NDL /NJH /BYTES /MT:8", delegate (string s) { Feed(stat, rows, s); }, 6 * 3600000, false);
+                        Finish(stat, rows); done += size[x.b]; bytes += stat.Bytes; files += stat.Copied; bool b2 = rc >= 8 || stat.Failed > 0; if (b2) bad++;
+                        UI(delegate { card.SetRight(b2 ? "⚠ con errores" : "✔ " + (stat.Copied > 0 ? Sys.Fmt(stat.Bytes) + " · " + Plural(stat.Copied, "archivo", "archivos") : "ya estaba al día"), b2 ? 2 : 1); });
+                        L("[" + x.b.Name + "] restaurados " + stat.Copied.ToString("N0") + " de " + stat.Files.ToString("N0") + " archivos (" + Sys.Fmt(stat.Bytes) + "), omitidos " + stat.Skipped.ToString("N0") + ", fallidos " + stat.Failed.ToString("N0"));
+                        foreach (string er in stat.Errors) L("    " + er);
+                        Progress((int)(Math.Min(total, done) * 100 / total), label, Sys.Fmt(Math.Min(total, done)) + " de " + Sys.Fmt(total));
+                    }
+                    L(""); L(bad == 0 ? "✔ Restauración terminada." : "⚠ Restauración terminada con " + bad + " carpetas con errores.");
                 }
-                L(""); L("✔ Restauración terminada.");
-                UI(delegate { busy = false; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = true; st.Text = "Listo"; });
+                catch (Exception ex) { L("ERROR: " + ex.Message); bad++; }
+                string took = sw.Elapsed.TotalMinutes >= 1 ? (int)sw.Elapsed.TotalMinutes + " min " + sw.Elapsed.Seconds + " s" : sw.Elapsed.Seconds + " s";
+                UI(delegate
+                {
+                    SetBusy(false); pbar.Set(100, bad == 0 ? "Restauración terminada" : "Terminada con avisos", took); pbar.Active = false;
+                    strip.Set(Sys.Fmt(bytes), bad == 0 ? "restaurados correctamente" : "restaurados, con avisos", plan.Count + " carpetas  ·  " + Plural(files, "archivo", "archivos") + "  ·  " + took, bad == 0 ? Brand.Green : Color.FromArgb(190, 110, 0)); st.Text = "Listo";
+                });
             });
             th.IsBackground = true; th.Start();
         }

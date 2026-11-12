@@ -65,7 +65,7 @@ namespace CajaGigaTech
                 Brand.Percent(this, 0);
                 foreach (var card in todos)
                 {
-                    var c = (CleanCat)card.Data; CleanerCore.Measure(c); Brand.Percent(this, ++hecho * 100 / todos.Count);
+                    var c = (CleanCat)card.Data; Brand.Status(this, "Analizando: " + c.Name); CleanerCore.Measure(c); Brand.Percent(this, ++hecho * 100 / todos.Count);
                     UI(delegate { card.SetRight(c.Size > 0 ? Sys.Fmt(c.Size) : "0 KB", c.Size > 1073741824L ? 2 : 0); card.Sub = c.Note + (c.Files > 0 ? "  ·  " + c.Files.ToString("N0") + " archivos" : ""); UpdateTotal(); });
                 }
                 UI(delegate { busy = false; bScan.Enabled = bClean.Enabled = true; st.Text = "Análisis terminado"; UpdateTotal(); });
@@ -84,7 +84,7 @@ namespace CajaGigaTech
             {
                 long freed = 0;
                 int hecho = 0; Brand.Percent(this, 0);
-                foreach (var c in sel) { UI(delegate { st.Text = "Limpiando: " + c.Name + "…"; }); freed += CleanerCore.Clean(c, null); Brand.Percent(this, ++hecho * 100 / sel.Count); }
+                foreach (var c in sel) { UI(delegate { st.Text = "Limpiando: " + c.Name + "…"; }); Brand.Status(this, "Limpiando: " + c.Name); freed += CleanerCore.Clean(c, null); Brand.Percent(this, ++hecho * 100 / sel.Count); }
                 UI(delegate { busy = false; bScan.Enabled = bClean.Enabled = true; st.Text = "Liberado: " + Sys.Fmt(freed); Scan(); });
             });
             th.IsBackground = true; th.Start();
@@ -205,6 +205,7 @@ namespace CajaGigaTech
                 foreach (string name in names)
                 {
                     n++; string nm = Nice(name); UI(delegate { st.Text = "Quitando " + n + " de " + names.Count + ": " + nm + " …"; });
+                    Brand.Percent(this, (n - 1) * 100 / names.Count); Brand.Status(this, "Quitando " + nm + " (" + n + " de " + names.Count + ")");
                     string e;
                     Ps.Out("Get-AppxPackage -AllUsers -Name '" + Ps.Q(name) + "' | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; " +
                            "Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq '" + Ps.Q(name) + "' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null", 300000, out e);
@@ -309,6 +310,7 @@ namespace CajaGigaTech
                 foreach (var a in sel)
                 {
                     i++; UI(delegate { st.Text = "Instalando " + a.Name + " (" + i + "/" + sel.Count + ")…"; }); L("▶ " + a.Name);
+                    Brand.Percent(this, (i - 1) * 100 / sel.Count); Brand.Status(this, "Instalando " + a.Name + " (" + i + " de " + sel.Count + ")");
                     int rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e --silent --accept-package-agreements --accept-source-agreements", delegate (string s) { if (s.Trim().Length > 3 && !s.Trim().StartsWith("-") && !s.Contains("█")) L("   " + s); }, 1800000, false);
                     if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ listo"); } else L("   ✖ código " + rc);
                 }

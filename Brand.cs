@@ -133,10 +133,23 @@ namespace CajaGigaTech
             }
             catch { }
         }
+        // Texto que se escribe sobre la barra (qué se está haciendo); null/"" lo quita
+        public static void Status(Control owner, string text)
+        {
+            try
+            {
+                if (owner == null || owner.IsDisposed) return;
+                owner.BeginInvoke(new Action(delegate { var s = FindStrip(owner); if (s != null) s.Text = text ?? ""; }));
+            }
+            catch { }
+        }
 
+        // Barra de progreso VISIBLE de toda ventana: ocupa la parte baja de la cabecera. En reposo es la línea lima de siempre;
+        // mientras hay trabajo se ve una barra con relleno y, si se conoce, el porcentaje y lo que se está haciendo.
         class ProgressStrip : Control
         {
-            int count; public int Pct = -1; float pos; System.Windows.Forms.Timer t;
+            int count; public int Pct = -1; float pos; System.Windows.Forms.Timer t; string text = "";
+            public override string Text { get { return text; } set { text = value ?? ""; Invalidate(); } }
             public ProgressStrip()
             {
                 SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
@@ -147,22 +160,39 @@ namespace CajaGigaTech
             {
                 count = Math.Max(0, count + d);
                 if (count > 0) { if (!t.Enabled) { pos = -0.3f; t.Start(); } }
-                else { t.Stop(); Pct = -1; }
+                else { t.Stop(); Pct = -1; text = ""; }
                 Invalidate();
             }
             protected override void Dispose(bool disposing) { if (disposing && t != null) t.Dispose(); base.Dispose(disposing); }
             protected override void OnPaint(PaintEventArgs e)
             {
                 var g = e.Graphics; int w = ClientSize.Width, h = ClientSize.Height;
-                if (count == 0) { using (var b = new SolidBrush(Lima)) g.FillRectangle(b, 0, 0, w, h); return; }
-                using (var b = new SolidBrush(Color.FromArgb(70, 70, 70))) g.FillRectangle(b, 0, 0, w, h);
-                using (var b = new SolidBrush(Lima))
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                if (count == 0)
                 {
-                    if (Pct >= 0) g.FillRectangle(b, 0, 0, (int)(w * Math.Min(100, Pct) / 100.0), h);
-                    else
+                    using (var b = new SolidBrush(Dark)) g.FillRectangle(b, 0, 0, w, h);                       // reposo: línea lima fina abajo
+                    int lh = Math.Max(3, h / 4); using (var b = new SolidBrush(Lima)) g.FillRectangle(b, 0, h - lh, w, lh);
+                    return;
+                }
+                using (var b = new SolidBrush(Color.FromArgb(52, 52, 52))) g.FillRectangle(b, 0, 0, w, h);
+                Rectangle fill;
+                if (Pct >= 0) fill = new Rectangle(0, 0, (int)(w * Math.Min(100, Pct) / 100.0), h);
+                else { int sw = (int)(w * 0.3f), x = (int)(w * pos), x0 = Math.Max(0, x), x1 = Math.Min(w, x + sw); fill = new Rectangle(x0, 0, Math.Max(0, x1 - x0), h); }
+                if (fill.Width > 0) using (var b = new SolidBrush(Lima)) g.FillRectangle(b, fill);
+                // texto: «Qué se hace · 37 %», claro sobre lo vacío y oscuro sobre el relleno
+                string label = (text.Length > 0 ? text : "Trabajando…") + (Pct >= 0 ? "   " + Math.Min(100, Pct) + " %" : "");
+                using (var f = new Font("Segoe UI Semibold", 8.5f))
+                {
+                    var sf = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+                    var all = new RectangleF(6, 0, w - 12, h);
+                    var st = g.Save();
+                    using (var b = new SolidBrush(Color.FromArgb(235, 235, 235))) g.DrawString(label, f, b, all, sf);
+                    g.Restore(st);
+                    if (fill.Width > 0)
                     {
-                        int sw = (int)(w * 0.3f), x = (int)(w * pos), x0 = Math.Max(0, x), x1 = Math.Min(w, x + sw);
-                        if (x1 > x0) g.FillRectangle(b, x0, 0, x1 - x0, h);
+                        g.SetClip(fill);
+                        using (var b = new SolidBrush(Color.FromArgb(25, 40, 10))) g.DrawString(label, f, b, all, sf);
+                        g.ResetClip();
                     }
                 }
             }
@@ -172,9 +202,9 @@ namespace CajaGigaTech
         public static Panel Header(string title, string subtitle, Func<int, int> sc)
         {
             var host = new Panel();
-            host.Dock = DockStyle.Top; host.Height = sc(54) + sc(5);
+            host.Dock = DockStyle.Top; host.Height = sc(54) + sc(20);
 
-            var line = new ProgressStrip(); line.Dock = DockStyle.Bottom; line.Height = sc(5);
+            var line = new ProgressStrip(); line.Dock = DockStyle.Bottom; line.Height = sc(20);
             var head = new Panel(); head.Dock = DockStyle.Fill; head.BackColor = Dark;
 
             var pic = new PictureBox();

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -95,7 +95,7 @@ namespace CajaGigaTech
             }
             if (glyph.Length > 0) { T(g, glyph, fGlyph, Enabled ? Brand.Green : Color.Silver, x, 0, Sc(28), H, Center); x += Sc(36); }
             int rx = W - Sc(14), avail = rx - x;
-            int rw = right.Length > 0 ? Math.Min((int)Math.Ceiling(g.MeasureString(right, fRight, 1000, Right).Width) + Sc(4), avail / 2) : 0;
+            int rw = right.Length > 0 ? Math.Min((int)Math.Ceiling(g.MeasureString(right, fRight, 1000, Right).Width) + Sc(4), avail * 6 / 10) : 0;
             int bw = badge.Length > 0 ? Math.Min((int)Math.Ceiling(g.MeasureString(badge, fBadge, 1000, Center).Width) + Sc(16), avail / 2) : 0, bh = Sc(18);
             Color tc = Enabled ? Brand.Dark : Color.Gray;
             if (sub.Length > 0)
@@ -183,6 +183,54 @@ namespace CajaGigaTech
         {
             var l = new Label { Text = text, AutoSize = false, Height = Sc(60), Width = Avail() - Sc(10), Font = Brand.Body(10f), ForeColor = Brand.Muted, TextAlign = ContentAlignment.MiddleCenter };
             Controls.Add(l); SetFlowBreak(l, true); return l;
+        }
+    }
+
+    // Barra de progreso grande para dentro de una ventana: relleno verde con el porcentaje, el texto de lo que se hace a la izquierda
+    // y, a la derecha, un dato extra (p. ej. «1,2 GB de 4,6 GB»). Pct = -1 → animación de «trabajando» sin porcentaje.
+    class PBar : Control
+    {
+        readonly Func<int, int> Sc; int pct = -1; string text = "", extra = ""; bool active; float pos; System.Windows.Forms.Timer t;
+        public PBar(Func<int, int> sc)
+        {
+            Sc = sc; Height = sc(30); Dock = DockStyle.Top; BackColor = Brand.Bg;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            t = new System.Windows.Forms.Timer { Interval = 30 }; t.Tick += delegate { pos += 0.02f; if (pos > 1f) pos = -0.3f; Invalidate(); };
+        }
+        public void Set(int percent, string label, string right)
+        {
+            pct = percent; text = label ?? ""; extra = right ?? ""; Invalidate();
+            if (pct < 0 && active && !t.Enabled) t.Start(); else if (pct >= 0 && t.Enabled) t.Stop();
+        }
+        public bool Active { get { return active; } set { active = value; if (active && pct < 0) t.Start(); else t.Stop(); Invalidate(); } }
+        protected override void Dispose(bool disposing) { if (disposing && t != null) t.Dispose(); base.Dispose(disposing); }
+        static GraphicsPath RR(RectangleF r, float rad)
+        {
+            var p = new GraphicsPath(); float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height)); if (d < 1) d = 1;
+            p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90); p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure(); return p;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.Clear(Parent != null ? Parent.BackColor : Brand.Bg);
+            var r = new RectangleF(Sc(12), Sc(2), Width - Sc(24), Height - Sc(4));
+            using (var p = RR(r, Sc(6))) using (var b = new SolidBrush(Color.FromArgb(222, 228, 223))) g.FillPath(b, p);
+            RectangleF fill;
+            if (pct >= 0) fill = new RectangleF(r.X, r.Y, Math.Max(pct > 0 ? Sc(10) : 0, r.Width * Math.Min(100, pct) / 100f), r.Height);
+            else { float sw = r.Width * 0.3f, x = r.X + r.Width * pos; float x0 = Math.Max(r.X, x), x1 = Math.Min(r.Right, x + sw); fill = new RectangleF(x0, r.Y, Math.Max(0, x1 - x0), r.Height); }
+            if (fill.Width > 1) using (var p = RR(fill, Sc(6))) using (var b = new SolidBrush(Brand.Primary)) g.FillPath(b, p);
+            string left = text + (pct >= 0 ? "   " + Math.Min(100, pct) + " %" : "");
+            var fnt = new Font("Segoe UI Semibold", 9f); var sf = new StringFormat(StringFormatFlags.NoWrap) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+            var sfR = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+            float rw = extra.Length > 0 ? g.MeasureString(extra, fnt).Width + Sc(8) : 0;
+            var lr = new RectangleF(r.X + Sc(12), r.Y, Math.Max(10, r.Width - Sc(24) - rw), r.Height); var rr = new RectangleF(r.Right - rw - Sc(10), r.Y, rw, r.Height);
+            // el texto se dibuja dos veces: oscuro sobre el track claro y blanco recortado al relleno, para que se lea siempre
+            using (var b = new SolidBrush(Color.FromArgb(40, 48, 42))) { g.DrawString(left, fnt, b, lr, sf); if (extra.Length > 0) g.DrawString(extra, fnt, b, rr, sfR); }
+            if (fill.Width > 1)
+            {
+                g.SetClip(fill); using (var b = new SolidBrush(Color.White)) { g.DrawString(left, fnt, b, lr, sf); if (extra.Length > 0) g.DrawString(extra, fnt, b, rr, sfR); }
+                g.ResetClip();
+            }
+            fnt.Dispose();
         }
     }
 

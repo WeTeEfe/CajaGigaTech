@@ -206,8 +206,15 @@ namespace CajaGigaTech
             logTitle.Text = (open ? "▾" : "▸") + "  Registro de lo que se hizo";
         }
 
+        // sfc, DISM, chkdsk… imprimen su avance como «Verificación 45 % completado» o «[====  30,0%  ]»: se pasa a la barra de progreso
+        static readonly System.Text.RegularExpressions.Regex PctLine = new System.Text.RegularExpressions.Regex(@"(\d{1,3})(?:[.,]\d)?\s*%", System.Text.RegularExpressions.RegexOptions.Compiled);
         protected void Log(string s)
         {
+            if (s != null && (s.IndexOf("complet", StringComparison.OrdinalIgnoreCase) >= 0 || (s.IndexOf('[') >= 0 && s.IndexOf(']') >= 0) || s.IndexOf("verific", StringComparison.OrdinalIgnoreCase) >= 0 || s.IndexOf("progres", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                var m = PctLine.Match(s); int v;
+                if (m.Success && int.TryParse(m.Groups[1].Value, out v) && v >= 0 && v <= 100) Brand.Percent(this, v);
+            }
             UI(delegate { if (!logOpen) SetLog(true); log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); });
         }
 
@@ -235,7 +242,7 @@ namespace CajaGigaTech
             {
                 if (busy) return;
                 if (confirm != null && MessageBox.Show(this, confirm, text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-                busy = true; foreach (var x in all) x.Enabled = false; status.Text = "Trabajando…"; SetLog(true); log.AppendText((log.TextLength > 0 ? "\n" : "") + "▶ " + text + "\n");
+                busy = true; foreach (var x in all) x.Enabled = false; status.Text = "Trabajando…"; SetLog(true); log.AppendText((log.TextLength > 0 ? "\n" : "") + "▶ " + text + "\n"); Brand.Status(this, text);
                 var th = Brand.Work(this, delegate ()
                 {
                     try { run(Log); } catch (Exception ex) { Log("ERROR: " + ex.Message); }

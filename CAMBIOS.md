@@ -2,6 +2,12 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.7.0
+- Progreso visible en TODAS las ventanas: la barra de la cabecera ahora es una barra gráfica de verdad (relleno, porcentaje y el texto de lo que se está haciendo; con animación cuando no se conoce el porcentaje). Las acciones de Reparar Windows, SFC, DISM y chkdsk pasan su porcentaje real a la barra; el Limpiador, Bloatware y Kit post-formateo muestran en qué elemento van.
+- Salud de disco, detalles técnicos al estilo CrystalDiskInfo: tabla SMART completa (ID, atributo, actual, peor, umbral y valor bruto en hexadecimal, con punto de color por estado) para discos SATA, y el registro de salud real para discos NVMe (reserva disponible, vida usada, total leído y escrito, comandos, apagados inesperados, errores de integridad…). Más datos de cabecera: modelo, firmware, serie, capacidad en bytes, unidades, velocidad de rotación. En NVMe la vida usada sale del propio disco.
+- Respaldo de datos del cliente: los tamaños se calculan solos al abrir y al cambiar de usuario (se quitó «Calcular tamaños»); arriba se ve cuánto se copiará y cuánto espacio libre hay en el destino (con aviso si no cabe). Al respaldar o restaurar hay una barra con porcentaje y bytes copiados, y cada tarjeta muestra su propio resultado (✔ tamaño y archivos, o ⚠ con errores) en vez de un registro de texto; el resumen final y «Abrir carpeta del respaldo» aparecen al terminar. El detalle técnico queda plegado en «Ver detalle».
+- Desinstalar programas: al borrar los restos se ve EN VIVO cada archivo, clave y servicio que se elimina (una línea por elemento), el elemento actual, una barra con porcentaje y contador («1.380 de 2.500») y el tiempo. Mientras se desinstala o se buscan restos, una barra indica la etapa y, en el borrado en masa, el avance por programas. Se guarda el registro completo junto a la copia del registro.
+
 ## 1.6.1
 - Desinstalador de Office con interfaz de tarjetas: los productos detectados y las cuatro opciones (conservar licencia, borrar configuración de usuario, punto de restauración, exportar claves) como tarjetas marcables, con las recomendadas y la de «Con cuidado» etiquetadas. El registro solo aparece al ejecutar.
 - Mapa de espacio: se abre más grande por defecto (pensado para Full HD).
