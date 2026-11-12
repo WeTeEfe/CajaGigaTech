@@ -788,6 +788,15 @@ namespace CajaGigaTech
             pvTimer.Tick += delegate { pvTimer.Stop(); if (!sc.Panel2Collapsed) ShowPreview(); };
             bPrev.Click += delegate { TogglePreview(); };
             lv.DoubleClick += delegate { OpenSel(false); };
+            // Arrastrar los seleccionados hacia el Explorador (o el escritorio): copia por defecto; Mayús = mover, como en Windows
+            lv.ItemDrag += delegate
+            {
+                var items = SelItems(); if (items.Count == 0) return;
+                var paths = items.Select(i => ix.PathOf(i)).Where(p => File.Exists(p) || Directory.Exists(p)).ToArray(); if (paths.Length == 0) return;
+                var data = new DataObject(); data.SetData(DataFormats.FileDrop, paths);
+                DragDropEffects fx; try { fx = lv.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move); } catch { return; }
+                if (fx == DragDropEffects.Move) PruneMissing(items);                          // si se movieron, dejan de salir en la lista
+            };
             lv.Controls.Add(selBar); lv.Resize += delegate { if (selBar.Visible) PlaceSelBar(); };
             ((BufListView)lv).MarqueeHits = MarqueeHits;
             ((BufListView)lv).IsEmptyCell = delegate (int i) { return i >= 0 && i < hits.Count && hits[i] == Pad; };
@@ -1368,6 +1377,18 @@ namespace CajaGigaTech
             if (groupedShown) RebuildRows(); else { hits = baseRes; lv.VirtualListSize = hits.Count; lv.Invalidate(); }
             ClearPreview();
             st.Text = ok + " eliminado" + (ok == 1 ? "" : "s") + (permanent ? " para siempre" : " (a la Papelera)") + (fail > 0 ? "  ·  " + fail + " no se pudieron eliminar: " + firstErr : "");
+        }
+
+        // Quita de la lista los elementos que ya no existen en su sitio (por ejemplo, tras moverlos arrastrándolos al Explorador)
+        void PruneMissing(List<int> items)
+        {
+            int n = 0;
+            foreach (int i in items) { string p = ix.PathOf(i); if (!File.Exists(p) && !Directory.Exists(p)) { removed.Add(i); n++; } }
+            if (n == 0) return;
+            baseRes = baseRes.Where(i => !removed.Contains(i)).ToList(); stat.Clear();
+            lv.SelectedIndices.Clear();
+            if (groupedShown) RebuildRows(); else { hits = baseRes; lv.VirtualListSize = hits.Count; lv.Invalidate(); }
+            ClearPreview(); st.Text = n + " elemento" + (n == 1 ? "" : "s") + " movido" + (n == 1 ? "" : "s") + " (ya no salen en la lista).";
         }
 
         // Copiar / Cortar los archivos y carpetas seleccionados AL PORTAPAPELES DE WINDOWS (como en el Explorador): luego se pega con

@@ -1,6 +1,9 @@
-# Historial de versiones · Caja de Herramientas GigaTech
+﻿# Historial de versiones · Caja de Herramientas GigaTech
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
+
+## 1.0.8
+- Buscador de archivos: se pueden arrastrar los archivos seleccionados al Explorador o al escritorio (copia; con Mayús, mueve y los quita de la lista).
 
 ## 1.0.7
 - Buscador de archivos: Copiar y Cortar (Ctrl+C / Ctrl+X y menú del clic derecho) hacia el portapapeles de Windows; se pegan con Ctrl+V en el Explorador. Funciona con varios archivos y carpetas.
