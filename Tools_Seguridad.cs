@@ -219,7 +219,12 @@ namespace CajaGigaTech
     class HostsForm : ToolBase
     {
         public static string HostsPath = @"C:\Windows\System32\drivers\etc\hosts";
-        TextBox box; Label st;
+        // El archivo se guarda como texto normal. Las entradas que se APAGAN desde aquí se dejan comentadas con la marca «#GT# »
+        // (así se distinguen de los comentarios de Windows y se pueden volver a encender).
+        const string Off = "#GT# ";
+        static readonly Regex Entry = new Regex(@"^\s*(#GT#\s*)?(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]*:[0-9a-fA-F:]+)\s+(\S.*?)\s*$");
+
+        List<string> lines = new List<string>(); CardList list; SummaryStrip strip; TextBox box; Panel rawHost; Label st; Button bRaw, bSave; bool rawMode, dirty, building;
 
         const string Original =
             "# Copyright (c) 1993-2009 Microsoft Corp.\r\n#\r\n# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.\r\n#\r\n" +
@@ -228,58 +233,129 @@ namespace CajaGigaTech
             "# lines or following the machine name denoted by a '#' symbol.\r\n#\r\n# For example:\r\n#\r\n#      102.54.94.97     rhino.acme.com          # source server\r\n" +
             "#       38.25.63.10     x.acme.com              # x client host\r\n\r\n# localhost name resolution is handled within DNS itself.\r\n#\t127.0.0.1       localhost\r\n#\t::1             localhost\r\n";
 
-        public HostsForm() : base("Editor del archivo hosts", "Redirige o bloquea nombres de sitios en este equipo", 840, 600)
+        public HostsForm() : base("Editor del archivo hosts", "Bloquea o redirige nombres de sitios en este equipo. Cada entrada se puede encender o apagar con su casilla", 1100, 680)
         {
-            box = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false, AcceptsReturn = true, AcceptsTab = true, Font = new Font("Consolas", 9.5f), BorderStyle = BorderStyle.None, BackColor = Brand.Panel };
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(10), Sc(12), Sc(6)) }; host.Controls.Add(box);
-            st = new Label { Dock = DockStyle.Bottom, Height = Sc(22), ForeColor = Brand.Muted, Font = Brand.Body(8f), Padding = new Padding(Sc(12), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft };
-            var bar = SidePanel();
-            var bSave = Btn("Guardar", true, 100); var bReload = Btn("Recargar", false, 100); var bAdd = Btn("Agregar línea…", false, 130); var bDef = Btn("Restaurar original", false, 150); var bFlush = Btn("Vaciar caché DNS", false, 150);
-            SideGroup(bar, "Archivo"); SideAdd(bar, bSave); SideAdd(bar, bReload); SideAdd(bar, bDef);
-            SideGroup(bar, "Editar"); SideAdd(bar, bAdd);
-            SideGroup(bar, "Red"); SideAdd(bar, bFlush);
-            Compose(host, bar, st);
+            strip = new SummaryStrip(Sc); strip.Set("…", "leyendo el archivo hosts", "", Brand.Green);
+            list = new CardList(Sc) { MinCardWidth = 360 };
+            box = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false, AcceptsReturn = true, AcceptsTab = true, Font = new Font("Consolas", 9.5f), BorderStyle = BorderStyle.None, BackColor = Color.White };
+            rawHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(14), Sc(4), Sc(14), Sc(6)), Visible = false, BackColor = Brand.Bg };
+            var rawFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; rawFrame.Controls.Add(box); rawHost.Controls.Add(rawFrame);
+            var center = new Panel { Dock = DockStyle.Fill }; center.Controls.Add(list); center.Controls.Add(rawHost);
+            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(112) };
+            bSave = Btn("Guardar", true, 110); var bReload = Btn("Recargar", false, 100); var bBlock = Btn("Bloquear un sitio…", false, 170); var bAdd = Btn("Redirigir un nombre…", false, 180);
+            bRaw = Btn("Editar como texto", false, 160); var bDef = Btn("Restaurar original", false, 160); var bFlush = Btn("Vaciar caché DNS", false, 150);
+            st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(14), Sc(86)) };
+            bar.Controls.AddRange(new Control[] { bSave, bReload, bBlock, bAdd, bRaw, bDef, bFlush, st });
+            Action place = delegate
+            {
+                int x = Sc(14); foreach (var b in new[] { bBlock, bAdd, bRaw }) { b.Location = new Point(x, Sc(8)); x += b.Width + Sc(8); }
+                int r = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bSave, bReload }) { r -= b.Width; b.Location = new Point(r, Sc(8)); r -= Sc(8); }
+                int y2 = Sc(8) + Sc(36); x = Sc(14); foreach (var b in new[] { bDef, bFlush }) { b.Location = new Point(x, y2 - Sc(0)); x += b.Width + Sc(8); }
+                st.Width = Math.Max(Sc(60), bar.ClientSize.Width - Sc(28));
+            };
+            bar.Resize += delegate { place(); };
+            Compose(center, bar, strip); place();
             bSave.Click += delegate { Save(); };
-            bReload.Click += delegate { Load(); };
+            bReload.Click += delegate { if (!dirty || MessageBox.Show(this, "Hay cambios sin guardar. ¿Descartarlos y volver a leer el archivo?", "Recargar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Load(); };
+            bBlock.Click += delegate { Block(); };
             bAdd.Click += delegate { AddLine(); };
+            bRaw.Click += delegate { SetRaw(!rawMode); };
             bDef.Click += delegate
             {
                 if (MessageBox.Show(this, "Se reemplaza el contenido por el hosts original de Windows (se pierden tus líneas; antes se guarda una copia al pulsar Guardar). ¿Continuar?", "Restaurar original", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
-                { box.Text = Original; st.Text = "Contenido original cargado: pulsa Guardar para aplicarlo."; }
+                { lines = Split(Original); dirty = true; if (rawMode) box.Text = Original; Render(); st.Text = "Contenido original cargado: pulsa Guardar para aplicarlo."; }
             };
             bFlush.Click += delegate { Sys.Run("ipconfig.exe", "/flushdns", null); st.Text = "Caché DNS vaciada."; };
             Shown += delegate { Load(); };
         }
 
+        static List<string> Split(string t) { var l = (t ?? "").Replace("\r\n", "\n").Split('\n').ToList(); if (l.Count > 0 && l[l.Count - 1] == "") l.RemoveAt(l.Count - 1); return l; }
+
         void Load()
         {
-            try { box.Text = File.Exists(HostsPath) ? File.ReadAllText(HostsPath, Encoding.UTF8) : ""; box.SelectionStart = 0; box.SelectionLength = 0; st.Text = HostsPath + (File.Exists(HostsPath) ? "" : "  (no existe: se creará al guardar)"); }
+            try
+            {
+                lines = Split(File.Exists(HostsPath) ? File.ReadAllText(HostsPath, Encoding.UTF8) : ""); dirty = false; if (rawMode) box.Text = string.Join("\r\n", lines.ToArray());
+                st.Text = HostsPath + (File.Exists(HostsPath) ? "" : "  (no existe: se creará al guardar)"); Render();
+            }
             catch (Exception ex) { st.Text = "No se pudo leer: " + ex.Message; }
+        }
+
+        void SetRaw(bool on)
+        {
+            if (on) { box.Text = string.Join("\r\n", lines.ToArray()); }
+            else { lines = Split(box.Text); Render(); }
+            rawMode = on; rawHost.Visible = on; list.Visible = !on; bRaw.Text = on ? "Volver a las tarjetas" : "Editar como texto";
+            if (on) box.Focus();
+        }
+
+        void Render()
+        {
+            building = true; list.SuspendLayout(); list.Clear(); int act = 0, off = 0;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                var m = Entry.Match(lines[i]); if (!m.Success) continue;
+                bool disabled = m.Groups[1].Success; string ip = m.Groups[2].Value, rest = m.Groups[3].Value, hosts = rest, note = "";
+                int h = rest.IndexOf('#'); if (h >= 0) { hosts = rest.Substring(0, h).Trim(); note = rest.Substring(h + 1).Trim(); }
+                if (hosts.Length == 0) continue;
+                bool block = (ip == "0.0.0.0" || ip == "127.0.0.1" || ip == "::1") && hosts.IndexOf("localhost", StringComparison.OrdinalIgnoreCase) < 0;
+                bool local = hosts.IndexOf("localhost", StringComparison.OrdinalIgnoreCase) >= 0;
+                int idx = i;
+                var c = list.Add(hosts, ip + (note.Length > 0 ? "  ·  " + note : ""), block ? "\uE711" : "\uE774", idx, !disabled);
+                c.SetBadge(local ? "Sistema" : block ? "Bloquea el sitio" : "Redirige a " + ip, local ? 0 : block ? 3 : 2);
+                if (disabled) off++; else act++;
+                var cm = new ContextMenuStrip(); cm.Items.Add("Eliminar esta entrada", null, delegate { lines.RemoveAt(idx); dirty = true; Render(); st.Text = "Entrada eliminada: pulsa Guardar para aplicarlo."; });
+                cm.Items.Add("Copiar la línea", null, delegate { try { Clipboard.SetText(lines[idx]); } catch { } }); c.ContextMenuStrip = cm;
+                c.CheckedChanged += delegate
+                {
+                    if (building) return; string l = lines[idx], clean = Regex.Replace(l, @"^\s*#GT#\s*", "");
+                    lines[idx] = c.Checked ? clean : Off + clean; dirty = true; st.Text = (c.Checked ? "Activada" : "Desactivada") + ": " + hosts + "  ·  pulsa Guardar para aplicarlo.";
+                    Counts();
+                };
+            }
+            if (act + off == 0) list.Note("No hay entradas en el archivo hosts. Usa «Bloquear un sitio…» o «Redirigir un nombre…» para agregar una.");
+            list.ResumeLayout(); list.Fit(); building = false; Counts();
+        }
+
+        void Counts()
+        {
+            int act = list.Cards.Count(c => c.Checked), total = list.Cards.Count();
+            strip.Set(act.ToString(), act == 1 ? "entrada activa" : "entradas activas", total + " en total  ·  clic derecho sobre una tarjeta para eliminarla" + (dirty ? "  ·  ● hay cambios sin guardar" : ""), dirty ? Color.FromArgb(190, 110, 0) : Brand.Green);
         }
 
         void Save()
         {
             try
             {
+                if (rawMode) lines = Split(box.Text);
                 if (File.Exists(HostsPath))
                 {
                     string bak = HostsPath + ".gigatech_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".bak"; File.Copy(HostsPath, bak, true);
                     File.SetAttributes(HostsPath, FileAttributes.Normal);
                 }
-                File.WriteAllText(HostsPath, box.Text.Replace("\r\n", "\n").Replace("\n", "\r\n"), new UTF8Encoding(false));
-                Sys.Run("ipconfig.exe", "/flushdns", null);
+                File.WriteAllText(HostsPath, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(false));
+                Sys.Run("ipconfig.exe", "/flushdns", null); dirty = false; Counts();
                 st.Text = "Guardado " + DateTime.Now.ToString("HH:mm:ss") + " (copia de seguridad junto al archivo; caché DNS vaciada).";
             }
             catch (Exception ex) { st.Text = "No se pudo guardar: " + ex.Message + "  (Defender u otro antivirus puede proteger el archivo hosts)"; }
         }
 
+        void Add(string line) { if (rawMode) SetRaw(false); lines.Add(line); dirty = true; Render(); st.Text = "Entrada agregada: pulsa Guardar para aplicarla."; list.ScrollControlIntoView(list.Controls[list.Controls.Count - 1]); }
+
+        void Block()
+        {
+            string s = Dlg.Ask(this, "Bloquear un sitio", "Nombre del sitio a bloquear (sin http://).\nEjemplo: sitio-a-bloquear.com", "", false);
+            if (s == null) return; s = s.Trim().ToLowerInvariant().Replace("http://", "").Replace("https://", "").TrimEnd('/');
+            if (!Regex.IsMatch(s, @"^[a-z0-9][a-z0-9\.\-_]*\.[a-z]{2,}$")) { MessageBox.Show(this, "Escribe un nombre de sitio válido, por ejemplo: ejemplo.com", "Bloquear un sitio"); return; }
+            Add("0.0.0.0 " + s); if (!s.StartsWith("www.")) Add("0.0.0.0 www." + s);
+        }
+
         void AddLine()
         {
-            string s = Dlg.Ask(this, "Agregar línea", "Escribe la IP y el nombre separados por un espacio.\nEjemplo: 127.0.0.1 sitio-a-bloquear.com", "127.0.0.1 ", false);
+            string s = Dlg.Ask(this, "Redirigir un nombre", "Escribe la IP y el nombre separados por un espacio.\nEjemplo: 192.168.1.20 servidor-oficina", "127.0.0.1 ", false);
             if (s == null) return; s = s.Trim();
-            if (!Regex.IsMatch(s, @"^\S+\s+\S+")) { MessageBox.Show(this, "Formato no válido. Usa: IP nombre", "Agregar línea"); return; }
-            string t = box.Text; if (t.Length > 0 && !t.EndsWith("\n")) t += "\r\n";
-            box.Text = t + s + "\r\n"; box.SelectionStart = box.TextLength; box.ScrollToCaret(); st.Text = "Línea agregada: pulsa Guardar para aplicarla.";
+            if (!Regex.IsMatch(s, @"^\S+\s+\S+")) { MessageBox.Show(this, "Formato no válido. Usa: IP nombre", "Redirigir un nombre"); return; }
+            Add(s);
         }
     }
 
@@ -287,13 +363,13 @@ namespace CajaGigaTech
     class AccountsForm : ToolBase
     {
         const string AdminSid = "S-1-5-32-544", UsersSid = "S-1-5-32-545";
-        ListView lv; Label st;
+        CardList lv; SummaryStrip strip; Label st;
 
-        public AccountsForm() : base("Cuentas locales", "Activa, desactiva, cambia contraseñas y permisos de las cuentas del equipo", 940, 580)
+        public AccountsForm() : base("Cuentas locales", "Elige una cuenta y usa los botones: activar, contraseña, administrador, cambiar nombre…", 1180, 700)
         {
-            lv = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false, BackColor = Brand.Panel, BorderStyle = BorderStyle.None };
-            lv.Columns.Add("Cuenta", Sc(170)); lv.Columns.Add("Estado", Sc(100)); lv.Columns.Add("Tipo", Sc(110)); lv.Columns.Add("Contraseña", Sc(120)); lv.Columns.Add("Último inicio", Sc(130)); lv.Columns.Add("Descripción", Sc(250));
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(10), Sc(12), Sc(6)) }; host.Controls.Add(lv);
+            lv = new CardList(Sc) { Radio = true, MinCardWidth = 340 };
+            strip = new SummaryStrip(Sc); strip.Set("…", "leyendo las cuentas", "", Brand.Green);
+            var host = new Panel { Dock = DockStyle.Fill }; host.Controls.Add(lv); host.Controls.Add(strip);
             st = new Label { Dock = DockStyle.Bottom, Height = Sc(22), ForeColor = Brand.Muted, Font = Brand.Body(8f), Padding = new Padding(Sc(12), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft };
             // columna de acciones a la izquierda, agrupadas por tema (igual que las demás ventanas)
             var bar = new FlowLayoutPanel { Dock = DockStyle.Left, Width = Sc(290), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(Sc(8), Sc(8), Sc(4), Sc(8)) };
@@ -323,35 +399,39 @@ namespace CajaGigaTech
 
         string[] Sel()
         {
-            if (lv.SelectedItems.Count == 0) { st.Text = "Elige una cuenta de la lista."; return null; }
-            return (string[])lv.SelectedItems[0].Tag;       // { sid, nombre }
+            var c = lv.Selected; if (c == null) { st.Text = "Elige una cuenta de la lista."; return null; }
+            return (string[])c.Data;       // { sid, nombre }
         }
 
         void LoadList()
         {
-            lv.Items.Clear();
+            string keep = null; { var cur = lv.Selected; if (cur != null) keep = ((string[])cur.Data)[0]; }
+            lv.SuspendLayout(); lv.Clear(); int nAct = 0, nAdm = 0, total = 0;
             try
             {
                 using (var ctx = new PrincipalContext(ContextType.Machine))
                 {
                     var admins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     try { using (var g = GroupPrincipal.FindByIdentity(ctx, IdentityType.Sid, AdminSid)) if (g != null) foreach (Principal m in g.GetMembers()) admins.Add(m.Sid.Value); } catch { }
+                    var users = new List<UserPrincipal>();
                     using (var searcher = new PrincipalSearcher(new UserPrincipal(ctx)))
-                        foreach (Principal pr in searcher.FindAll())
-                        {
-                            var u = pr as UserPrincipal; if (u == null) continue;
-                            string pw = u.PasswordNotRequired ? "sin contraseña" : (u.LastPasswordSet.HasValue ? "establecida" : "sin contraseña");
-                            bool en = u.Enabled ?? false;
-                            var it = new ListViewItem(u.Name) { Tag = new[] { u.Sid.Value, u.Name } };
-                            it.SubItems.Add(en ? "Activa" : "Desactivada"); it.SubItems.Add(admins.Contains(u.Sid.Value) ? "Administrador" : "Estándar"); it.SubItems.Add(pw);
-                            it.SubItems.Add(u.LastLogon.HasValue ? u.LastLogon.Value.ToString("dd/MM/yyyy HH:mm") : "nunca"); it.SubItems.Add(u.Description ?? "");
-                            if (!en) it.ForeColor = Color.Gray;
-                            lv.Items.Add(it);
-                        }
+                        foreach (Principal pr in searcher.FindAll()) { var u = pr as UserPrincipal; if (u != null) users.Add(u); }
+                    foreach (var u in users.OrderByDescending(x => x.Enabled ?? false).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        bool noPw = u.PasswordNotRequired || !u.LastPasswordSet.HasValue, en = u.Enabled ?? false, adm = admins.Contains(u.Sid.Value);
+                        string last = u.LastLogon.HasValue ? "último inicio " + u.LastLogon.Value.ToString("dd/MM/yyyy HH:mm") : "nunca ha iniciado sesión";
+                        string desc = string.IsNullOrWhiteSpace(u.Description) ? "" : "  ·  " + u.Description;
+                        var c = lv.Add(u.Name, (noPw ? "sin contraseña" : "con contraseña") + "  ·  " + last + desc, adm ? "" : "", new[] { u.Sid.Value, u.Name }, u.Sid.Value == keep);
+                        c.SetRight(adm ? "Administrador" : "Estándar", adm ? 2 : 0); c.SetBadge(en ? "Activa" : "Desactivada", en ? 1 : 0);
+                        if (noPw && en) c.SetBadge("Activa · sin contraseña", 2);
+                        total++; if (en) nAct++; if (adm) nAdm++;
+                    }
                 }
-                st.Text = lv.Items.Count + " cuentas locales.";
+                st.Text = total + " cuentas locales.";
             }
             catch (Exception ex) { st.Text = "No se pudieron leer las cuentas: " + ex.Message; }
+            lv.ResumeLayout(); lv.Fit();
+            strip.Set(total.ToString(), total == 1 ? "cuenta local" : "cuentas locales", nAct + " activas  ·  " + nAdm + " administradoras  ·  elige una y usa los botones de la izquierda", Brand.Green);
         }
 
         void ToggleEnabled()
@@ -409,7 +489,7 @@ namespace CajaGigaTech
             if (nn.Length == 0 || nn.Length > 20 || nn.IndexOfAny("\"/\\[]:;|=,+*?<>@".ToCharArray()) >= 0 || nn.EndsWith("."))
             { st.Text = "Nombre no válido: máximo 20 caracteres y sin \" / \\ [ ] : ; | = , + * ? < > @"; return; }
             if (string.Equals(nn, s[1], StringComparison.OrdinalIgnoreCase) && nn == s[1]) { st.Text = "Es el mismo nombre."; return; }
-            foreach (ListViewItem it in lv.Items) if (it != lv.SelectedItems[0] && string.Equals(it.Text, nn, StringComparison.OrdinalIgnoreCase)) { st.Text = "Ya existe una cuenta llamada «" + nn + "»."; return; }
+            foreach (var other in lv.Cards) if (other != lv.Selected && string.Equals(other.Title, nn, StringComparison.OrdinalIgnoreCase)) { st.Text = "Ya existe una cuenta llamada «" + nn + "»."; return; }
             if (MessageBox.Show(this, "«" + s[1] + "» pasará a llamarse «" + nn + "».\n\n• La cuenta conserva su identidad interna (SID): sus archivos y permisos siguen siendo suyos.\n• La carpeta C:\\Users\\" + s[1] + " mantiene su nombre (es lo normal y funciona bien; renombrarla a mano suele romper programas).\n• Si la cuenta tiene la sesión abierta, el cambio se ve al cerrar sesión.\n\n¿Continuar?",
                 "Cambiar nombre de usuario", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             // Autologin: si Winlogon tiene el nombre viejo como usuario de inicio automatico, el arranque automatico fallaria tras renombrar.

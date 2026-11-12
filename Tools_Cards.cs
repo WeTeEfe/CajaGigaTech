@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -23,7 +23,7 @@ namespace CajaGigaTech
             return "";                                                                  // carpeta
         }
 
-        public CleanerForm() : base("Limpiador de Windows", "Libera espacio: temporales, cachés, papelera y registros. Marca lo que quieras limpiar", 860, 660)
+        public CleanerForm() : base("Limpiador de Windows", "Libera espacio: temporales, cachés, papelera y registros. Marca lo que quieras limpiar", 1180, 720)
         {
             cats = CleanerCore.Categories();
             strip = new SummaryStrip(Sc); strip.Set("…", "midiendo lo que se puede limpiar", "", Brand.Green);
@@ -124,7 +124,7 @@ namespace CajaGigaTech
             return Regex.Replace(n, "(?<=[a-z])(?=[A-Z])|\\.", " ").Trim();
         }
 
-        public BloatForm() : base("Quitar bloatware", "Desinstala apps de la Microsoft Store que vienen de fábrica. Las «Recomendadas» suelen sobrar en un equipo de trabajo", 900, 660)
+        public BloatForm() : base("Quitar bloatware", "Desinstala apps de la Microsoft Store que vienen de fábrica. Las «Recomendadas» suelen sobrar en un equipo de trabajo", 1180, 720)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "leyendo las apps instaladas", "", Brand.Green);
             list = new CardList(Sc);
@@ -242,7 +242,7 @@ namespace CajaGigaTech
 
         CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Label st; Button bGo; volatile bool busy;
 
-        public PostFormatForm() : base("Kit post-formateo", "Instala programas básicos en lote con winget. Los marcados «Recomendado» son los de un equipo recién formateado", 860, 700)
+        public PostFormatForm() : base("Kit post-formateo", "Instala programas básicos en lote con winget. Los marcados «Recomendado» son los de un equipo recién formateado", 1180, 760)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "comprobando lo que ya está instalado", "", Brand.Green);
             list = new CardList(Sc);

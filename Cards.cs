@@ -22,6 +22,7 @@ namespace CajaGigaTech
         int badgeKind = 1, rightKind = 0; bool selectable = true, hover;
         public object Data;
         public event EventHandler CheckedChanged;
+        public event EventHandler Activated;          // clic en una tarjeta «de acción» (sin casilla)
         Font fTitle, fSub, fRight, fBadge, fGlyph;
         static readonly StringFormat Line = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center },
             Center = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center },
@@ -32,7 +33,7 @@ namespace CajaGigaTech
             Sc = sc;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             fTitle = Brand.Sub(10.5f); fSub = Brand.Body(8.5f); fRight = new Font("Segoe UI Semibold", 10f); fBadge = new Font("Segoe UI Semibold", 7.5f); fGlyph = new Font("Segoe MDL2 Assets", 15f);
-            Height = sc(58); Margin = new Padding(0, 0, 0, sc(6)); Cursor = Cursors.Hand;
+            Height = sc(62); Margin = new Padding(0, 0, sc(10), sc(10)); Cursor = Cursors.Hand;
         }
 
         public bool Checked { get { return chk; } set { if (chk == value) return; chk = value; Invalidate(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); } }
@@ -43,10 +44,16 @@ namespace CajaGigaTech
         public void SetRight(string text, int kind) { right = text ?? ""; rightKind = kind; Invalidate(); }
         public string RightText { get { return right; } }
         public void SetBadge(string text, int kind) { badge = text ?? ""; badgeKind = kind; Invalidate(); }
-        // false = tarjeta informativa (sin casilla; p. ej. un programa que ya está instalado)
-        public bool Selectable { get { return selectable; } set { selectable = value; Cursor = value ? Cursors.Hand : Cursors.Default; Invalidate(); } }
+        // false = sin casilla: tarjeta informativa o, si tiene Clickable, un botón (p. ej. abrir una herramienta de Windows)
+        bool clickable;
+        public bool Selectable { get { return selectable; } set { selectable = value; Cursor = value || clickable ? Cursors.Hand : Cursors.Default; Invalidate(); } }
+        public bool Clickable { get { return clickable; } set { clickable = value; Cursor = value || selectable ? Cursors.Hand : Cursors.Default; Invalidate(); } }
 
-        protected override void OnClick(EventArgs e) { base.OnClick(e); if (selectable && Enabled) Checked = !Checked; }
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e); if (!Enabled) return;
+            if (selectable) Checked = !Checked; else if (clickable && Activated != null) Activated(this, EventArgs.Empty);
+        }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
@@ -71,8 +78,8 @@ namespace CajaGigaTech
         {
             var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Parent != null ? Parent.BackColor : Brand.Bg);
-            bool on = chk && selectable; int W = Width, H = Height;
-            Box(g, new RectangleF(0.5f, 0.5f, W - 1.5f, H - 1.5f), Sc(6), on ? OnBg : Color.White, on ? Brand.Primary : (hover && selectable && Enabled ? Color.FromArgb(150, 170, 156) : Border), on ? 1.6f : 1f);
+            bool on = chk && selectable; int W = Width, H = Height; bool live = (selectable || clickable) && Enabled;
+            Box(g, new RectangleF(0.5f, 0.5f, W - 1.5f, H - 1.5f), Sc(6), on ? OnBg : (hover && clickable && Enabled ? Color.FromArgb(244, 250, 243) : Color.White), on ? Brand.Primary : (hover && live ? Color.FromArgb(150, 170, 156) : Border), on ? 1.6f : 1f);
             int x = Sc(14);
             if (selectable)
             {
@@ -86,62 +93,96 @@ namespace CajaGigaTech
                 else Box(g, new RectangleF(x, cy, cb, cb), Sc(4), Color.White, Color.FromArgb(150, 158, 152), 1.4f);
                 x += cb + Sc(12);
             }
-            if (glyph.Length > 0) { T(g, glyph, fGlyph, Enabled ? Brand.Green : Color.Silver, x, 0, Sc(30), H, Center); x += Sc(38); }
-            // derecha: dato + etiqueta
-            int rx = W - Sc(14);
-            if (right.Length > 0)
-            {
-                int rw = (int)Math.Ceiling(g.MeasureString(right, fRight, 1000, Right).Width) + Sc(4);
-                T(g, right, fRight, rightKind == 0 ? Brand.Dark : KindFg[rightKind], rx - rw, 0, rw, H, Right); rx -= rw + Sc(12);
-            }
-            if (badge.Length > 0)
-            {
-                int bw = (int)Math.Ceiling(g.MeasureString(badge, fBadge, 1000, Center).Width) + Sc(16), bh = Sc(20);
-                Box(g, new RectangleF(rx - bw, (H - bh) / 2f, bw, bh), bh / 2f, KindBg[badgeKind], Color.Empty, 1);
-                T(g, badge, fBadge, KindFg[badgeKind], rx - bw, (H - bh) / 2f, bw, bh, Center); rx -= bw + Sc(10);
-            }
-            int tw = Math.Max(Sc(40), rx - x);
+            if (glyph.Length > 0) { T(g, glyph, fGlyph, Enabled ? Brand.Green : Color.Silver, x, 0, Sc(28), H, Center); x += Sc(36); }
+            int rx = W - Sc(14), avail = rx - x;
+            int rw = right.Length > 0 ? Math.Min((int)Math.Ceiling(g.MeasureString(right, fRight, 1000, Right).Width) + Sc(4), avail / 2) : 0;
+            int bw = badge.Length > 0 ? Math.Min((int)Math.Ceiling(g.MeasureString(badge, fBadge, 1000, Center).Width) + Sc(16), avail / 2) : 0, bh = Sc(18);
             Color tc = Enabled ? Brand.Dark : Color.Gray;
-            if (sub.Length > 0) { T(g, title, fTitle, tc, x, Sc(7), tw, Sc(24), Line); T(g, sub, fSub, Soft, x, Sc(30), tw, Sc(20), Line); }
-            else T(g, title, fTitle, tc, x, 0, tw, H, Line);
+            if (sub.Length > 0)
+            {
+                // 1.ª línea: el nombre, con todo el ancho. 2.ª línea: detalle a la izquierda y, a la derecha, la etiqueta y el dato (tamaño, estado…)
+                T(g, title, fTitle, tc, x, Sc(7), Math.Max(Sc(40), avail), Sc(24), Line);
+                int r2 = rx;
+                if (rw > 0) { T(g, right, fRight, rightKind == 0 ? Brand.Dark : KindFg[rightKind], rx - rw, Sc(31), rw, Sc(22), Right); r2 = rx - rw - Sc(8); }
+                if (bw > 0) { Box(g, new RectangleF(r2 - bw, Sc(33), bw, bh), bh / 2f, KindBg[badgeKind], Color.Empty, 1); T(g, badge, fBadge, KindFg[badgeKind], r2 - bw, Sc(33), bw, bh, Center); r2 -= bw + Sc(8); }
+                T(g, sub, fSub, Soft, x, Sc(31), Math.Max(Sc(40), r2 - x), Sc(22), Line);
+            }
+            else
+            {
+                // sin detalle: todo en una línea, centrado en vertical
+                int r1 = rx;
+                if (rw > 0) { T(g, right, fRight, rightKind == 0 ? Brand.Dark : KindFg[rightKind], rx - rw, 0, rw, H, Right); r1 = rx - rw - Sc(8); }
+                if (bw > 0) { Box(g, new RectangleF(r1 - bw, (H - bh) / 2f, bw, bh), bh / 2f, KindBg[badgeKind], Color.Empty, 1); T(g, badge, fBadge, KindFg[badgeKind], r1 - bw, (H - bh) / 2f, bw, bh, Center); r1 -= bw + Sc(8); }
+                T(g, title, fTitle, tc, x, 0, Math.Max(Sc(40), r1 - x), H, Line);
+            }
         }
     }
 
-    // Lista vertical de tarjetas (con títulos de grupo opcionales) que ajusta el ancho de todas al de la ventana
+    // Rejilla de tarjetas: se reparten en 1 a 4 columnas según el ancho de la ventana (en Full HD caben 3-4), con títulos de grupo
+    // que ocupan una fila entera. Con Radio = true solo una tarjeta puede estar marcada (elegir un adaptador, un perfil…).
     class CardList : FlowLayoutPanel
     {
         readonly Func<int, int> Sc;
+        public bool Radio; public int MinCardWidth = 330, MaxColumns = 4;
+        bool guard;
         public CardList(Func<int, int> sc)
         {
-            Sc = sc; Dock = DockStyle.Fill; FlowDirection = FlowDirection.TopDown; WrapContents = false; AutoScroll = true; BackColor = Brand.Bg;
-            Padding = new Padding(sc(12), sc(4), sc(12), sc(8));
+            Sc = sc; Dock = DockStyle.Fill; FlowDirection = FlowDirection.LeftToRight; WrapContents = true; AutoScroll = true; BackColor = Brand.Bg;
+            Padding = new Padding(sc(12), sc(4), sc(2), sc(8));
             DoubleBuffered = true;
         }
         protected override void OnClientSizeChanged(EventArgs e) { base.OnClientSizeChanged(e); Fit(); }
 
-        int ItemW() { return Math.Max(Sc(300), ClientSize.Width - Padding.Horizontal - (VerticalScroll.Visible ? 0 : SystemInformation.VerticalScrollBarWidth)); }
-        public void Fit() { int w = ItemW(); SuspendLayout(); foreach (Control c in Controls) c.Width = w; ResumeLayout(); }
+        int Avail() { return Math.Max(Sc(300), ClientSize.Width - Padding.Horizontal - (VerticalScroll.Visible ? 0 : SystemInformation.VerticalScrollBarWidth)); }
+        int Cols() { int gap = Sc(10), min = Sc(MinCardWidth); return Math.Max(1, Math.Min(MaxColumns, (Avail() + gap) / (min + gap))); }
+        int CardW() { int gap = Sc(10), c = Cols(); return (Avail() - gap * c) / c; }
+        public void Fit()
+        {
+            int cw = CardW(), full = Avail() - Sc(10); SuspendLayout();
+            foreach (Control c in Controls) c.Width = c is SelCard ? cw : full;
+            ResumeLayout();
+        }
 
         public IEnumerable<SelCard> Cards { get { return Controls.OfType<SelCard>(); } }
         public IEnumerable<SelCard> Checked { get { return Cards.Where(c => c.Selectable && c.Checked); } }
+        public SelCard Selected { get { return Checked.FirstOrDefault(); } }
 
         public void Clear() { SuspendLayout(); var old = Controls.Cast<Control>().ToList(); Controls.Clear(); foreach (var c in old) c.Dispose(); ResumeLayout(); }
 
         public SelCard Add(string title, string sub, string glyph, object data, bool check)
         {
-            var c = new SelCard(Sc) { Title = title, Sub = sub, Glyph = glyph, Data = data, Width = ItemW() }; c.Checked = check; Controls.Add(c); return c;
+            var c = new SelCard(Sc) { Title = title, Sub = sub, Glyph = glyph, Data = data, Width = CardW() };
+            if (Radio)
+                c.CheckedChanged += delegate
+                {
+                    if (guard) return; guard = true;
+                    try
+                    {
+                        if (c.Checked) { foreach (var o in Cards) if (o != c && o.Checked) o.Checked = false; }
+                        else if (!Cards.Any(o => o.Checked)) c.Checked = true;                          // en modo «elegir uno» no se puede dejar sin elegir
+                    }
+                    finally { guard = false; }
+                };
+            c.Checked = check; Controls.Add(c); return c;
+        }
+
+        // Tarjeta que hace algo al pulsarla (sin casilla), p. ej. abrir una herramienta
+        public SelCard AddAction(string title, string sub, string glyph, Action act)
+        {
+            var c = new SelCard(Sc) { Title = title, Sub = sub, Glyph = glyph, Width = CardW(), Selectable = false, Clickable = true };
+            c.Activated += delegate { act(); }; Controls.Add(c); return c;
         }
 
         public Label Header(string text)
         {
-            var l = new Label { Text = text, AutoSize = false, Height = Sc(30), Width = ItemW(), Font = Brand.Sub(10f), ForeColor = Brand.Green, TextAlign = ContentAlignment.BottomLeft, Margin = new Padding(0, Controls.Count == 0 ? 0 : Sc(8), 0, Sc(6)) };
+            var l = new Label { Text = text, AutoSize = false, Height = Sc(30), Width = Avail() - Sc(10), Font = Brand.Sub(10f), ForeColor = Brand.Green, TextAlign = ContentAlignment.BottomLeft, Margin = new Padding(0, Controls.Count == 0 ? 0 : Sc(6), 0, Sc(8)) };
             l.Paint += delegate (object s, PaintEventArgs e) { using (var p = new Pen(Color.FromArgb(190, 200, 193))) e.Graphics.DrawLine(p, 0, l.Height - 1, l.Width, l.Height - 1); };
-            Controls.Add(l); return l;
+            Controls.Add(l); SetFlowBreak(l, true); return l;
         }
         public Label Note(string text)
         {
-            var l = new Label { Text = text, AutoSize = false, Height = Sc(60), Width = ItemW(), Font = Brand.Body(10f), ForeColor = Brand.Muted, TextAlign = ContentAlignment.MiddleCenter };
-            Controls.Add(l); return l;
+            var l = new Label { Text = text, AutoSize = false, Height = Sc(60), Width = Avail() - Sc(10), Font = Brand.Body(10f), ForeColor = Brand.Muted, TextAlign = ContentAlignment.MiddleCenter };
+            Controls.Add(l); SetFlowBreak(l, true); return l;
         }
     }
 

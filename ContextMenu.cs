@@ -344,29 +344,29 @@ namespace CajaGigaTech
     // ---- ventana para elegir que entradas aparecen en el menu
     class CtxMenuForm : ToolBase
     {
-        CheckedListBox list; Label st; CheckBox chkProg;
+        CardList list; SummaryStrip strip; Label st; CheckBox chkProg;
 
-        public CtxMenuForm() : base("Menú del clic derecho", "Agrega acciones útiles al menú de archivos, carpetas y escritorio", 800, 600)
+        public CtxMenuForm() : base("Menú del clic derecho", "Agrega acciones útiles al menú de archivos, carpetas y escritorio", 1180, 720)
         {
             string note = "Marca las acciones que quieres y pulsa «Aplicar». Aparecen en un submenú «GigaTech» al hacer clic derecho sobre archivos, carpetas, discos o el fondo de una carpeta.\n" +
                           "En Windows 11 busca el menú en «Mostrar más opciones» (o pulsa Shift + clic derecho).";
-            var info = new Label { Dock = DockStyle.Top, Height = Sc(64), Text = note, ForeColor = Brand.Dark, Padding = new Padding(Sc(14), Sc(10), Sc(14), 0) };
-            list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, BorderStyle = BorderStyle.None, BackColor = Brand.Panel, Font = Brand.Body(10f), IntegralHeight = false };
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(6), Sc(12), Sc(6)) }; host.Controls.Add(list);
+            strip = new SummaryStrip(Sc); strip.Height = Sc(88); strip.Set("0", "acciones marcadas", note, Brand.Green);
+            list = new CardList(Sc) { MinCardWidth = 340 };
+            var host = new Panel { Dock = DockStyle.Fill }; host.Controls.Add(list);
             st = new Label { Dock = DockStyle.Bottom, Height = Sc(22), ForeColor = Brand.Muted, Font = Brand.Body(8f), Padding = new Padding(Sc(12), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft };
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
             var bApply = Btn("Aplicar", true, 110); var bAll = Btn("Marcar todo", false, 120); var bClear = Btn("Quitar el menú", false, 140);
             int x = Sc(12); foreach (var b in new[] { bApply, bAll, bClear }) { b.Location = new Point(x, Sc(9)); x += b.Width + Sc(8); bar.Controls.Add(b); }
             chkProg = new CheckBox { Text = "Incluir las herramientas de la Caja por categorías (en el fondo de carpeta y el escritorio)", AutoSize = false, Size = new Size(Sc(330), Sc(36)), Location = new Point(x + Sc(8), Sc(6)), Checked = CtxMenu.ProgramsOn() || CtxMenu.Installed().Count == 0 };
             bar.Controls.Add(chkProg);
-            Compose(host, info, st, bar);
+            Compose(host, st, bar, strip);
             Reload();
-            bAll.Click += delegate { for (int i = 0; i < list.Items.Count; i++) list.SetItemChecked(i, true); };
+            bAll.Click += delegate { bool any = list.Checked.Any(); foreach (var c in list.Cards) c.Checked = !any; bAll.Text = any ? "Marcar todo" : "Desmarcar todo"; };
             bApply.Click += delegate
             {
                 try
                 {
-                    var ids = new HashSet<string>(); for (int i = 0; i < list.Items.Count; i++) if (list.GetItemChecked(i)) ids.Add(CtxMenu.Verbs[i].Id);
+                    var ids = new HashSet<string>(list.Checked.Select(c => ((CtxVerb)c.Data).Id));
                     bool prog = chkProg.Checked, nada = ids.Count == 0 && !prog;
                     string exe = nada ? Application.ExecutablePath : CtxMenu.EnsureInstalled();
                     CtxMenu.Apply(ids, exe, prog);
@@ -379,12 +379,21 @@ namespace CajaGigaTech
 
         void Reload()
         {
-            var inst = CtxMenu.Installed(); list.Items.Clear();
+            var inst = CtxMenu.Installed(); list.SuspendLayout(); list.Clear();
             foreach (var v in CtxMenu.Verbs)
             {
                 string where = string.Join(", ", v.Targets.Select(t => t == "*" ? "archivos" : t == "Directory" ? "carpetas" : t == "Drive" ? "discos" : "fondo de carpeta").ToArray());
-                list.Items.Add(v.Label + "   (" + where + ")", inst.Contains(v.Id));
+                var c = list.Add(v.Label, "aparece en: " + where, "", v, inst.Contains(v.Id));
+                if (inst.Contains(v.Id)) c.SetBadge("Instalada", 1);
+                c.CheckedChanged += delegate { Count(); };
             }
+            list.ResumeLayout(); list.Fit(); Count();
+        }
+
+        void Count()
+        {
+            int n = list.Checked.Count();
+            strip.Set(n.ToString(), n == 1 ? "acción marcada" : "acciones marcadas", "Marca las acciones que quieres y pulsa «Aplicar». Aparecen en un submenú «GigaTech» al hacer clic derecho. En Windows 11 busca el menú en «Mostrar más opciones» (Shift + clic derecho).", n > 0 ? Brand.Green : Brand.Muted);
         }
     }
 }

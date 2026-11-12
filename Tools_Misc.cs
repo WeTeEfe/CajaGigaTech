@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -470,26 +470,32 @@ namespace CajaGigaTech
 
         Label st;
 
-        public QuickToolsForm() : base("Herramientas de Windows", "Accesos rápidos y acciones de un clic para soporte", 860, 640)
+        public QuickToolsForm() : base("Herramientas de Windows", "Accesos rápidos y acciones de un clic para soporte: pulsa una tarjeta y se abre o se hace al instante", 1180, 720)
         {
-            var fl = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(Sc(10)), WrapContents = true };
-            foreach (var g in Tools.Select(t => t.Group).Distinct())
+            var list = new CardList(Sc) { MinCardWidth = 300 };
+            string[] glyph = { "", "", "", "", "" };       // por grupo: ajustes, sistema, red, disco, consola
+            var groups = Tools.Select(t => t.Group).Distinct().ToList();
+            for (int gi = 0; gi < groups.Count; gi++)
             {
-                fl.Controls.Add(Group(g));
-                foreach (var t in Tools.Where(x => x.Group == g)) { var tt = t; fl.Controls.Add(Chip(t.Name, delegate { Launch(tt); })); }
+                list.Header(groups[gi]);
+                foreach (var t in Tools.Where(x => x.Group == groups[gi])) { var tt = t; list.AddAction(t.Name, t.File + (t.Args != "" ? " " + t.Args : ""), glyph[Math.Min(gi, glyph.Length - 1)], delegate { Launch(tt); }); }
             }
-            fl.Controls.Add(Group("Acciones rápidas"));
-            fl.Controls.Add(Chip("Reiniciar el Explorador", delegate { Sys.Out("taskkill.exe", "/f /im explorer.exe"); Process.Start("explorer.exe"); Say("Explorador reiniciado"); }));
-            fl.Controls.Add(Chip("Mostrar extensiones de archivo", delegate { SetAdv("HideFileExt", 0); Say("Extensiones visibles (reinicia el Explorador)"); }));
-            fl.Controls.Add(Chip("Mostrar archivos ocultos", delegate { SetAdv("Hidden", 1); Say("Archivos ocultos visibles (reinicia el Explorador)"); }));
-            fl.Controls.Add(Chip("Apagar la pantalla", delegate { SendMessage((IntPtr)0xFFFF, 0x112, (IntPtr)0xF170, (IntPtr)2); }));
-            fl.Controls.Add(Chip("Bloquear el equipo", delegate { Process.Start("rundll32.exe", "user32.dll,LockWorkStation"); }));
-            fl.Controls.Add(Chip("Silenciar / activar volumen", delegate { keybd_event(0xAD, 0, 0, 0); keybd_event(0xAD, 0, 2, 0); }));
-            fl.Controls.Add(Chip("Vaciar el portapapeles", delegate { try { Clipboard.Clear(); Say("Portapapeles vacío"); } catch { } }));
-            fl.Controls.Add(Chip("Apagar en 30 minutos", delegate { if (Confirm("Se apagará el equipo en 30 minutos.")) { Sys.Out("shutdown.exe", "/s /t 1800"); Say("Apagado programado"); } }));
-            fl.Controls.Add(Chip("Cancelar apagado programado", delegate { Sys.Out("shutdown.exe", "/a"); Say("Apagado cancelado"); }));
+            list.Header("Acciones rápidas");
+            Action<string, string, string, Action> act = delegate (string n, string s, string g, Action a)
+            {
+                list.AddAction(n, s, g, delegate { try { a(); } catch (Exception ex) { Say("Error: " + ex.Message); } });
+            };
+            act("Reiniciar el Explorador", "reinicia el escritorio y la barra", "", delegate { Sys.Out("taskkill.exe", "/f /im explorer.exe"); Process.Start("explorer.exe"); Say("Explorador reiniciado"); });
+            act("Mostrar extensiones de archivo", "ver .pdf, .exe… (reinicia el Explorador)", "", delegate { SetAdv("HideFileExt", 0); Say("Extensiones visibles (reinicia el Explorador)"); });
+            act("Mostrar archivos ocultos", "ver los archivos y carpetas ocultos", "", delegate { SetAdv("Hidden", 1); Say("Archivos ocultos visibles (reinicia el Explorador)"); });
+            act("Apagar la pantalla", "no suspende el equipo", "", delegate { SendMessage((IntPtr)0xFFFF, 0x112, (IntPtr)0xF170, (IntPtr)2); });
+            act("Bloquear el equipo", "pide la contraseña al volver", "", delegate { Process.Start("rundll32.exe", "user32.dll,LockWorkStation"); });
+            act("Silenciar / activar volumen", "alterna el sonido", "", delegate { keybd_event(0xAD, 0, 0, 0); keybd_event(0xAD, 0, 2, 0); });
+            act("Vaciar el portapapeles", "borra lo copiado", "", delegate { Clipboard.Clear(); Say("Portapapeles vacío"); });
+            act("Apagar en 30 minutos", "programa el apagado", "", delegate { if (Confirm("Se apagará el equipo en 30 minutos.")) { Sys.Out("shutdown.exe", "/s /t 1800"); Say("Apagado programado"); } });
+            act("Cancelar apagado programado", "anula el apagado en curso", "", delegate { Sys.Out("shutdown.exe", "/a"); Say("Apagado cancelado"); });
             st = new Label { Dock = DockStyle.Bottom, Height = Sc(24), ForeColor = Brand.Muted, Font = Brand.Body(8f), Padding = new Padding(Sc(12), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft };
-            Compose(fl, st);
+            Compose(list, st);
         }
 
         bool Confirm(string m) { return MessageBox.Show(this, m + " ¿Continuar?", "GigaTech", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
@@ -498,20 +504,6 @@ namespace CajaGigaTech
         static void SetAdv(string name, int v)
         {
             try { using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced")) k.SetValue(name, v, RegistryValueKind.DWord); } catch { }
-        }
-
-        Control Group(string t)
-        {
-            var l = new Label { Text = t, Font = Brand.Title(10f), ForeColor = Brand.Green, AutoSize = false, Size = new Size(Sc(800), Sc(26)), Margin = new Padding(Sc(4), Sc(10), 0, 0) };
-            return l;
-        }
-
-        Control Chip(string text, Action a)
-        {
-            var b = new Button { Text = text, Size = new Size(Sc(250), Sc(34)), Margin = new Padding(Sc(4)), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Sc(6), 0, 0, 0) };
-            Brand.StyleButton(b, false);
-            b.Click += delegate { try { a(); } catch (Exception ex) { Say("Error: " + ex.Message); } };
-            return b;
         }
 
         void Launch(QT t)

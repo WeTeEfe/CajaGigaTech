@@ -2,6 +2,17 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.6.0
+- Las tarjetas ahora forman una **rejilla de 1 a 4 columnas** según el ancho de la ventana (en Full HD caben 3 o 4), con los títulos de grupo en una fila entera. El nombre de cada tarjeta usa todo el ancho; el detalle, la etiqueta y el dato (tamaño, estado) van en la segunda línea. Las ventanas ya convertidas se abren más anchas.
+- Las 8 herramientas que faltaban pasan a tarjetas:
+- Herramientas de Windows: tarjetas-botón agrupadas con icono; un clic abre la herramienta o hace la acción.
+- Claves Wi-Fi: una tarjeta por red; un clic copia su clave. Buscador, contador y «Copiar todas».
+- Cambiador de DNS: proveedores como tarjetas (elige uno), con el DNS actual arriba, el servidor en uso preseleccionado y «Más rápido» tras medir la latencia.
+- Cambiador de MAC: adaptadores como tarjetas con su MAC, origen (original/modificada) y estado de red; se preselecciona el primero conectado.
+- Editor de hosts: cada entrada es una tarjeta con casilla para encenderla o apagarla (sin borrarla), etiqueta «Bloquea el sitio» o «Redirige a…», clic derecho para eliminar, «Bloquear un sitio…» y modo «Editar como texto».
+- Cuentas locales: una tarjeta por cuenta con tipo (administrador/estándar), estado y aviso de «sin contraseña».
+- Menú del clic derecho: las acciones como tarjetas con dónde aparecen y marca de las ya instaladas.
+- Respaldo de datos del cliente: cada carpeta a copiar es una tarjeta con su ruta real y su tamaño; el registro del respaldo solo aparece al respaldar o restaurar.
 ## 1.5.0
 - Tarjetas seleccionables (casilla, icono, nombre, detalle, etiqueta y dato a la derecha) en lugar de listas con casillas, con un resumen grande arriba, para tres herramientas:
 - Limpiador de Windows: una tarjeta por categoría con su tamaño real a la derecha y el total que se liberaría arriba. Las opcionales (volcados de memoria) llevan la etiqueta «Opcional».

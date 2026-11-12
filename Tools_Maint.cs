@@ -338,7 +338,7 @@ namespace CajaGigaTech
             new BackupItem("Firmas de Outlook", @"AppData\Roaming\Microsoft\Signatures"),
             new BackupItem("Notas adhesivas", @"AppData\Local\Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState") };
 
-        ComboBox cUser; TextBox tDest; ListView lv; RichTextBox log; Label st; Button bSim, bRun, bRes, bSize; volatile bool busy;
+        ComboBox cUser; TextBox tDest; CardList lv; RichTextBox log; Panel logHost; Label st; Button bSim, bRun, bRes, bSize; volatile bool busy;
 
         public BackupForm() : base("Respaldo de datos del cliente", "Copia (y restaura) escritorio, documentos y perfiles de navegador", 860, 640)
         {
@@ -369,19 +369,24 @@ namespace CajaGigaTech
             var chip = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(58)), Text = "Marca lo que quieres copiar. Se crea una carpeta con el nombre del equipo y la fecha." };
             top.Controls.Add(chip);
 
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, CheckBoxes = true, FullRowSelect = true, Dock = DockStyle.Top, Height = Sc(230), BorderStyle = BorderStyle.FixedSingle, HeaderStyle = ColumnHeaderStyle.Nonclickable };
-            lv.Columns.Add("Qué copiar", Sc(240)); lv.Columns.Add("Tamaño", Sc(100)); lv.Columns.Add("Ruta", Sc(440));
-            foreach (var it in Items) lv.Items.Add(new ListViewItem(new[] { it.Name, "", "" }) { Checked = it.Rel.IndexOf("AppData") < 0 || it.Name.StartsWith("Firmas"), Tag = it });
-            var lvHost = new Panel { Dock = DockStyle.Top, Height = Sc(240), Padding = new Padding(Sc(12), Sc(4), Sc(12), 0) }; lvHost.Controls.Add(lv);
-            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Brand.Panel, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
-            var logHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(6), Sc(12), Sc(4)) }; logHost.Controls.Add(log);
+            lv = new CardList(Sc) { MinCardWidth = 330 };
+            string[] glyphs = { "", "", "", "", "", "", "", "", "", "" };      // escritorio, documentos, descargas, imágenes, música, videos, favoritos, navegador, firmas, notas
+            for (int gi = 0; gi < Items.Length; gi++)
+            {
+                var it = Items[gi]; bool dflt = it.Rel.IndexOf("AppData") < 0 || it.Name.StartsWith("Firmas");
+                var c = lv.Add(it.Name, "", glyphs[Math.Min(gi, glyphs.Length - 1)], it, dflt); if (!dflt) c.SetBadge("Opcional", 0);
+            }
+            var lvHost = new Panel { Dock = DockStyle.Fill }; lvHost.Controls.Add(lv);
+            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
+            var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
+            logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(190), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(6)), BackColor = Brand.Bg, Visible = false }; logHost.Controls.Add(logFrame);      // el registro aparece al respaldar o restaurar
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
             bSize = Btn("Calcular tamaños", false, 150); bSim = Btn("Simular", false, 90); bRes = Btn("Restaurar…", false, 110); bRun = Btn("Respaldar", true, 110);
             st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
             bar.Controls.AddRange(new Control[] { bSize, bSim, bRes, bRun, st });
             Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bRun, bRes, bSim, bSize }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } };
             bar.Resize += delegate { place(); };
-            Compose(logHost, bar, lvHost, top); place();
+            Compose(lvHost, logHost, bar, top); place();
 
             cUser.SelectedIndexChanged += delegate { ShowPaths(); };
             bBrowse.Click += delegate { using (var d = new FolderBrowserDialog { Description = "Carpeta donde guardar el respaldo" }) if (d.ShowDialog(this) == DialogResult.OK) tDest.Text = d.SelectedPath; };
@@ -472,7 +477,7 @@ namespace CajaGigaTech
         void ShowPaths()
         {
             string p = Profile(); if (p == null) return;
-            foreach (ListViewItem i in lv.Items) { var b = (BackupItem)i.Tag; string src = Src(p, b); i.SubItems[2].Text = src; i.SubItems[1].Text = Directory.Exists(src) ? "" : "no existe"; }
+            foreach (var c in lv.Cards) { var b = (BackupItem)c.Data; string src = Src(p, b); bool ex = Directory.Exists(src); c.Sub = src; c.SetRight(ex ? "" : "no existe", ex ? 0 : 2); }
         }
 
         void Sizes()
@@ -480,13 +485,13 @@ namespace CajaGigaTech
             string p = Profile(); if (p == null || busy) return; st.Text = "Calculando tamaños…"; bSize.Enabled = false;
             var th = Brand.Work(this, delegate ()
             {
-                var todos = lv.Items.Cast<ListViewItem>().ToList(); int hecho = 0; Brand.Percent(this, 0);
-                foreach (ListViewItem i in todos)
+                var todos = lv.Cards.ToList(); int hecho = 0; Brand.Percent(this, 0);
+                foreach (var card in todos)
                 {
                     Brand.Percent(this, hecho++ * 100 / todos.Count);
-                    var b = (BackupItem)i.Tag; string src = Src(p, b); if (!Directory.Exists(src)) continue;
+                    var b = (BackupItem)card.Data; string src = Src(p, b); if (!Directory.Exists(src)) continue;
                     long c = 0; long s = SpaceScanner.DirSize(src, ref c, delegate { return IsDisposed; });
-                    UI(delegate { i.SubItems[1].Text = Sys.Fmt(s); });
+                    UI(delegate { card.SetRight(Sys.Fmt(s), s > 5368709120L ? 2 : 0); });
                 }
                 UI(delegate { st.Text = "Tamaños calculados"; bSize.Enabled = true; });
             });
@@ -505,10 +510,10 @@ namespace CajaGigaTech
         {
             if (busy) return; string p = Profile(); string dest = tDest.Text.Trim();
             if (p == null || dest == "") { st.Text = "Elige el usuario y la carpeta de destino"; return; }
-            var sel = lv.CheckedItems.Cast<ListViewItem>().Select(i => (BackupItem)i.Tag).Where(b => Directory.Exists(Src(p, b))).ToList();
+            var sel = lv.Checked.Select(c => (BackupItem)c.Data).Where(b => Directory.Exists(Src(p, b))).ToList();
             if (sel.Count == 0) { st.Text = "No hay nada que copiar"; return; }
             string root = Path.Combine(dest, Environment.MachineName + "_" + UserName() + "_" + DateTime.Now.ToString("yyyyMMdd_HHmm"));
-            busy = true; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = false; log.Clear(); st.Text = dry ? "Simulando…" : "Copiando…";
+            busy = true; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = false; log.Clear(); logHost.Visible = true; st.Text = dry ? "Simulando…" : "Copiando…";
             var th = Brand.Work(this, delegate ()
             {
                 try
@@ -539,7 +544,7 @@ namespace CajaGigaTech
             var plan = Items.Select(b => new { b, dir = Path.Combine(src, b.Name.Replace(" (perfil)", "").Replace(" (perfiles)", "")) }).Where(x => Directory.Exists(x.dir)).ToList();
             if (plan.Count == 0) { MessageBox.Show(this, "Esa carpeta no parece un respaldo de GigaTech.", "Restaurar"); return; }
             if (MessageBox.Show(this, "Se copiará hacia el perfil de " + UserName() + " (" + p + "):\n\n" + string.Join("\n", plan.Select(x => "  • " + x.b.Name).ToArray()) + "\n\nLos archivos existentes más antiguos se reemplazan. Cierra Chrome/Edge/Firefox antes. ¿Continuar?", "Restaurar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            busy = true; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = false; log.Clear(); st.Text = "Restaurando…";
+            busy = true; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = false; log.Clear(); logHost.Visible = true; st.Text = "Restaurando…";
             var th = Brand.Work(this, delegate ()
             {
                 int hecho = 0; Brand.Percent(this, 0);

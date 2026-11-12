@@ -277,54 +277,62 @@ namespace CajaGigaTech
     // ============================================================ CAMBIADOR DE DNS
     class DnsForm : ToolBase
     {
-        class Preset { public string Name, P, S; public Preset(string n, string p, string s) { Name = n; P = p; S = s; } }
+        class Preset { public string Name, P, S, Info; public Preset(string n, string p, string s, string i) { Name = n; P = p; S = s; Info = i; } }
         static readonly Preset[] Presets = {
-            new Preset("Automático (DHCP)", "", ""), new Preset("Google", "8.8.8.8", "8.8.4.4"), new Preset("Cloudflare", "1.1.1.1", "1.0.0.1"),
-            new Preset("Cloudflare (bloquea malware)", "1.1.1.2", "1.0.0.2"), new Preset("Quad9", "9.9.9.9", "149.112.112.112"),
-            new Preset("OpenDNS", "208.67.222.222", "208.67.220.220"), new Preset("AdGuard (bloquea anuncios)", "94.140.14.14", "94.140.15.15"),
-            new Preset("Personalizado…", "", "") };
+            new Preset("Automático (DHCP)", "", "", "el que da el router o la red"), new Preset("Google", "8.8.8.8", "8.8.4.4", "rápido y estable"), new Preset("Cloudflare", "1.1.1.1", "1.0.0.1", "rápido y privado"),
+            new Preset("Cloudflare (bloquea malware)", "1.1.1.2", "1.0.0.2", "filtra sitios peligrosos"), new Preset("Quad9", "9.9.9.9", "149.112.112.112", "filtra sitios peligrosos"),
+            new Preset("OpenDNS", "208.67.222.222", "208.67.220.220", "con filtros opcionales"), new Preset("AdGuard (bloquea anuncios)", "94.140.14.14", "94.140.15.15", "bloquea anuncios y rastreadores"),
+            new Preset("Personalizado…", "", "", "escribe tus propios servidores abajo") };
 
-        ComboBox cAd; ListView lv; TextBox tP, tS; Label cur, st; Button bApply, bTest, bFlush; List<NetworkInterface> ads = new List<NetworkInterface>();
+        ComboBox cAd; CardList list; SummaryStrip strip; TextBox tP, tS; Label st; Button bApply, bTest, bFlush; List<NetworkInterface> ads = new List<NetworkInterface>();
 
-        public DnsForm() : base("Cambiador de DNS", "Cambia los servidores DNS y mide cuál responde más rápido", 700, 520)
+        public DnsForm() : base("Cambiador de DNS", "Elige un servidor DNS, mide cuál responde más rápido y aplícalo al adaptador", 1100, 680)
         {
-            var top = new Panel { Dock = DockStyle.Top, Height = Sc(78) };
-            top.Controls.Add(new Label { Text = "Adaptador", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(10)) });
-            cAd = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(12), Sc(26)), Width = Sc(420) };
-            cur = new Label { AutoSize = true, Location = new Point(Sc(12), Sc(56)), Font = Brand.Body(8.5f) };
-            top.Controls.AddRange(new Control[] { cAd, cur });
+            strip = new SummaryStrip(Sc); strip.Set("DNS", "actuales del adaptador", "", Brand.Green);
+            var top = new Panel { Dock = DockStyle.Top, Height = Sc(56) };
+            top.Controls.Add(new Label { Text = "Adaptador", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(14), Sc(6)) });
+            cAd = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(14), Sc(22)), Width = Sc(520), DropDownWidth = Sc(700) };
+            top.Controls.Add(cAd);
 
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false, MultiSelect = false };
-            lv.Columns.Add("Proveedor", Sc(230)); lv.Columns.Add("Primario", Sc(120)); lv.Columns.Add("Secundario", Sc(120)); lv.Columns.Add("Latencia", Sc(90));
-            foreach (var p in Presets) lv.Items.Add(new ListViewItem(new[] { p.Name, p.P, p.S, "" }));
-            lv.Items[0].Selected = true;
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), 0, Sc(12), Sc(4)) }; host.Controls.Add(lv);
+            list = new CardList(Sc) { Radio = true, MinCardWidth = 320 };
+            for (int i = 0; i < Presets.Length; i++)
+            {
+                var p = Presets[i]; var c = list.Add(p.Name, (p.P != "" ? p.P + (p.S != "" ? "  ·  " + p.S : "") + "  ·  " : "") + p.Info, "", i, i == 0);
+                if (i == Presets.Length - 1) c.CheckedChanged += delegate { UpdateCustom(); };
+                c.CheckedChanged += delegate { UpdateCustom(); };
+            }
 
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(90) };
-            bar.Controls.Add(new Label { Text = "Personalizado:", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(10)) });
-            tP = new TextBox { Location = new Point(Sc(100), Sc(6)), Width = Sc(120) }; tS = new TextBox { Location = new Point(Sc(230), Sc(6)), Width = Sc(120) };
-            bTest = Btn("Medir velocidad", false, 130); bFlush = Btn("Vaciar caché DNS", false, 140); bApply = Btn("Aplicar", true, 110);
-            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(66)) };
-            bar.Controls.AddRange(new Control[] { tP, tS, bTest, bFlush, bApply, st });
-            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bApply, bFlush, bTest }) { x -= b.Width; b.Location = new Point(x, Sc(28)); x -= Sc(8); } };
+            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(88) };
+            var l0 = new Label { Text = "Personalizado:", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(14), Sc(12)) };
+            tP = new TextBox { Location = new Point(Sc(104), Sc(8)), Width = Sc(130) }; tS = new TextBox { Location = new Point(Sc(244), Sc(8)), Width = Sc(130) };
+            bTest = Btn("Medir velocidad", false, 140); bFlush = Btn("Vaciar caché DNS", false, 150); bApply = Btn("Aplicar al adaptador", true, 170);
+            st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(14), Sc(64)) };
+            bar.Controls.AddRange(new Control[] { l0, tP, tS, bTest, bFlush, bApply, st });
+            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bApply, bFlush, bTest }) { x -= b.Width; b.Location = new Point(x, Sc(28)); x -= Sc(8); } st.Width = Math.Max(Sc(60), bar.ClientSize.Width - Sc(28)); };
             bar.Resize += delegate { place(); };
-            Compose(host, bar, top); place();
+            Compose(list, bar, top, strip); place();
 
             ads = NetUtil.ActiveAdapters();
             foreach (var a in ads) cAd.Items.Add(a.Name + "  —  " + NetUtil.Ipv4(a) + "  (" + a.Description + ")");
             if (cAd.Items.Count > 0) cAd.SelectedIndex = 0;
             cAd.SelectedIndexChanged += delegate { ShowCurrent(); };
-            ShowCurrent();
+            ShowCurrent(); UpdateCustom();
             bTest.Click += delegate { Measure(); };
             bFlush.Click += delegate { var o = Sys.Out("ipconfig.exe", "/flushdns"); st.Text = o.Contains("correctamente") || o.ToLower().Contains("success") ? "Caché DNS vaciada" : o.Trim(); };
             bApply.Click += delegate { Apply(); };
         }
 
+        int SelIdx() { var c = list.Selected; return c == null ? 0 : (int)c.Data; }
+        void UpdateCustom() { bool custom = SelIdx() == Presets.Length - 1; tP.Enabled = tS.Enabled = custom; }
+
         void ShowCurrent()
         {
-            if (cAd.SelectedIndex < 0) { cur.Text = "No hay adaptadores activos."; return; }
+            if (cAd.SelectedIndex < 0) { strip.Set("DNS", "no hay adaptadores activos", "", Brand.Muted); return; }
             var dns = ads[cAd.SelectedIndex].GetIPProperties().DnsAddresses.Where(d => d.AddressFamily == AddressFamily.InterNetwork).Select(d => d.ToString()).ToArray();
-            cur.Text = "DNS actuales:  " + (dns.Length == 0 ? "(ninguno)" : string.Join("  ·  ", dns));
+            string known = ""; int knownIdx = -1; for (int i = 0; i < Presets.Length; i++) if (Presets[i].P != "" && dns.Contains(Presets[i].P)) { known = Presets[i].Name; knownIdx = i; }
+            // se preselecciona el servidor que ya está en uso (si es uno de la lista) para no aplicar otro sin querer
+            if (knownIdx >= 0) { var cc = list.Cards.FirstOrDefault(c => (int)c.Data == knownIdx); if (cc != null) cc.Checked = true; }
+            strip.Set(dns.Length == 0 ? "—" : dns[0], dns.Length == 0 ? "sin DNS configurado" : "DNS principal en uso" + (known != "" ? "  ·  " + known : ""), dns.Length > 1 ? "también: " + string.Join("  ·  ", dns.Skip(1).ToArray()) : "adaptador: " + ads[cAd.SelectedIndex].Name, Brand.Green);
         }
 
         void Measure()
@@ -332,22 +340,32 @@ namespace CajaGigaTech
             bTest.Enabled = false; st.Text = "Midiendo…";
             var th = Brand.Work(this, delegate ()
             {
+                var res = new List<KeyValuePair<int, long>>();
                 for (int i = 1; i < Presets.Length - 1; i++)
                 {
                     var p = Presets[i]; long sum = 0; int ok = 0;
                     for (int k2 = 0; k2 < 4; k2++) { long ms = NetUtil.PingMs(p.P, 1500); if (ms >= 0) { sum += ms; ok++; } }
-                    int row = i; string txt = ok == 0 ? "sin respuesta" : (sum / ok) + " ms";
-                    UI(delegate { lv.Items[row].SubItems[3].Text = txt; });
+                    res.Add(new KeyValuePair<int, long>(i, ok == 0 ? -1 : sum / ok));
                 }
-                UI(delegate { bTest.Enabled = true; st.Text = "Listo: menor latencia = más rápido para ti"; });
+                UI(delegate
+                {
+                    long best = res.Where(r => r.Value >= 0).Select(r => r.Value).DefaultIfEmpty(-1).Min();
+                    foreach (var c in list.Cards)
+                    {
+                        var r = res.FirstOrDefault(x => x.Key == (int)c.Data); if (r.Key == 0) continue;
+                        c.SetRight(r.Value < 0 ? "sin respuesta" : r.Value + " ms", r.Value < 0 ? 3 : (r.Value == best ? 1 : 0));
+                        c.SetBadge(r.Value >= 0 && r.Value == best ? "Más rápido" : "", 1);
+                    }
+                    bTest.Enabled = true; st.Text = "Listo: menor latencia = más rápido para ti";
+                });
             });
             th.IsBackground = true; th.Start();
         }
 
         void Apply()
         {
-            if (cAd.SelectedIndex < 0 || lv.SelectedIndices.Count == 0) return;
-            string name = ads[cAd.SelectedIndex].Name; int idx = lv.SelectedIndices[0]; var p = Presets[idx];
+            if (cAd.SelectedIndex < 0) return;
+            string name = ads[cAd.SelectedIndex].Name; int idx = SelIdx(); var p = Presets[idx];
             string pr = p.P, se = p.S;
             if (idx == Presets.Length - 1) { pr = tP.Text.Trim(); se = tS.Text.Trim(); IPAddress t; if (!IPAddress.TryParse(pr, out t)) { st.Text = "Escribe un DNS primario válido"; return; } }
             if (MessageBox.Show(this, "Se cambiará el DNS del adaptador:\n" + name + "\n\n→ " + (idx == 0 ? "Automático (DHCP)" : pr + (se != "" ? " , " + se : "")), "Aplicar DNS", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
@@ -363,7 +381,7 @@ namespace CajaGigaTech
                 }
                 Sys.Out("ipconfig.exe", "/flushdns");
                 Thread.Sleep(1200);
-                UI(delegate { bApply.Enabled = true; ads = NetUtil.ActiveAdapters(); st.Text = res.Trim().Length == 0 ? "DNS aplicado y caché vaciada" : res.Trim(); ShowCurrent(); });
+                UI(delegate { bApply.Enabled = true; int keep = cAd.SelectedIndex; ads = NetUtil.ActiveAdapters(); st.Text = res.Trim().Length == 0 ? "DNS aplicado y caché vaciada" : res.Trim(); ShowCurrent(); });
             });
             th.IsBackground = true; th.Start();
         }
@@ -372,30 +390,34 @@ namespace CajaGigaTech
     // ============================================================ CLAVES WI-FI GUARDADAS
     class WifiForm : ToolBase
     {
-        ListView lv; Label st; Button bRead, bCopy, bSave;
+        CardList list; SummaryStrip strip; Label st; Button bRead, bCopy, bSave; TextBox filter; List<string[]> rows = new List<string[]>();
 
-        public WifiForm() : base("Claves Wi-Fi", "Redes Wi-Fi guardadas en este equipo y sus contraseñas", 720, 480)
+        public WifiForm() : base("Claves Wi-Fi", "Redes Wi-Fi guardadas en este equipo y sus contraseñas: pulsa una tarjeta para copiar su clave", 1100, 680)
         {
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false };
-            lv.Columns.Add("Red (SSID)", Sc(240)); lv.Columns.Add("Seguridad", Sc(150)); lv.Columns.Add("Contraseña", Sc(260));
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(10), Sc(12), Sc(4)) }; host.Controls.Add(lv);
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
-            bRead = Btn("Leer redes", true, 110); bCopy = Btn("Copiar clave", false, 110); bSave = Btn("Guardar .txt", false, 110);
-            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
+            strip = new SummaryStrip(Sc); strip.Set("…", "leyendo las redes guardadas", "", Brand.Green);
+            var top = new Panel { Dock = DockStyle.Top, Height = Sc(40) };
+            top.Controls.Add(new Label { Text = "Buscar", AutoSize = true, ForeColor = Brand.Muted, Location = new Point(Sc(14), Sc(12)) });
+            filter = new TextBox { Location = new Point(Sc(66), Sc(8)), Width = Sc(260) }; top.Controls.Add(filter);
+            list = new CardList(Sc) { MinCardWidth = 340 };
+            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
+            bRead = Btn("Leer redes", true, 110); bCopy = Btn("Copiar todas", false, 120); bSave = Btn("Guardar .txt", false, 120);
+            st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
             bar.Controls.AddRange(new Control[] { bRead, bCopy, bSave, st });
-            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bRead, bCopy, bSave }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } };
+            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bRead, bCopy, bSave }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } st.Width = Math.Max(Sc(60), x - Sc(12)); };
             bar.Resize += delegate { place(); };
-            Compose(host, bar); place();
+            Compose(list, bar, top, strip); place();
             bRead.Click += delegate { Read(); };
-            bCopy.Click += delegate { if (lv.SelectedItems.Count > 0) { Clipboard.SetText(lv.SelectedItems[0].SubItems[2].Text); st.Text = "Clave copiada"; } };
+            filter.TextChanged += delegate { Show2(); };
+            bCopy.Click += delegate { Clipboard.SetText(Plain()); st.Text = "Copiadas " + rows.Count + " redes"; };
             bSave.Click += delegate
             {
                 using (var d = new SaveFileDialog { Filter = "Texto|*.txt", FileName = "WiFi_" + Environment.MachineName + ".txt" })
-                    if (d.ShowDialog() == DialogResult.OK)
-                        File.WriteAllLines(d.FileName, lv.Items.Cast<ListViewItem>().Select(i => i.Text + "\t" + i.SubItems[1].Text + "\t" + i.SubItems[2].Text).ToArray(), Encoding.UTF8);
+                    if (d.ShowDialog() == DialogResult.OK) File.WriteAllText(d.FileName, Plain(), Encoding.UTF8);
             };
             Shown += delegate { Read(); };
         }
+
+        string Plain() { return string.Join("\r\n", rows.Select(r => r[0] + "\t" + r[1] + "\t" + (r[2] == "" ? "(sin clave)" : r[2])).ToArray()); }
 
         // Extrae (ssid, seguridad, clave) de un perfil XML exportado por netsh (independiente del idioma de Windows)
         public static string[] ParseProfile(string xml)
@@ -406,25 +428,40 @@ namespace CajaGigaTech
             return new[] { ssid, auth + (enc != "" ? " / " + enc : ""), key };
         }
 
+        void Show2()
+        {
+            string f = filter.Text.Trim().ToLowerInvariant();
+            list.SuspendLayout(); list.Clear();
+            foreach (var r in rows.Where(x => f == "" || x[0].ToLowerInvariant().Contains(f)))
+            {
+                string[] rr = r; bool open = rr[2] == "";
+                var c = list.AddAction(rr[0], open ? "red abierta o sin clave guardada" : "Clave: " + rr[2], "", delegate { if (!open) { Clipboard.SetText(rr[2]); st.Text = "Clave de «" + rr[0] + "» copiada"; } else st.Text = "«" + rr[0] + "» no tiene clave guardada."; });
+                string sec = rr[1].Replace("WPA2PSK", "WPA2").Replace("WPA3SAE", "WPA3").Replace("/ AES", "").Trim();
+                c.SetBadge(open ? "Sin clave" : (sec.Length > 18 ? sec.Substring(0, 18) : sec), open ? 2 : 0);
+            }
+            if (rows.Count == 0) list.Note(filter.Text.Trim() != "" ? "Ninguna red coincide con lo que buscas." : "No hay redes Wi-Fi guardadas en este equipo (o el equipo no tiene Wi-Fi).");
+            list.ResumeLayout(); list.Fit(); list.AutoScrollPosition = new Point(0, 0);
+            strip.Set(rows.Count.ToString(), rows.Count == 1 ? "red guardada" : "redes guardadas", Sys.IsAdmin() ? "pulsa una tarjeta para copiar su clave" : "sin administrador no se ven las claves", rows.Count > 0 ? Brand.Green : Brand.Muted);
+        }
+
         void Read()
         {
-            lv.Items.Clear(); st.Text = "Leyendo…"; bRead.Enabled = false;
+            list.Clear(); st.Text = "Leyendo…"; bRead.Enabled = false;
             var th = Brand.Work(this, delegate ()
             {
-                string dir = Path.Combine(Path.GetTempPath(), "gt_wifi_" + Guid.NewGuid().ToString("N").Substring(0, 8)); var rows = new List<string[]>();
+                string dir = Path.Combine(Path.GetTempPath(), "gt_wifi_" + Guid.NewGuid().ToString("N").Substring(0, 8)); var res = new List<string[]>();
                 try
                 {
                     Directory.CreateDirectory(dir);
                     Sys.Out("netsh.exe", "wlan export profile key=clear folder=\"" + dir + "\"");
-                    foreach (string f in Directory.GetFiles(dir, "*.xml")) { try { rows.Add(ParseProfile(File.ReadAllText(f, Encoding.UTF8))); } catch { } }
+                    foreach (string f in Directory.GetFiles(dir, "*.xml")) { try { res.Add(ParseProfile(File.ReadAllText(f, Encoding.UTF8))); } catch { } }
                 }
                 catch { }
                 finally { try { Directory.Delete(dir, true); } catch { } }
                 UI(delegate
                 {
-                    foreach (var r in rows.OrderBy(x => x[0], StringComparer.OrdinalIgnoreCase)) lv.Items.Add(new ListViewItem(new[] { r[0], r[1], r[2] == "" ? "(abierta o sin clave guardada)" : r[2] }));
-                    bRead.Enabled = true;
-                    st.Text = rows.Count == 0 ? "No hay redes Wi-Fi guardadas (o el equipo no tiene Wi-Fi)" : rows.Count + " redes" + (Sys.IsAdmin() ? "" : "  ·  sin administrador no se ven las claves");
+                    rows = res.OrderBy(x => x[0], StringComparer.OrdinalIgnoreCase).ToList(); bRead.Enabled = true; Show2();
+                    st.Text = rows.Count == 0 ? "No hay redes Wi-Fi guardadas (o el equipo no tiene Wi-Fi)" : "Listo";
                 });
             });
             th.IsBackground = true; th.Start();
@@ -494,16 +531,15 @@ namespace CajaGigaTech
         const string ClassKey = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}";
         class Ad { public string Name = "", Desc = "", Mac = "", Guid = "", Status = "", Red = "", Perm = ""; }
 
-        ListView lv; TextBox tMac; Button bApply, bRestore, bRandom, bRefresh; Label st, lSel, aviso;
+        CardList lv; TextBox tMac; Button bApply, bRestore, bRandom, bRefresh; Label st, lSel, aviso;
         List<Ad> ads = new List<Ad>(); bool busy;
         static readonly Random rnd = new Random();
         static readonly Color Ok = Color.FromArgb(21, 122, 58), Warn = Color.FromArgb(154, 103, 0), Err = Color.FromArgb(179, 38, 30);
 
-        public MacForm() : base("Cambiador de MAC", "Cambia la dirección MAC de un adaptador de red y verifica el cambio", 900, 560)
+        public MacForm() : base("Cambiador de MAC", "Elige un adaptador, escribe la nueva MAC (o una aleatoria) y se verifica el cambio", 1100, 700)
         {
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, MultiSelect = false, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false };
-            lv.Columns.Add("Conexión", Sc(170)); lv.Columns.Add("Adaptador", Sc(270)); lv.Columns.Add("MAC actual", Sc(130)); lv.Columns.Add("Origen", Sc(90)); lv.Columns.Add("Estado de red", Sc(200));
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(10), Sc(12), Sc(4)) }; host.Controls.Add(lv);
+            lv = new CardList(Sc) { Radio = true, MinCardWidth = 400 };
+            var host = new Panel { Dock = DockStyle.Fill }; host.Controls.Add(lv);
 
             var edit = new Panel { Dock = DockStyle.Bottom, Height = Sc(164) };
             var l1 = new Label { Text = "Adaptador", AutoSize = true, ForeColor = Brand.Muted, Location = new Point(Sc(12), Sc(10)) };
@@ -522,7 +558,6 @@ namespace CajaGigaTech
             st = new Label { Dock = DockStyle.Bottom, Height = Sc(22), ForeColor = Brand.Muted, Font = Brand.Body(8f), Padding = new Padding(Sc(12), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft };
             Compose(host, edit, st); place();
 
-            lv.SelectedIndexChanged += delegate { var a = Sel(); if (a != null) tMac.Text = a.Mac; aviso.Text = ""; RefreshUi(); };
             tMac.TextChanged += delegate { RefreshUi(); };
             bRandom.Click += delegate { tMac.Text = Format(RandomMac()); };
             bRefresh.Click += delegate { Cargar(null); };
@@ -600,7 +635,7 @@ namespace CajaGigaTech
         }
 
         // ------------------------------------------------------------ interfaz
-        Ad Sel() { return lv.SelectedItems.Count == 0 ? null : (Ad)lv.SelectedItems[0].Tag; }
+        Ad Sel() { var c = lv.Selected; return c == null ? null : (Ad)c.Data; }
 
         void RefreshUi()
         {
@@ -614,16 +649,21 @@ namespace CajaGigaTech
 
         void Llenar(List<Ad> lista, string selGuid)
         {
-            ads = lista; lv.BeginUpdate(); lv.Items.Clear();
+            ads = lista; lv.SuspendLayout(); lv.Clear();
+            bool any = false;
             foreach (var a in lista)
             {
                 bool up = a.Status == "Up"; string org = Origen(a);
-                var it = new ListViewItem(new[] { a.Name, a.Desc, a.Mac, org, (up ? "●  " : "○  ") + Estado(a) }) { Tag = a };
-                it.ForeColor = !up ? Color.FromArgb(130, 130, 130) : (org == "Modificada" ? Ok : Brand.Dark);
-                lv.Items.Add(it);
-                if (selGuid != null && string.Equals(a.Guid, selGuid, StringComparison.OrdinalIgnoreCase)) it.Selected = true;
+                bool sel = selGuid != null && string.Equals(a.Guid, selGuid, StringComparison.OrdinalIgnoreCase); any |= sel;
+                var c = lv.Add(a.Name, "MAC " + (Norm(a.Mac).Length == 12 ? Format(Norm(a.Mac)) : "—") + "  ·  " + a.Desc, "", a, sel);
+                c.SetRight(org == "—" ? "" : org, org == "Modificada" ? 1 : 0);
+                c.SetBadge(Estado(a), up ? 1 : 0);
+                if (!up) c.Enabled = true;
+                c.CheckedChanged += delegate { if (c.Checked) { var s = Sel(); if (s != null) tMac.Text = s.Mac; aviso.Text = ""; } RefreshUi(); };
             }
-            lv.EndUpdate(); RefreshUi();
+            // si no había ninguno elegido, se preselecciona el primero con conexión activa
+            if (!any) { var first = lv.Cards.FirstOrDefault(c => ((Ad)c.Data).Status == "Up") ?? lv.Cards.FirstOrDefault(); if (first != null) first.Checked = true; }
+            lv.ResumeLayout(); lv.Fit(); RefreshUi();
         }
 
         void Cargar(string selGuid)
