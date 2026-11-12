@@ -123,7 +123,7 @@ namespace CajaGigaTech
     class CardList : FlowLayoutPanel
     {
         readonly Func<int, int> Sc;
-        public bool Radio; public int MinCardWidth = 330, MaxColumns = 4;
+        public bool Radio; public int MinCardWidth = 280, MaxColumns = 3;
         bool guard;
         public CardList(Func<int, int> sc)
         {
