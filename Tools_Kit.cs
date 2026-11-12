@@ -47,6 +47,21 @@ namespace CajaGigaTech
         public static string CacheDir { get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "KitCache"); } }
         static string AppDir(KitApp a) { return Path.Combine(CacheDir, a.Id); }
 
+        // Logo real del programa, incrustado en el .exe como kit_<Id>.png (sacado del manifiesto de winget)
+        static readonly Dictionary<string, Image> logos = new Dictionary<string, Image>();
+        public static Image Logo(KitApp a)
+        {
+            Image img;
+            if (logos.TryGetValue(a.Id, out img)) return img;
+            try
+            {
+                using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("kit_" + a.Id + ".png"))
+                    if (s != null) using (var b = new Bitmap(s)) img = new Bitmap(b);
+            }
+            catch { }
+            logos[a.Id] = img; return img;
+        }
+
         public static bool HasWinget()
         {
             string o = Sys.Out("cmd.exe", "/c where winget", 15000); return o.ToLower().Contains("winget.exe");
@@ -145,8 +160,8 @@ namespace CajaGigaTech
             list.Clear(); int n = 0; long total = 0;
             foreach (var a in Kit.Apps)
             {
-                var c = Kit.Find(a); var card = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, true);
-                if (c != null) { n++; total += c.Size; card.SetRight("✔ " + (c.Version ?? "") + "  ·  " + Sys.Fmt(c.Size), 1); }
+                var c = Kit.Find(a); var card = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, true); card.Pic = Kit.Logo(a);
+                if (c != null) { n++; total += c.Size; card.SetRight("✔ " + Sys.Fmt(c.Size), 1); card.Sub = a.Info + "  ·  v" + (c.Version ?? "?"); }
                 else card.SetRight("Sin descargar", 2);
             }
             strip.Set(n + " de " + Kit.Apps.Length, "programas en caché", Sys.Fmt(total) + "  ·  " + Kit.CacheDir, n == Kit.Apps.Length ? Brand.Green : Brand.Muted);

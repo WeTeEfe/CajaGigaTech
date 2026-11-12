@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.9.0
+- Categorías reorganizadas en 9 (antes 7, con Mantenimiento sobrecargado): Sistema, Discos, Programas, Reparación, Respaldos, Seguridad, Red, Rendimiento y Utilidades. Cada una con su icono en el menú lateral.
+- Kit post-formateo y Actualizar caché: cada programa muestra su logo real (incrustado en la Caja); los ya instalados lo muestran apagado. La versión en caché va en la descripción.
+- Lanzador de 980×600 con el botón de instalar alineado a la derecha.
+
 ## 1.8.0
 - Kit post-formateo con caché: con internet descarga la última versión de cada programa a `KitCache\<ID>\` (junto a la Caja, portable o instalada) y la instala desde ahí en silencio; sin internet usa la copia de la caché. Si el instalador de la caché falla y hay internet, prueba con `winget install`.
 - Nueva herramienta «Actualizar caché del Kit» (Mantenimiento): muestra qué hay en caché (versión y tamaño) y descarga o actualiza lo marcado. Al instalar la Caja por primera vez ofrece abrirla.

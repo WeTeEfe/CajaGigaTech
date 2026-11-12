@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.8.0";
+        public const string Version = "1.9.0";
 
         public static void About(IWin32Window owner)
         {
@@ -47,7 +47,7 @@ namespace CajaGigaTech
 
     static class Catalog
     {
-        public static readonly string[] Tabs = { "Sistema", "Disco", "Mantenimiento", "Seguridad", "Red", "Rendimiento", "Utilidades" };
+        public static readonly string[] Tabs = { "Sistema", "Discos", "Programas", "Reparación", "Respaldos", "Seguridad", "Red", "Rendimiento", "Utilidades" };
         public static List<Tool> All = new List<Tool> {
             // ---- Sistema
             new Tool("hw", "Sistema", "Info de Hardware", "Placa, BIOS, RAM, canal y VT-x", delegate { return new HardwareForm(); }),
@@ -56,28 +56,31 @@ namespace CajaGigaTech
             new Tool("win11", "Sistema", "Compatibilidad con Windows 11", "TPM, Secure Boot, UEFI, CPU, RAM y disco", delegate { return new ReportForm("Compatibilidad con Windows 11", "Comprueba si el equipo puede pasar a Windows 11", Win11Check.Run, 780, 540); }),
             new Tool("bsod", "Sistema", "Pantallazos azules", "Qué código falló, cuándo y qué hacer", delegate { return new ReportForm("Pantallazos azules", "Historial de pantallazos azules y apagados inesperados", Bsod.Run, 860, 640); }),
             new Tool("diag", "Sistema", "Recolectar Diagnóstico", "Informe del equipo para soporte", null, "Recolectar Diagnostico.exe"),
-            // ---- Disco
-            new Tool("search", "Disco", "Buscador de archivos", "Búsqueda instantánea con vista previa", delegate { return new FileSearchForm(); }),
-            new Tool("space", "Disco", "Mapa de espacio", "Qué carpetas ocupan más (bloques)", delegate { return new SpaceForm(); }),
-            new Tool("diskhealth", "Disco", "Salud de disco", "SMART, temperatura y desgaste", delegate { return new DiskHealthForm(); }),
-            new Tool("backup", "Disco", "Respaldo de datos del cliente", "Copia y restaura escritorio, documentos y navegadores", delegate { return new BackupForm(); }),
-            // ---- Mantenimiento
-            new Tool("office", "Mantenimiento", "Desinstalador de Office", "Quita Office y sus restos (C2R y MSI)", delegate { return new OfficeForm(); }),
-            new Tool("uninstall", "Mantenimiento", "Desinstalar programas", "Lista completa, normal o silenciosa", delegate { return new UninstallForm(); }),
-            new Tool("startup", "Mantenimiento", "Programas de inicio", "Qué arranca con Windows, activar o quitar", delegate { return new StartupForm(); }),
-            new Tool("cleaner", "Mantenimiento", "Limpiador de Windows", "Temporales, cachés, papelera y registros", delegate { return new CleanerForm(); }),
-            new Tool("printfix", "Mantenimiento", "Reparador de impresión", "Cola atascada, spooler y errores comunes", delegate { return new PrinterFixForm(); }),
-            new Tool("winrepair", "Mantenimiento", "Reparar Windows", "SFC, DISM, chkdsk y Windows Update", delegate { return new WinRepairForm(); }),
-            new Tool("wupdate", "Mantenimiento", "Control de Windows Update", "Pospone las actualizaciones meses o años", delegate { return new UpdateControlForm(); }),
-            new Tool("drivers", "Mantenimiento", "Drivers", "Respalda y restaura los drivers del equipo", delegate { return new DriversForm(); }),
-            new Tool("restore", "Mantenimiento", "Restauración y registro", "Punto de restauración y respaldo del registro", delegate { return new RestoreForm(); }),
-            new Tool("explorer", "Mantenimiento", "Reparar Explorer e íconos", "Reinicia el escritorio y limpia cachés", delegate { return new ExplorerFixForm(); }),
-            new Tool("bloat", "Mantenimiento", "Quitar bloatware", "Desinstala apps de fábrica de la Store", delegate { return new BloatForm(); }),
-            new Tool("store", "Mantenimiento", "Microsoft Store", "Reinstala o repara la Store y sus componentes", delegate { return new StoreForm(); }),
-            new Tool("postformat", "Mantenimiento", "Kit post-formateo", "Instala programas básicos en lote (winget o caché)", delegate { return new PostFormatForm(); }),
-            new Tool("cacheupd", "Mantenimiento", "Actualizar caché del Kit", "Descarga los instaladores del Kit para usar sin internet", delegate { return new CacheUpdaterForm(); }),
-            new Tool("printers", "Mantenimiento", "Respaldo de Impresoras", "Copia y restaura impresoras", null, "RespaldoImpresoras.exe"),
-            new Tool("autodesk", "Mantenimiento", "Limpiador de Autodesk", "Quita restos de Autodesk", null, "AutodeskCleanup.exe"),
+            new Tool("identity", "Sistema", "Identidad del equipo", "Nombre, grupo de trabajo, imagen de usuario, fabricante y logo de «Sistema»", delegate { return new IdentityForm(); }),
+            // ---- Discos
+            new Tool("search", "Discos", "Buscador de archivos", "Búsqueda instantánea con vista previa", delegate { return new FileSearchForm(); }),
+            new Tool("space", "Discos", "Mapa de espacio", "Qué carpetas ocupan más (bloques)", delegate { return new SpaceForm(); }),
+            new Tool("diskhealth", "Discos", "Salud de disco", "SMART, temperatura y desgaste", delegate { return new DiskHealthForm(); }),
+            new Tool("cleaner", "Discos", "Limpiador de Windows", "Temporales, cachés, papelera y registros", delegate { return new CleanerForm(); }),
+            // ---- Programas
+            new Tool("postformat", "Programas", "Kit post-formateo", "Instala programas básicos en lote (internet o caché)", delegate { return new PostFormatForm(); }),
+            new Tool("cacheupd", "Programas", "Actualizar caché del Kit", "Descarga los instaladores del Kit para usar sin internet", delegate { return new CacheUpdaterForm(); }),
+            new Tool("uninstall", "Programas", "Desinstalar programas", "Lista completa, normal o silenciosa", delegate { return new UninstallForm(); }),
+            new Tool("office", "Programas", "Desinstalador de Office", "Quita Office y sus restos (C2R y MSI)", delegate { return new OfficeForm(); }),
+            new Tool("startup", "Programas", "Programas de inicio", "Qué arranca con Windows, activar o quitar", delegate { return new StartupForm(); }),
+            new Tool("bloat", "Programas", "Quitar bloatware", "Desinstala apps de fábrica de la Store", delegate { return new BloatForm(); }),
+            new Tool("store", "Programas", "Microsoft Store", "Reinstala o repara la Store y sus componentes", delegate { return new StoreForm(); }),
+            new Tool("autodesk", "Programas", "Limpiador de Autodesk", "Quita restos de Autodesk", null, "AutodeskCleanup.exe"),
+            // ---- Reparación
+            new Tool("winrepair", "Reparación", "Reparar Windows", "SFC, DISM, chkdsk y Windows Update", delegate { return new WinRepairForm(); }),
+            new Tool("wupdate", "Reparación", "Control de Windows Update", "Pospone las actualizaciones meses o años", delegate { return new UpdateControlForm(); }),
+            new Tool("explorer", "Reparación", "Reparar Explorer e íconos", "Reinicia el escritorio y limpia cachés", delegate { return new ExplorerFixForm(); }),
+            new Tool("printfix", "Reparación", "Reparador de impresión", "Cola atascada, spooler y errores comunes", delegate { return new PrinterFixForm(); }),
+            // ---- Respaldos
+            new Tool("backup", "Respaldos", "Respaldo de datos del cliente", "Copia y restaura escritorio, documentos y navegadores", delegate { return new BackupForm(); }),
+            new Tool("drivers", "Respaldos", "Drivers", "Respalda y restaura los drivers del equipo", delegate { return new DriversForm(); }),
+            new Tool("printers", "Respaldos", "Respaldo de Impresoras", "Copia y restaura impresoras", null, "RespaldoImpresoras.exe"),
+            new Tool("restore", "Respaldos", "Restauración y registro", "Punto de restauración y respaldo del registro", delegate { return new RestoreForm(); }),
             // ---- Seguridad
             new Tool("security", "Seguridad", "Defender, UAC y Firewall", "Ver y cambiar las protecciones de Windows", delegate { return new SecurityForm(); }),
             new Tool("accounts", "Seguridad", "Cuentas locales", "Activar, contraseñas, permisos y cuentas nuevas", delegate { return new AccountsForm(); }),
@@ -95,7 +98,6 @@ namespace CajaGigaTech
             // ---- Utilidades
             new Tool("quick", "Utilidades", "Herramientas de Windows", "Accesos rápidos y acciones de un clic", delegate { return new QuickToolsForm(); }),
             new Tool("ctxmenu", "Utilidades", "Menú del clic derecho", "CMD admin, tomar propiedad, hash y más", delegate { return new CtxMenuForm(); }),
-            new Tool("identity", "Utilidades", "Identidad del equipo", "Nombre, grupo de trabajo, imagen de usuario, fabricante y logo de «Sistema»", delegate { return new IdentityForm(); }),
             new Tool("notes", "Utilidades", "Notas", "Bloc de notas con guardado automático", delegate { return new NotesForm(); }),
         };
         public static Tool Find(string id) { return All.FirstOrDefault(t => t.Id == id); }
@@ -141,7 +143,7 @@ namespace CajaGigaTech
             Text = "Caja de Herramientas · GigaTech";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Sc(980), Sc(560)); MinimumSize = new Size(Sc(560), Sc(380));
+            ClientSize = new Size(Sc(980), Sc(600)); MinimumSize = new Size(Sc(560), Sc(540));
             BackColor = Brand.Bg; Font = Brand.Body(9f);
 
             var head = Brand.Header("Caja de Herramientas", "Soporte técnico · GigaTech", Sc);
@@ -163,7 +165,12 @@ namespace CajaGigaTech
                 foreach (var t in Catalog.All.Where(x => x.Tab == tn)) fl.Controls.Add(Tile(t));
                 panels[tn] = fl;
                 string name = tn;
-                var b = new Label { Text = tn, AutoSize = false, Size = new Size(Sc(172), Sc(40)), Margin = new Padding(0, Sc(2), 0, Sc(2)), Font = Brand.Sub(10.5f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Sc(14), 0, 0, 0), BackColor = idle, ForeColor = Brand.Dark, Cursor = Cursors.Hand };
+                var b = new Label { Text = tn, AutoSize = false, Size = new Size(Sc(172), Sc(40)), Margin = new Padding(0, Sc(2), 0, Sc(2)), Font = Brand.Sub(10.5f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Sc(44), 0, 0, 0), BackColor = idle, ForeColor = Brand.Dark, Cursor = Cursors.Hand };
+                b.Paint += delegate (object s, PaintEventArgs e)
+                {
+                    bool on = current == name;
+                    TextRenderer.DrawText(e.Graphics, TabGlyph(name), tabFont, new Rectangle(Sc(10), 0, Sc(28), b.Height), on ? Color.White : Brand.Green, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                };
                 b.Click += delegate { show(name); };
                 b.MouseEnter += delegate { if (current != name) b.BackColor = hover; };
                 b.MouseLeave += delegate { if (current != name) b.BackColor = idle; };
@@ -175,8 +182,8 @@ namespace CajaGigaTech
             bMenu = new Button { Size = new Size(Sc(260), Sc(30)), Location = new Point(Sc(12), Sc(9)) }; Brand.StyleButton(bMenu, false);
             st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(284), Sc(16)) };
             bar.Controls.Add(bMenu); bar.Controls.Add(st);
-            var bInst = new Button { Size = new Size(Sc(190), Sc(30)), Anchor = AnchorStyles.Top | AnchorStyles.Right };
-            bInst.Location = new Point(Sc(820) - bInst.Width - Sc(12), Sc(9)); Brand.StyleButton(bInst, false);
+            var bInst = new Button { Size = new Size(Sc(190), Sc(30)) }; Brand.StyleButton(bInst, false);
+            bar.Resize += delegate { bInst.Location = new Point(bar.ClientSize.Width - bInst.Width - Sc(12), Sc(9)); };
             bInst.Text = Installer.RunningInstalled ? "Desinstalar de este equipo" : (Installer.IsInstalled ? "Actualizar instalación" : "Instalar en este equipo");
             bInst.Click += delegate
             {
@@ -206,6 +213,17 @@ namespace CajaGigaTech
             return p;
         }
 
+        readonly Font tabFont = new Font("Segoe MDL2 Assets", 14f, GraphicsUnit.Point);
+        static string TabGlyph(string tab)
+        {
+            switch (tab)
+            {
+                case "Sistema": return "";     case "Discos": return "";      case "Programas": return "";
+                case "Reparación": return "";  case "Respaldos": return "";   case "Seguridad": return "";
+                case "Red": return "";         case "Rendimiento": return ""; default: return "";
+            }
+        }
+
         // Iconos de las tarjetas: glifos de la fuente Segoe MDL2 Assets (incluida en Windows 10/11, no pesa en el .exe)
         static string Glyph(string id)
         {
@@ -228,6 +246,7 @@ namespace CajaGigaTech
             }
             switch (id)     // herramientas nuevas (los glifos se escriben con \u para no depender de la codificación)
             {
+                case "cacheupd": c = ""; break;
                 case "identity": c = ""; break;
                 case "bsod": c = ""; break;       case "drivers": c = ""; break;      case "restore": c = ""; break;
                 case "explorer": c = ""; break;   case "bloat": c = ""; break;        case "security": c = ""; break;

@@ -232,7 +232,7 @@ namespace CajaGigaTech
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "comprobando lo que ya está instalado", "", Brand.Green);
             list = new CardList(Sc) { MaxColumns = 3, MinCardWidth = 280 };
-            foreach (var a in Kit.Apps) { var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, a.Def); if (a.Def) c.SetBadge("Recomendado", 1); c.CheckedChanged += delegate { Count(); }; }
+            foreach (var a in Kit.Apps) { var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, a.Def); c.Pic = Kit.Logo(a); if (a.Def) c.SetBadge("Recomendado", 1); c.CheckedChanged += delegate { Count(); }; }
             log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
             var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
             logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(170), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(6)), BackColor = Brand.Bg, Visible = false }; logHost.Controls.Add(logFrame);      // el registro solo aparece al instalar
@@ -270,9 +270,9 @@ namespace CajaGigaTech
 
                     foreach (var a in available)
                     {
-                        var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, a.Def);
+                        var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, a.Def); c.Pic = Kit.Logo(a);
                         if (a.Def) c.SetBadge("Recomendado", 1);
-                        var ci = Kit.Find(a); if (ci != null) c.SetRight("en caché " + (ci.Version ?? ""), 0);
+                        var ci = Kit.Find(a); if (ci != null) { c.SetRight("en caché", 0); c.Sub = a.Info + "  ·  v" + (ci.Version ?? "?"); }
                         c.CheckedChanged += delegate { Count(); };
                     }
 
@@ -281,7 +281,7 @@ namespace CajaGigaTech
                         list.Header("Ya instalado");
                         foreach (var a in installed)
                         {
-                            var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, false);
+                            var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, false); c.Pic = Kit.Logo(a);
                             c.SetRight("✔ Instalado", 1);
                             c.Enabled = false;
                         }

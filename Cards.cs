@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Linq;
 using System.Windows.Forms;
@@ -40,6 +41,8 @@ namespace CajaGigaTech
         public string Title { get { return title; } set { title = value ?? ""; Invalidate(); } }
         public string Sub { get { return sub; } set { sub = value ?? ""; Invalidate(); } }
         public string Glyph { get { return glyph; } set { glyph = value ?? ""; Invalidate(); } }
+        Image pic;
+        public Image Pic { get { return pic; } set { pic = value; Invalidate(); } }
         // dato de la derecha; kind 0 normal, 1 verde, 2 naranja, 3 rojo
         public void SetRight(string text, int kind) { right = text ?? ""; rightKind = kind; Invalidate(); }
         public string RightText { get { return right; } }
@@ -93,7 +96,19 @@ namespace CajaGigaTech
                 else Box(g, new RectangleF(x, cy, cb, cb), Sc(4), Color.White, Color.FromArgb(150, 158, 152), 1.4f);
                 x += cb + Sc(12);
             }
-            if (glyph.Length > 0) { T(g, glyph, fGlyph, Enabled ? Brand.Green : Color.Silver, x, 0, Sc(28), H, Center); x += Sc(36); }
+            if (pic != null)
+            {
+                int s = Sc(32); var r = new Rectangle(x, (H - s) / 2, s, s);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                if (Enabled) g.DrawImage(pic, r);
+                else using (var ia = new ImageAttributes())       // instalado: el logo se ve apagado
+                {
+                    ia.SetColorMatrix(new ColorMatrix(new[] { new[] { .3f, .3f, .3f, 0, 0 }, new[] { .59f, .59f, .59f, 0, 0 }, new[] { .11f, .11f, .11f, 0, 0 }, new[] { 0, 0, 0, .55f, 0 }, new[] { 0, 0, 0, 0, 1f } }));
+                    g.DrawImage(pic, r, 0, 0, pic.Width, pic.Height, GraphicsUnit.Pixel, ia);
+                }
+                x += s + Sc(10);
+            }
+            else if (glyph.Length > 0) { T(g, glyph, fGlyph, Enabled ? Brand.Green : Color.Silver, x, 0, Sc(28), H, Center); x += Sc(36); }
             int rx = W - Sc(14), avail = rx - x;
             int rw = right.Length > 0 ? Math.Min((int)Math.Ceiling(g.MeasureString(right, fRight, 1000, Right).Width) + Sc(4), avail * 6 / 10) : 0;
             int bw = badge.Length > 0 ? Math.Min((int)Math.Ceiling(g.MeasureString(badge, fBadge, 1000, Center).Width) + Sc(16), avail / 2) : 0, bh = Sc(18);
