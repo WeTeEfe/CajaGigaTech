@@ -328,11 +328,21 @@ namespace CajaGigaTech
     // (el Control de Windows Update, con la postergación larga, está en Tools_Soporte.cs)
 
     // ============================================================ DESINSTALAR PROGRAMAS
-    class ProgInfo { public string Name = "", Version = "", Publisher = "", Date = "", Uninstall = "", Quiet = "", Key = ""; public long SizeKb; public bool Hklm, V64; }
+    class ProgInfo
+    {
+        public string Name = "", Version = "", Publisher = "", Date = "", Uninstall = "", Quiet = "", Key = "", Location = "", Icon = ""; public long SizeKb; public bool Hklm, V64;
+        public bool IsSystem;                // componente de Windows, actualización o entrada oculta (SystemComponent / ParentKeyName / sin nombre de desinstalación)
+        public DateTime? Installed;          // fecha de instalación si el programa la registró (para resaltar los recientes)
+        // Ruta completa de su clave de «Uninstall» (para quitarla o comprobar si sigue ahí)
+        public string RegPath { get { return (Hklm ? @"HKLM\" : @"HKCU\") + @"SOFTWARE\" + (Hklm && !V64 ? @"WOW6432Node\" : "") + @"Microsoft\Windows\CurrentVersion\Uninstall\" + Key; } }
+    }
 
     static class ProgCore
     {
-        public static List<ProgInfo> List()
+        public static List<ProgInfo> List() { return List(false); }
+
+        // includeSystem = true: incluye actualizaciones, componentes de Windows y entradas ocultas (marcadas con IsSystem)
+        public static List<ProgInfo> List(bool includeSystem)
         {
             var l = new List<ProgInfo>(); var seen = new HashSet<string>();
             Action<RegistryHive, RegistryView> scan = delegate (RegistryHive h, RegistryView v)
@@ -346,12 +356,16 @@ namespace CajaGigaTech
                             using (var k = u.OpenSubKey(n))
                             {
                                 string name = Convert.ToString(k.GetValue("DisplayName")); if (string.IsNullOrWhiteSpace(name)) continue;
-                                if (Convert.ToInt32(k.GetValue("SystemComponent", 0)) == 1 || k.GetValue("ParentKeyName") != null) continue;
-                                string us = Convert.ToString(k.GetValue("UninstallString")); if (string.IsNullOrEmpty(us)) continue;
+                                bool sys = false; try { sys = Convert.ToInt32(k.GetValue("SystemComponent", 0)) == 1 || k.GetValue("ParentKeyName") != null; } catch { }
+                                string us = Convert.ToString(k.GetValue("UninstallString"));
+                                if (sys && !includeSystem) continue;
+                                if (string.IsNullOrEmpty(us)) { if (!includeSystem) continue; sys = true; }       // sin desinstalador: solo se ofrece en «Sistema y ocultos» (para forzar el borrado)
                                 string key = name + "|" + Convert.ToString(k.GetValue("DisplayVersion")); if (!seen.Add(key)) continue;
-                                string d = Convert.ToString(k.GetValue("InstallDate")); if (d.Length == 8) d = d.Substring(6, 2) + "/" + d.Substring(4, 2) + "/" + d.Substring(0, 4);
+                                string d = Convert.ToString(k.GetValue("InstallDate")); DateTime? inst = null;
+                                if (d.Length == 8) { DateTime dt; if (DateTime.TryParseExact(d, "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dt)) inst = dt; d = d.Substring(6, 2) + "/" + d.Substring(4, 2) + "/" + d.Substring(0, 4); }
                                 long sz = 0; try { sz = Convert.ToInt64(k.GetValue("EstimatedSize", 0)); } catch { }
-                                l.Add(new ProgInfo { Name = name, Version = Convert.ToString(k.GetValue("DisplayVersion")), Publisher = Convert.ToString(k.GetValue("Publisher")), Date = d, Uninstall = us, Quiet = Convert.ToString(k.GetValue("QuietUninstallString")), SizeKb = sz, Key = n, Hklm = h == RegistryHive.LocalMachine, V64 = v == RegistryView.Registry64 });
+                                l.Add(new ProgInfo { Name = name, Version = Convert.ToString(k.GetValue("DisplayVersion")), Publisher = Convert.ToString(k.GetValue("Publisher")), Date = d, Installed = inst, Uninstall = us, Quiet = Convert.ToString(k.GetValue("QuietUninstallString")), SizeKb = sz, Key = n, Hklm = h == RegistryHive.LocalMachine, V64 = v == RegistryView.Registry64,
+                                    Location = Convert.ToString(k.GetValue("InstallLocation")).Trim().Trim('"'), Icon = Convert.ToString(k.GetValue("DisplayIcon")), IsSystem = sys });
                             }
                     }
                 }
@@ -369,74 +383,6 @@ namespace CajaGigaTech
             if (!string.IsNullOrEmpty(p.Quiet)) return p.Quiet;
             if (us.IndexOf("unins", StringComparison.OrdinalIgnoreCase) >= 0) return us + " /VERYSILENT /NORESTART";
             return null;
-        }
-    }
-
-    class UninstallForm : ToolBase
-    {
-        ListView lv; TextBox filter; Label st; List<ProgInfo> all = new List<ProgInfo>(); int sortCol = 0; bool desc;
-
-        public UninstallForm() : base("Desinstalar programas", "Lista de programas instalados con desinstalación normal o silenciosa", 900, 580)
-        {
-            var top = new Panel { Dock = DockStyle.Top, Height = Sc(40) };
-            top.Controls.Add(new Label { Text = "Filtrar", AutoSize = true, ForeColor = Brand.Muted, Location = new Point(Sc(12), Sc(13)) });
-            filter = new TextBox { Location = new Point(Sc(58), Sc(9)), Width = Sc(300) }; top.Controls.Add(filter);
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false };
-            lv.Columns.Add("Programa", Sc(330)); lv.Columns.Add("Versión", Sc(110)); lv.Columns.Add("Editor", Sc(180)); lv.Columns.Add("Instalado", Sc(80)); lv.Columns.Add("Tamaño", Sc(80));
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), 0, Sc(12), Sc(4)) }; host.Controls.Add(lv);
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
-            var bU = Btn("Desinstalar", true, 110); var bQ = Btn("Silenciosa", false, 100); var bX = Btn("Exportar lista", false, 120); var bR = Btn("Actualizar", false, 100);
-            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
-            bar.Controls.AddRange(new Control[] { bU, bQ, bX, bR, st });
-            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bU, bQ, bX, bR }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } };
-            bar.Resize += delegate { place(); };
-            Compose(host, bar, top); place();
-            lv.ColumnClick += delegate (object s, ColumnClickEventArgs e) { if (e.Column == sortCol) desc = !desc; else { sortCol = e.Column; desc = false; } Fill(); };
-            filter.TextChanged += delegate { Fill(); };
-            bR.Click += delegate { Load(); };
-            bU.Click += delegate { Uninstall(false); };
-            bQ.Click += delegate { Uninstall(true); };
-            lv.DoubleClick += delegate { Uninstall(false); };
-            bX.Click += delegate
-            {
-                using (var d = new SaveFileDialog { Filter = "CSV|*.csv", FileName = "Programas_" + Environment.MachineName + ".csv" })
-                    if (d.ShowDialog() == DialogResult.OK)
-                        File.WriteAllLines(d.FileName, new[] { "Programa;Versión;Editor;Instalado;Tamaño KB" }.Concat(all.Select(p => p.Name + ";" + p.Version + ";" + p.Publisher + ";" + p.Date + ";" + p.SizeKb)).ToArray(), Encoding.UTF8);
-            };
-            Shown += delegate { Load(); };
-        }
-
-        void Load()
-        {
-            st.Text = "Leyendo…";
-            var th = Brand.Work(this, delegate () { var l = ProgCore.List(); UI(delegate { all = l; Fill(); }); });
-            th.IsBackground = true; th.Start();
-        }
-
-        void Fill()
-        {
-            string f = filter.Text.Trim().ToLowerInvariant();
-            IEnumerable<ProgInfo> q = all.Where(p => f == "" || p.Name.ToLowerInvariant().Contains(f) || p.Publisher.ToLowerInvariant().Contains(f));
-            Func<ProgInfo, object> key = delegate (ProgInfo p) { switch (sortCol) { case 1: return p.Version; case 2: return p.Publisher; case 3: return p.Date.Length == 10 ? p.Date.Substring(6) + p.Date.Substring(3, 2) + p.Date.Substring(0, 2) : ""; case 4: return p.SizeKb; default: return p.Name; } };
-            q = desc ? q.OrderByDescending(key) : q.OrderBy(key);
-            lv.BeginUpdate(); lv.Items.Clear();
-            foreach (var p in q) lv.Items.Add(new ListViewItem(new[] { p.Name, p.Version, p.Publisher, p.Date, p.SizeKb > 0 ? Sys.Fmt(p.SizeKb * 1024) : "" }) { Tag = p });
-            lv.EndUpdate(); st.Text = lv.Items.Count + " programas";
-        }
-
-        void Uninstall(bool quiet)
-        {
-            if (lv.SelectedItems.Count == 0) return; var p = (ProgInfo)lv.SelectedItems[0].Tag;
-            string cmd = ProgCore.Command(p, quiet);
-            if (cmd == null) { MessageBox.Show(this, "Este programa no tiene desinstalación silenciosa conocida. Usa «Desinstalar».", "Silenciosa"); return; }
-            if (MessageBox.Show(this, "¿Desinstalar " + p.Name + "?", "Desinstalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            st.Text = "Desinstalando " + p.Name + "…";
-            var th = Brand.Work(this, delegate ()
-            {
-                try { var ps = Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"") { UseShellExecute = false, CreateNoWindow = quiet }); ps.WaitForExit(30 * 60 * 1000); } catch { }
-                var l = ProgCore.List(); UI(delegate { all = l; Fill(); st.Text = "Listo"; });
-            });
-            th.IsBackground = true; th.Start();
         }
     }
 

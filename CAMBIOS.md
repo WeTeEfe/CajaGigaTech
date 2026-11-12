@@ -2,6 +2,13 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.1.0
+- Desinstalar programas, rehecho con un asistente de limpieza: ejecuta el desinstalador del programa y después busca lo que dejó (carpeta de instalación, carpetas de ProgramData/AppData/Menú Inicio, accesos directos, claves de registro, arranque automático, App Paths y servicios) para que elijas qué borrar.
+- Solo se marcan por defecto los restos «Seguros» (dentro de la carpeta de instalación o con el nombre exacto del programa); los dudosos salen desmarcados como «Revisar». Nunca se tocan carpetas de Windows ni de Microsoft, y la carpeta del editor solo se borra si queda vacía.
+- Antes de borrar, copia de seguridad de las claves de registro en `C:\ProgramData\GigaTech\RespaldoDesinstalar` (archivos .reg para deshacer). Cierra los procesos del programa que sigan abiertos y deja para el próximo reinicio lo que esté en uso.
+- Nuevos botones: «Forzar borrado» (limpia sin ejecutar el desinstalador, para programas rotos) y «Quitar de la lista» (solo la entrada).
+- Nuevas listas: instalados en los últimos 30 días (resaltados) y actualizaciones, componentes y entradas ocultas.
+- No incluye «Instalar y rastrear» de otras herramientas, porque exige un servicio del sistema y la Caja es portable.
 ## 1.0.8
 - Buscador de archivos: se pueden arrastrar los archivos seleccionados al Explorador o al escritorio (copia; con Mayús, mueve y los quita de la lista).
 
