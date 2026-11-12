@@ -78,32 +78,9 @@ namespace CajaGigaTech
         }
     }
 
-    // ------------------------------------------------------------ dibujo de informes (secciones + etiqueta/valor)
+    // ------------------------------------------------------------ texto plano de informes (para copiar / guardar)
     static class ReportRender
     {
-        public static void Render(RichTextBox box, List<Item> items, int tab)
-        {
-            box.Clear(); string sec = null;
-            Font fSec = Brand.Title(11f), fLab = Brand.Body(9f), fVal = new Font(Brand.Body(9f), FontStyle.Bold);
-            foreach (var it in items)
-            {
-                if (it.Sec != sec && !string.IsNullOrEmpty(it.Sec))
-                {
-                    if (sec != null) Add(box, "\n", fLab, Brand.Dark);
-                    Add(box, it.Sec + "\n", fSec, Brand.Green); sec = it.Sec;
-                }
-                Add(box, "  " + it.Label, fLab, Color.FromArgb(110, 110, 110));
-                Color c = Brand.Dark; string v = it.Value ?? "";
-                if (v.StartsWith("✔")) c = Brand.Green; else if (v.StartsWith("✖")) c = Color.FromArgb(200, 30, 30); else if (v.StartsWith("⚠")) c = Color.FromArgb(200, 120, 0);
-                Add(box, "\t" + v + "\n", fVal, c);
-            }
-            // Sangría francesa: si un valor largo se parte en varias líneas, las siguientes quedan alineadas bajo la columna del valor
-            box.SelectAll(); box.SelectionTabs = new[] { tab }; box.SelectionIndent = 0; box.SelectionHangingIndent = tab; box.Select(0, 0); box.ScrollToCaret();
-        }
-        static void Add(RichTextBox box, string t, Font f, Color c)
-        {
-            box.SelectionStart = box.TextLength; box.SelectionLength = 0; box.SelectionFont = f; box.SelectionColor = c; box.AppendText(t);
-        }
         public static string Plain(string title, List<Item> items)
         {
             var sb = new StringBuilder(); string sec = null;
@@ -145,16 +122,6 @@ namespace CajaGigaTech
         {
             return new FlowLayoutPanel { Dock = DockStyle.Left, Width = Sc(290), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(Sc(8), Sc(8), Sc(4), Sc(8)) };
         }
-        protected void SideGroup(FlowLayoutPanel p, string title)
-        {
-            p.Controls.Add(new Label { Text = title, AutoSize = false, Size = new Size(Sc(246), Sc(24)), Margin = new Padding(Sc(4), Sc(p.Controls.Count == 0 ? 0 : 10), Sc(4), 0), Font = Brand.Sub(9.5f), ForeColor = Brand.Green, TextAlign = ContentAlignment.BottomLeft });
-        }
-        protected void SideAdd(FlowLayoutPanel p, Button b)
-        {
-            b.Size = new Size(Sc(246), Sc(34)); b.Margin = new Padding(Sc(4), Sc(3), Sc(4), Sc(3)); b.TextAlign = ContentAlignment.MiddleLeft; b.Padding = new Padding(Sc(8), 0, Sc(4), 0);
-            p.Controls.Add(b);
-        }
-
         protected Button Btn(string text, bool primary, int w)
         {
             var b = new Button { Text = text, Size = new Size(Sc(w), Sc(30)) }; Brand.StyleButton(b, primary); return b;
@@ -175,7 +142,6 @@ namespace CajaGigaTech
         protected RichTextBox log; protected ItemsView state; Panel logHost, logHead; Label logTitle; FlowLayoutPanel btns; List<Button> all = new List<Button>(); volatile bool busy; Label status;
         bool logOpen; ToolTip tips = new ToolTip();
         public Func<List<Item>> StateProvider;
-        public string StateTitle { get { return state.DefaultTitle; } set { state.DefaultTitle = value; } }
 
         public ActionForm(string title, string subtitle, int w, int h, int stateHeight) : base(title, subtitle, w, h)
         {

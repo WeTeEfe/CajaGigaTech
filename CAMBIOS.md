@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.7.1
+- Limpieza de código sin cambios visibles: se quitó código que ya nadie usaba tras los rediseños (el antiguo dibujador de informes en cuadro de texto, auxiliares de botones laterales, campos y propiedades sin uso).
+
 ## 1.7.0
 - Progreso visible en TODAS las ventanas: la barra de la cabecera ahora es una barra gráfica de verdad (relleno, porcentaje y el texto de lo que se está haciendo; con animación cuando no se conoce el porcentaje). Las acciones de Reparar Windows, SFC, DISM y chkdsk pasan su porcentaje real a la barra; el Limpiador, Bloatware y Kit post-formateo muestran en qué elemento van.
 - Salud de disco, detalles técnicos al estilo CrystalDiskInfo: tabla SMART completa (ID, atributo, actual, peor, umbral y valor bruto en hexadecimal, con punto de color por estado) para discos SATA, y el registro de salud real para discos NVMe (reserva disponible, vida usada, total leído y escrito, comandos, apagados inesperados, errores de integridad…). Más datos de cabecera: modelo, firmware, serie, capacidad en bytes, unidades, velocidad de rotación. En NVMe la vida usada sale del propio disco.

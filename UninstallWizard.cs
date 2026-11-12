@@ -670,7 +670,6 @@ namespace CajaGigaTech
     class LeftoversDialog : ToolBase
     {
         ListView lv; Label info, cur; RichTextBox log; Panel logHost; PBar pb; Button bSure, bAll, bNone, bDel, bClose; string label; bool busy; bool updating, multi;
-        public bool Removed;
         // borrado en vivo: el hilo de trabajo anota líneas y progreso; un temporizador los pinta por tandas (así miles de archivos no bloquean la ventana)
         readonly System.Collections.Concurrent.ConcurrentQueue<string> q = new System.Collections.Concurrent.ConcurrentQueue<string>();
         volatile int pDone, pTotal; volatile string pCur = ""; System.Windows.Forms.Timer flush; Stopwatch swRemove;
@@ -774,7 +773,7 @@ namespace CajaGigaTech
                 UI(delegate
                 {
                     flush.Stop(); Flush(); swRemove.Stop(); pb.Set(100, "Borrado terminado", swRemove.Elapsed.ToString(@"mm\:ss")); pb.Active = false; cur.Text = "";
-                    busy = false; Removed = true; bSure.Enabled = bAll.Enabled = bNone.Enabled = true;
+                    busy = false; bSure.Enabled = bAll.Enabled = bNone.Enabled = true;
                     updating = true; var gone = new List<ListViewItem>();
                     foreach (ListViewItem it in lv.Items) { var l = (Leftover)it.Tag; if (chosen.Contains(l) && Gone(l)) gone.Add(it); }
                     foreach (var it in gone) lv.Items.Remove(it); updating = false; Refresh2();

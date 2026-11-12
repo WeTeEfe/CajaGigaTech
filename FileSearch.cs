@@ -503,7 +503,7 @@ namespace CajaGigaTech
         // ---- miniaturas
         ImageList ilBig; Dictionary<int, int> thumbMap = new Dictionary<int, int>();
         Stack<int> pending = new Stack<int>(); HashSet<int> queued = new HashSet<int>(); readonly object tlock = new object();
-        AutoResetEvent tsignal = new AutoResetEvent(false); bool thumbs, dirty, tclosing; Button bView; System.Windows.Forms.Timer redraw = new System.Windows.Forms.Timer { Interval = 220 };
+        AutoResetEvent tsignal = new AutoResetEvent(false); bool thumbs, dirty, tclosing; System.Windows.Forms.Timer redraw = new System.Windows.Forms.Timer { Interval = 220 };
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
 
         void StartThumbWorkers()
@@ -612,7 +612,7 @@ namespace CajaGigaTech
         List<int> hits = new List<int>(); bool more;
         System.Windows.Forms.Timer deb = new System.Windows.Forms.Timer { Interval = 140 }, pvTimer = new System.Windows.Forms.Timer { Interval = 160 };
         Dictionary<int, string[]> stat = new Dictionary<int, string[]>();
-        Panel pvImgHost, pvHost, pvInfoHost; PictureBox pic; TextBox txt; Label info, pvMsg; ShellPreview shell;
+        Panel pvHost, pvInfoHost; PictureBox pic; TextBox txt; Label info, pvMsg; ShellPreview shell;
         float k; int Sc(int v) { return (int)Math.Round(v * k); }
         const int Limit = 30000;
 
