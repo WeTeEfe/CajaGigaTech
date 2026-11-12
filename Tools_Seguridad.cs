@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.DirectoryServices.AccountManagement;
@@ -478,98 +478,5 @@ namespace CajaGigaTech
         }
     }
 
-    // ============================================================ QUITAR BLOATWARE (apps de Microsoft Store)
-    class BloatForm : ToolBase
-    {
-        ListView lv; Label st; Button bGo, bReco, bNone, bRef; volatile bool busy;
-
-        // Apps que casi nadie quiere en un equipo de trabajo (con * = cualquier texto). Nunca se marcan Store, Calculadora, Fotos, Terminal...
-        static readonly string[] Reco = {
-            "Microsoft.Xbox*", "Microsoft.GamingApp", "Microsoft.MicrosoftSolitaireCollection", "*king.com*", "*CandyCrush*", "Microsoft.BingNews", "Microsoft.BingWeather", "Microsoft.BingFinance", "Microsoft.BingSports",
-            "Microsoft.GetHelp", "Microsoft.Getstarted", "Microsoft.Messaging", "Microsoft.Microsoft3DViewer", "Microsoft.MixedReality.Portal", "Microsoft.OneConnect", "Microsoft.People", "Microsoft.Print3D",
-            "Microsoft.SkypeApp", "Microsoft.WindowsFeedbackHub", "Microsoft.ZuneMusic", "Microsoft.ZuneVideo", "Microsoft.549981C3F5F10", "Microsoft.MicrosoftOfficeHub", "Clipchamp.Clipchamp", "MicrosoftTeams",
-            "Microsoft.YourPhone", "*TikTok*", "*Disney*", "*Spotify*", "*Facebook*", "*Instagram*", "*Netflix*", "*AmazonPrimeVideo*", "*LinkedIn*", "*McAfee*", "*Twitter*", "*Hulu*", "*Roblox*", "*Duolingo*", "*PicsArt*", "*Flipboard*", "*Dropbox*" };
-
-        public BloatForm() : base("Quitar bloatware", "Desinstala apps de la Microsoft Store que vienen de fábrica", 900, 620)
-        {
-            lv = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, CheckBoxes = true, HideSelection = false, BackColor = Brand.Panel, BorderStyle = BorderStyle.None };
-            lv.Columns.Add("Aplicación", Sc(330)); lv.Columns.Add("Editor", Sc(260)); lv.Columns.Add("Versión", Sc(160));
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(10), Sc(12), Sc(6)) }; host.Controls.Add(lv);
-            st = new Label { Dock = DockStyle.Bottom, Height = Sc(22), ForeColor = Brand.Muted, Font = Brand.Body(8f), Padding = new Padding(Sc(12), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft };
-            var bar = SidePanel();
-            bGo = Btn("Quitar marcadas", true, 150); bReco = Btn("Marcar recomendadas", false, 170); bNone = Btn("Desmarcar todo", false, 140); bRef = Btn("Actualizar lista", false, 140);
-            SideGroup(bar, "Selección"); SideAdd(bar, bReco); SideAdd(bar, bNone);
-            SideGroup(bar, "Acción"); SideAdd(bar, bGo); SideAdd(bar, bRef);
-            Compose(host, bar, st);
-            bRef.Click += delegate { LoadList(); };
-            bReco.Click += delegate { foreach (ListViewItem it in lv.Items) it.Checked = IsReco(((string[])it.Tag)[1]); Count(); };
-            bNone.Click += delegate { foreach (ListViewItem it in lv.Items) it.Checked = false; Count(); };
-            lv.ItemChecked += delegate { Count(); };
-            bGo.Click += delegate { Remove(); };
-            Shown += delegate { LoadList(); };
-        }
-
-        static bool IsReco(string name)
-        {
-            foreach (string p in Reco) if (Regex.IsMatch(name, "^" + Regex.Escape(p).Replace("\\*", ".*") + "$", RegexOptions.IgnoreCase)) return true;
-            return false;
-        }
-
-        void Count()
-        {
-            if (busy) return; int n = lv.CheckedItems.Count; st.Text = lv.Items.Count + " apps quitables · " + n + " marcadas";
-        }
-
-        void LoadList()
-        {
-            if (busy) return; st.Text = "Leyendo las apps instaladas…"; lv.Items.Clear(); bGo.Enabled = bRef.Enabled = false;
-            var th = Brand.Work(this, delegate ()
-            {
-                string e; string o = Ps.Out("Get-AppxPackage -AllUsers | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable -and $_.SignatureKind -ne 'System' } | Select-Object Name,PackageFullName,Publisher,Version | ConvertTo-Csv -NoTypeInformation", 180000, out e);
-                var recs = Csv.Records(o); var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var rows = new List<ListViewItem>();
-                foreach (var r in recs.OrderBy(x => x["Name"], StringComparer.OrdinalIgnoreCase))
-                {
-                    if (!seen.Add(r["Name"])) continue;
-                    string pub = Regex.Match(r["Publisher"], @"CN=([^,]+)").Success ? Regex.Match(r["Publisher"], @"CN=([^,]+)").Groups[1].Value : r["Publisher"];
-                    var it = new ListViewItem(r["Name"]) { Tag = new[] { r["PackageFullName"], r["Name"] }, Checked = IsReco(r["Name"]) };
-                    it.SubItems.Add(pub); it.SubItems.Add(r["Version"]); rows.Add(it);
-                }
-                UI(delegate
-                {
-                    lv.Items.AddRange(rows.ToArray()); bGo.Enabled = bRef.Enabled = true;
-                    st.Text = rows.Count == 0 ? "No se pudo leer la lista" + (e != "" ? ": " + e : "") : rows.Count + " apps quitables · " + lv.CheckedItems.Count + " marcadas";
-                });
-            });
-            th.IsBackground = true; th.Start();
-        }
-
-        void Remove()
-        {
-            var names = new List<string>(); foreach (ListViewItem it in lv.CheckedItems) names.Add(((string[])it.Tag)[1]);
-            if (names.Count == 0) { st.Text = "No hay apps marcadas."; return; }
-            if (MessageBox.Show(this, "Se desinstalarán " + names.Count + " apps para todos los usuarios y no volverán a instalarse con las cuentas nuevas.\n\n" + string.Join("\n", names.Take(12).ToArray()) + (names.Count > 12 ? "\n…" : "") + "\n\n¿Continuar?",
-                "Quitar bloatware", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            busy = true; bGo.Enabled = bRef.Enabled = bReco.Enabled = bNone.Enabled = false;
-            var th = Brand.Work(this, delegate ()
-            {
-                int ok = 0, n = 0;
-                foreach (string name in names)
-                {
-                    n++; string nm = name; UI(delegate { st.Text = "Quitando " + n + " de " + names.Count + ": " + nm + " …"; });
-                    string e;
-                    Ps.Out("Get-AppxPackage -AllUsers -Name '" + Ps.Q(name) + "' | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; " +
-                           "Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq '" + Ps.Q(name) + "' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null", 300000, out e);
-                    string left = Ps.Out("(Get-AppxPackage -AllUsers -Name '" + Ps.Q(name) + "' | Measure-Object).Count").Trim();
-                    if (left == "0") ok++;
-                }
-                UI(delegate
-                {
-                    busy = false; bReco.Enabled = bNone.Enabled = true;
-                    MessageBox.Show(this, ok + " de " + names.Count + " apps quitadas." + (ok < names.Count ? "\nLas demás no se dejaron quitar (las protege Windows o están en uso)." : ""), "Quitar bloatware");
-                    LoadList();
-                });
-            });
-            th.IsBackground = true; th.Start();
-        }
-    }
+    // (Quitar bloatware está en Tools_Cards.cs)
 }

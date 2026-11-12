@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.5.0
+- Tarjetas seleccionables (casilla, icono, nombre, detalle, etiqueta y dato a la derecha) en lugar de listas con casillas, con un resumen grande arriba, para tres herramientas:
+- Limpiador de Windows: una tarjeta por categoría con su tamaño real a la derecha y el total que se liberaría arriba. Las opcionales (volcados de memoria) llevan la etiqueta «Opcional».
+- Quitar bloatware: las apps con su nombre normal («Noticias», «Solitario», «Xbox»…) en lugar del identificador del paquete, separadas en «Recomendadas para quitar» y «Otras apps».
+- Kit post-formateo: cada programa con para qué sirve, etiqueta «Recomendado» y marca «Instalado» (y desmarcado) si ya está en el equipo. El registro de instalación solo aparece al instalar.
 ## 1.4.0
 - Interfaz nueva para las 16 herramientas de «acciones + estado» e «informe» (Ajustes rápidos, Límite de CPU, Sin Suspensión, Reparar red, Defender/UAC/Firewall, Control de Windows Update, Reparar Explorer, Microsoft Store, Restauración y registro, Drivers, Reparador de impresión, Reparar Windows, Informe completo, Licencias, Compatibilidad con Windows 11 y Pantallazos azules).
 - El estado y los informes se muestran en tarjetas por sección, con etiquetas de color para lo que está bien (✔), lo que pide atención (!) y lo que está mal (✖), en lugar de texto corrido.

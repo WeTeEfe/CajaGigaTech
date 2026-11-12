@@ -140,74 +140,7 @@ namespace CajaGigaTech
         }
     }
 
-    class CleanerForm : ToolBase
-    {
-        ListView lv; List<CleanCat> cats; Label st, total; Button bScan, bClean, bAll; volatile bool busy;
-
-        public CleanerForm() : base("Limpiador de Windows", "Libera espacio: temporales, cachés, papelera y registros", 780, 520)
-        {
-            cats = CleanerCore.Categories();
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, CheckBoxes = true, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HeaderStyle = ColumnHeaderStyle.Nonclickable };
-            lv.Columns.Add("Qué se limpia", Sc(340)); lv.Columns.Add("Tamaño", Sc(90)); lv.Columns.Add("Archivos", Sc(80)); lv.Columns.Add("Detalle", Sc(240));
-            foreach (var c in cats) { var it = new ListViewItem(new[] { c.Name, "…", "", c.Note }) { Checked = c.Default, Tag = c }; lv.Items.Add(it); }
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(10), Sc(12), Sc(4)) }; host.Controls.Add(lv);
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(64) };
-            bScan = Btn("Analizar", false, 100); bAll = Btn("Marcar todo", false, 110); bClean = Btn("Limpiar seleccionado", true, 170);
-            var bCm = Btn("Liberador de Windows", false, 170);
-            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(44)) };
-            total = new Label { AutoSize = true, Font = Brand.Title(10f), ForeColor = Brand.Green, Location = new Point(Sc(12), Sc(12)) };
-            bar.Controls.AddRange(new Control[] { bScan, bAll, bClean, bCm, st, total });
-            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bClean, bCm, bAll, bScan }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } };
-            bar.Resize += delegate { place(); };
-            Compose(host, bar); place();
-            bScan.Click += delegate { Scan(); };
-            bAll.Click += delegate { bool v = lv.Items.Cast<ListViewItem>().Any(i => !i.Checked); foreach (ListViewItem i in lv.Items) i.Checked = v; bAll.Text = v ? "Desmarcar todo" : "Marcar todo"; };
-            bCm.Click += delegate { try { Process.Start("cleanmgr.exe"); } catch { } };
-            bClean.Click += delegate { Clean(); };
-            lv.ItemChecked += delegate { UpdateTotal(); };
-            Shown += delegate { Scan(); };
-        }
-
-        void UpdateTotal()
-        {
-            long s = lv.CheckedItems.Cast<ListViewItem>().Sum(i => ((CleanCat)i.Tag).Size);
-            total.Text = "Seleccionado: " + Sys.Fmt(s);
-        }
-
-        void Scan()
-        {
-            if (busy) return; busy = true; bScan.Enabled = bClean.Enabled = false; st.Text = "Analizando…";
-            var th = Brand.Work(this, delegate ()
-            {
-                var todos = lv.Items.Cast<ListViewItem>().ToList(); int hecho = 0;
-                Brand.Percent(this, 0);
-                foreach (ListViewItem it in todos)
-                {
-                    var c = (CleanCat)it.Tag; CleanerCore.Measure(c); Brand.Percent(this, ++hecho * 100 / todos.Count);
-                    UI(delegate { it.SubItems[1].Text = Sys.Fmt(c.Size); it.SubItems[2].Text = c.Files > 0 ? c.Files.ToString("N0") : ""; UpdateTotal(); });
-                }
-                UI(delegate { busy = false; bScan.Enabled = bClean.Enabled = true; st.Text = "Análisis terminado"; UpdateTotal(); });
-            });
-            th.IsBackground = true; th.Start();
-        }
-
-        void Clean()
-        {
-            if (busy) return;
-            var sel = lv.CheckedItems.Cast<ListViewItem>().Select(i => (CleanCat)i.Tag).ToList();
-            if (sel.Count == 0) return;
-            if (MessageBox.Show(this, "Se borrarán los archivos de:\n\n" + string.Join("\n", sel.Select(c => "  • " + c.Name).ToArray()) + "\n\nLos archivos en uso se omiten. ¿Continuar?", "Limpiar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            busy = true; bScan.Enabled = bClean.Enabled = false; st.Text = "Limpiando…";
-            var th = Brand.Work(this, delegate ()
-            {
-                long freed = 0;
-                int hecho = 0; Brand.Percent(this, 0);
-                foreach (var c in sel) { UI(delegate { st.Text = "Limpiando: " + c.Name + "…"; }); freed += CleanerCore.Clean(c, null); Brand.Percent(this, ++hecho * 100 / sel.Count); }
-                UI(delegate { busy = false; bScan.Enabled = bClean.Enabled = true; st.Text = "Liberado: " + Sys.Fmt(freed); busy = false; Scan(); });
-            });
-            th.IsBackground = true; th.Start();
-        }
-    }
+    // (La ventana del Limpiador está en Tools_Cards.cs)
 
     // ============================================================ REPARADOR DE IMPRESION
     class PrinterFixForm : ActionForm
@@ -388,67 +321,7 @@ namespace CajaGigaTech
 
     // (Programas de inicio está en StartupTools.cs)
 
-    // ============================================================ KIT POST-FORMATEO (winget)
-    class PostFormatForm : ToolBase
-    {
-        class App { public string Name, Id; public bool Def; public App(string n, string i, bool d) { Name = n; Id = i; Def = d; } }
-        static readonly App[] Apps = {
-            new App("Google Chrome", "Google.Chrome", true), new App("Mozilla Firefox", "Mozilla.Firefox", false), new App("7-Zip", "7zip.7zip", true),
-            new App("VLC media player", "VideoLAN.VLC", true), new App("Adobe Acrobat Reader", "Adobe.Acrobat.Reader.64-bit", true), new App("Notepad++", "Notepad++.Notepad++", false),
-            new App("RustDesk", "RustDesk.RustDesk", false), new App("AnyDesk", "AnyDeskSoftwareGmbH.AnyDesk", false), new App("Telegram", "Telegram.TelegramDesktop", false),
-            new App("Zoom", "Zoom.Zoom", false), new App("LibreOffice", "TheDocumentFoundation.LibreOffice", false), new App("WinRAR", "RARLab.WinRAR", false),
-            new App("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", false), new App("Java (Runtime)", "Oracle.JavaRuntimeEnvironment", false),
-            new App(".NET Desktop Runtime 8", "Microsoft.DotNet.DesktopRuntime.8", true), new App("Visual C++ 2015-2022 (x64)", "Microsoft.VCRedist.2015+.x64", true),
-            new App("Visual C++ 2015-2022 (x86)", "Microsoft.VCRedist.2015+.x86", true) };
-
-        ListView lv; RichTextBox log; Label st; Button bGo; volatile bool busy;
-
-        public PostFormatForm() : base("Kit post-formateo", "Instala programas básicos en lote con winget", 780, 600)
-        {
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, CheckBoxes = true, FullRowSelect = true, Dock = DockStyle.Top, Height = Sc(240), BorderStyle = BorderStyle.FixedSingle, HeaderStyle = ColumnHeaderStyle.Nonclickable };
-            lv.Columns.Add("Programa", Sc(300)); lv.Columns.Add("Id de winget", Sc(320));
-            foreach (var a in Apps) lv.Items.Add(new ListViewItem(new[] { a.Name, a.Id }) { Checked = a.Def, Tag = a });
-            var lvHost = new Panel { Dock = DockStyle.Top, Height = Sc(250), Padding = new Padding(Sc(12), Sc(10), Sc(12), 0) }; lvHost.Controls.Add(lv);
-            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Brand.Panel, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
-            var logHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(6), Sc(12), Sc(4)) }; logHost.Controls.Add(log);
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
-            bGo = Btn("Instalar seleccionados", true, 180);
-            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
-            bar.Controls.AddRange(new Control[] { bGo, st });
-            bar.Resize += delegate { bGo.Location = new Point(bar.ClientSize.Width - Sc(12) - bGo.Width, Sc(8)); };
-            Compose(logHost, bar, lvHost); bGo.Location = new Point(bar.ClientSize.Width - Sc(12) - bGo.Width, Sc(8));
-            bGo.Click += delegate { Go(); };
-            Shown += delegate { st.Text = HasWinget() ? "winget disponible" : "winget NO está instalado (Windows 10/11 recientes lo traen: instala «Instalador de aplicación» desde Microsoft Store)"; };
-        }
-
-        public static bool HasWinget()
-        {
-            string o = Sys.Out("cmd.exe", "/c where winget", 15000); return o.ToLower().Contains("winget.exe");
-        }
-
-        void L(string s) { UI(delegate { log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); }); }
-
-        void Go()
-        {
-            if (busy) return; var sel = lv.CheckedItems.Cast<ListViewItem>().Select(i => (App)i.Tag).ToList(); if (sel.Count == 0) return;
-            if (MessageBox.Show(this, "Se instalarán " + sel.Count + " programas (necesita internet). ¿Continuar?", "Instalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            busy = true; bGo.Enabled = false; log.Clear();
-            var th = Brand.Work(this, delegate ()
-            {
-                if (!HasWinget()) { L("winget no está disponible en este equipo."); UI(delegate { busy = false; bGo.Enabled = true; }); return; }
-                int ok = 0, i = 0;
-                foreach (var a in sel)
-                {
-                    i++; UI(delegate { st.Text = "Instalando " + a.Name + " (" + i + "/" + sel.Count + ")…"; }); L("▶ " + a.Name);
-                    int rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e --silent --accept-package-agreements --accept-source-agreements", delegate (string s) { if (s.Trim().Length > 3 && !s.Trim().StartsWith("-") && !s.Contains("█")) L("   " + s); }, 1800000, false);
-                    if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ listo"); } else L("   ✖ código " + rc);
-                }
-                L(""); L("Terminado: " + ok + " de " + sel.Count + " instalados.");
-                UI(delegate { busy = false; bGo.Enabled = true; st.Text = "Terminado"; });
-            });
-            th.IsBackground = true; th.Start();
-        }
-    }
+    // (Kit post-formateo está en Tools_Cards.cs)
 
     // ============================================================ RESPALDO DE DATOS DEL CLIENTE
     // Reg = nombre del valor en "User Shell Folders" donde Windows guarda la ruta REAL de esa carpeta (puede estar movida a otro disco u OneDrive)
