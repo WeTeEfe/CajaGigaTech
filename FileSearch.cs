@@ -1,0 +1,1435 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace CajaGigaTech
+{
+    // ============================================================ INDICE
+    // Lee la tabla maestra de archivos (MFT) de cada volumen NTFS con FSCTL_ENUM_USN_DATA: es lo que hace
+    // que la busqueda sea instantanea. Sin permisos de administrador o en otros formatos recorre las carpetas.
+    class FileIndex
+    {
+        public string[] Name = new string[0], Lower = new string[0];
+        public int[] Parent = new int[0];
+        public bool[] IsDir = new bool[0];
+        public int Count { get { return Name.Length; } }
+        public string Info = "";
+        public bool UsedMft;
+
+        List<string> n = new List<string>(); List<int> p = new List<int>(); List<bool> d = new List<bool>(); List<long> t = new List<long>();
+        public long[] Ts = new long[0];                      // FILETIME del ultimo cambio registrado en el diario NTFS (0 = desconocido)
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool DeviceIoControl(IntPtr h, uint code, IntPtr inBuf, uint inSize, IntPtr outBuf, uint outSize, out uint ret, IntPtr ov);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+
+        public string PathOf(int i)
+        {
+            var parts = new List<string>(); int guard = 0;
+            while (i >= 0 && guard++ < 512) { parts.Add(Name[i]); i = Parent[i]; }
+            parts.Reverse();
+            string s = string.Join("\\", parts.ToArray());
+            return s.Length == 2 && s[1] == ':' ? s + "\\" : s;
+        }
+        public string DirOf(int i) { return Parent[i] < 0 ? "" : PathOf(Parent[i]); }
+
+        // Devuelve true si se pudo leer la MFT
+        bool EnumMft(string drive)
+        {
+            IntPtr h = CreateFile(@"\\.\" + drive + ":", 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            if (h == new IntPtr(-1)) return false;
+            IntPtr inb = Marshal.AllocHGlobal(24), buf = Marshal.AllocHGlobal(1 << 16);
+            var frn = new List<long>(); var pfrn = new List<long>(); var nm = new List<string>(); var dir = new List<bool>(); var ts = new List<long>();
+            try
+            {
+                Marshal.WriteInt64(inb, 0, 0); Marshal.WriteInt64(inb, 8, 0); Marshal.WriteInt64(inb, 16, long.MaxValue);
+                while (true)
+                {
+                    uint ret;
+                    if (!DeviceIoControl(h, 0x900B3, inb, 24, buf, 1 << 16, out ret, IntPtr.Zero)) break;
+                    if (ret <= 8) break;
+                    Marshal.WriteInt64(inb, 0, Marshal.ReadInt64(buf, 0));
+                    int off = 8;
+                    while (off < ret)
+                    {
+                        int len = Marshal.ReadInt32(buf, off); if (len <= 0) break;
+                        if (Marshal.ReadInt16(buf, off + 4) != 2) { return frn.Count > 0 ? Finish(drive, frn, pfrn, nm, dir, ts) : false; }
+                        frn.Add(Marshal.ReadInt64(buf, off + 8)); pfrn.Add(Marshal.ReadInt64(buf, off + 16)); ts.Add(Marshal.ReadInt64(buf, off + 32));
+                        int attr = Marshal.ReadInt32(buf, off + 52); int nl = Marshal.ReadInt16(buf, off + 56), no = Marshal.ReadInt16(buf, off + 58);
+                        nm.Add(Marshal.PtrToStringUni(IntPtr.Add(buf, off + no), nl / 2)); dir.Add((attr & 0x10) != 0);
+                        off += len;
+                    }
+                }
+            }
+            finally { Marshal.FreeHGlobal(inb); Marshal.FreeHGlobal(buf); CloseHandle(h); }
+            return frn.Count > 0 && Finish(drive, frn, pfrn, nm, dir, ts);
+        }
+
+        bool Finish(string drive, List<long> frn, List<long> pfrn, List<string> nm, List<bool> dir, List<long> ts)
+        {
+            int root = n.Count; n.Add(drive + ":"); p.Add(-1); d.Add(true); t.Add(0);
+            int baseIdx = n.Count; var map = new Dictionary<long, int>(frn.Count);
+            for (int i = 0; i < frn.Count; i++) map[frn[i]] = (frn[i] == pfrn[i]) ? root : baseIdx + i;
+            for (int i = 0; i < frn.Count; i++)
+            {
+                if (frn[i] == pfrn[i]) { n.Add(""); p.Add(root); d.Add(true); t.Add(0); continue; }    // entrada "." de la raiz: se ignora (nombre vacio)
+                int par; if (!map.TryGetValue(pfrn[i], out par)) par = root;
+                n.Add(nm[i]); p.Add(par); d.Add(dir[i]); t.Add(ts[i]);
+            }
+            return true;
+        }
+
+        // Recorrido normal de carpetas (sin MFT)
+        void Walk(string rootPath, Action<string> progress, Func<bool> cancel)
+        {
+            int root = n.Count; n.Add(rootPath.TrimEnd('\\')); p.Add(-1); d.Add(true); t.Add(0);
+            var st = new Stack<KeyValuePair<string, int>>(); st.Push(new KeyValuePair<string, int>(rootPath, root)); int c = 0;
+            while (st.Count > 0 && !cancel())
+            {
+                var cur = st.Pop();
+                try
+                {
+                    var di = new DirectoryInfo(cur.Key);
+                    foreach (var sd in di.EnumerateDirectories())
+                    {
+                        int idx = n.Count; n.Add(sd.Name); p.Add(cur.Value); d.Add(true); t.Add(0);
+                        if ((sd.Attributes & FileAttributes.ReparsePoint) == 0) st.Push(new KeyValuePair<string, int>(sd.FullName, idx));
+                    }
+                    foreach (var f in di.EnumerateFiles()) { n.Add(f.Name); p.Add(cur.Value); d.Add(false); t.Add(0); }
+                }
+                catch { }
+                if (++c % 500 == 0 && progress != null) progress(n.Count.ToString("N0") + " elementos…");
+            }
+        }
+
+        public static FileIndex Build(string onlyRoot, Action<string> progress, Func<bool> cancel)
+        {
+            var ix = new FileIndex(); var sw = Stopwatch.StartNew(); var parts = new List<string>();
+            if (onlyRoot != null) { ix.Walk(onlyRoot, progress, cancel); parts.Add(onlyRoot + " (recorrido)"); }
+            else
+                foreach (var dr in DriveInfo.GetDrives())
+                {
+                    if (dr.DriveType != DriveType.Fixed && dr.DriveType != DriveType.Removable) continue;
+                    try { if (!dr.IsReady) continue; } catch { continue; }
+                    string letter = dr.Name.Substring(0, 1);
+                    if (progress != null) progress("Leyendo " + letter + ": …");
+                    bool ok = false;
+                    if (dr.DriveFormat == "NTFS") { try { ok = ix.EnumMft(letter); } catch { ok = false; } }
+                    if (ok) { ix.UsedMft = true; parts.Add(letter + ": (MFT)"); }
+                    else { ix.Walk(dr.Name, progress, cancel); parts.Add(letter + ": (recorrido)"); }
+                }
+            ix.Name = ix.n.ToArray(); ix.Parent = ix.p.ToArray(); ix.IsDir = ix.d.ToArray(); ix.Ts = ix.t.ToArray();
+            ix.Lower = new string[ix.Name.Length];
+            for (int i = 0; i < ix.Name.Length; i++) ix.Lower[i] = ix.Name[i].ToLowerInvariant();
+            ix.n = null; ix.p = null; ix.d = null; ix.t = null;
+            ix.Info = ix.Count.ToString("N0") + " elementos  ·  " + string.Join(", ", parts.ToArray()) + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
+            return ix;
+        }
+    }
+
+    // ============================================================ CONSULTA
+    class SearchQuery
+    {
+        public List<string> Terms = new List<string>();
+        public List<Regex> Rx = new List<Regex>();
+        public Regex Whole;                                 // modo regex
+        public List<string> Exts = new List<string>();
+        public bool OnlyDirs, OnlyFiles, FullPath;
+        public long MinSize = -1, MaxSize = -1;
+        public bool Empty { get { return Terms.Count == 0 && Rx.Count == 0 && Whole == null && Exts.Count == 0 && !OnlyDirs && !OnlyFiles && MinSize < 0 && MaxSize < 0; } }
+
+        static long ParseSize(string s)
+        {
+            var m = Regex.Match(s.Trim().ToLowerInvariant(), @"^(\d+(?:[.,]\d+)?)\s*(b|kb|mb|gb|tb)?$");
+            if (!m.Success) return -1;
+            double v = double.Parse(m.Groups[1].Value.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture);
+            switch (m.Groups[2].Value) { case "kb": v *= 1024; break; case "mb": v *= 1048576; break; case "gb": v *= 1073741824; break; case "tb": v *= 1099511627776; break; }
+            return (long)v;
+        }
+
+        public static SearchQuery Parse(string text, bool regex, bool fullPath)
+        {
+            var q = new SearchQuery { FullPath = fullPath };
+            text = (text ?? "").Trim();
+            if (regex) { try { q.Whole = new Regex(text, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); } catch { q.Whole = null; } return q; }
+            foreach (string raw in Regex.Matches(text, "\"[^\"]*\"|\\S+").Cast<Match>().Select(m => m.Value))
+            {
+                string t = raw.Trim('"'); string low = t.ToLowerInvariant();
+                if (low.StartsWith("ext:")) { foreach (string e in low.Substring(4).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)) q.Exts.Add(e.TrimStart('.')); }
+                else if (low.StartsWith("size:>")) q.MinSize = ParseSize(low.Substring(6));
+                else if (low.StartsWith("size:<")) q.MaxSize = ParseSize(low.Substring(6));
+                else if (low == "folder:" || low == "dir:") q.OnlyDirs = true;
+                else if (low == "file:") q.OnlyFiles = true;
+                else if (low == "path:") q.FullPath = true;
+                else if (low.IndexOf('*') >= 0 || low.IndexOf('?') >= 0)
+                    q.Rx.Add(new Regex("^" + Regex.Escape(low).Replace("\\*", ".*").Replace("\\?", ".") + "$", RegexOptions.CultureInvariant));
+                else q.Terms.Add(low);
+            }
+            return q;
+        }
+    }
+
+    // ============================================================ VISTA PREVIA (visores de Windows)
+    class ShellPreview : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int left, top, right, bottom; }
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+        [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public POINT pt; }
+
+        [ComImport, Guid("8895b1c6-b41f-4c1c-a562-0d564250836f"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IPreviewHandler
+        {
+            void SetWindow(IntPtr hwnd, ref RECT rect); void SetRect(ref RECT rect); void DoPreview(); void Unload(); void SetFocus();
+            void QueryFocus(out IntPtr phwnd); [PreserveSig] uint TranslateAccelerator(ref MSG pmsg);
+        }
+        [ComImport, Guid("b7d14566-0509-4cce-a71f-0a554233bd9b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IInitializeWithFile { void Initialize([MarshalAs(UnmanagedType.LPWStr)] string path, uint mode); }
+        [ComImport, Guid("b824b49d-22ac-4161-ac8a-9916e8fa3f7f"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IInitializeWithStream { void Initialize(IStream stream, uint mode); }
+
+        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+        static extern void SHCreateStreamOnFileEx(string path, uint mode, uint attrs, bool create, IntPtr templ, out IStream stream);
+
+        object handler; Control host;
+        public ShellPreview(Control host) { this.host = host; host.Resize += delegate { Rect(); }; }
+
+        static string HandlerClsid(string ext)
+        {
+            const string key = @"ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
+            try
+            {
+                using (var k = Registry.ClassesRoot.OpenSubKey(ext + "\\" + key)) if (k != null) return Convert.ToString(k.GetValue(""));
+                using (var e = Registry.ClassesRoot.OpenSubKey(ext))
+                {
+                    string prog = e == null ? null : Convert.ToString(e.GetValue(""));
+                    if (!string.IsNullOrEmpty(prog)) using (var k = Registry.ClassesRoot.OpenSubKey(prog + "\\" + key)) if (k != null) return Convert.ToString(k.GetValue(""));
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static bool Supports(string ext) { return HandlerClsid(ext) != null; }
+
+        void Rect()
+        {
+            var h = handler as IPreviewHandler; if (h == null) return;
+            var r = new RECT { left = 0, top = 0, right = host.ClientSize.Width, bottom = host.ClientSize.Height };
+            try { h.SetRect(ref r); } catch { }
+        }
+
+        public bool Show(string path)
+        {
+            Unload();
+            string ext = Path.GetExtension(path).ToLowerInvariant(); string clsid = HandlerClsid(ext);
+            if (clsid == null) return false;
+            try
+            {
+                var t = Type.GetTypeFromCLSID(new Guid(clsid)); object o = Activator.CreateInstance(t);
+                var f = o as IInitializeWithFile; var s = o as IInitializeWithStream;
+                if (f != null) f.Initialize(path, 0);
+                else if (s != null) { IStream st; SHCreateStreamOnFileEx(path, 0x40, 0, false, IntPtr.Zero, out st); s.Initialize(st, 0); }
+                var h = (IPreviewHandler)o; handler = o;
+                var r = new RECT { left = 0, top = 0, right = host.ClientSize.Width, bottom = host.ClientSize.Height };
+                h.SetWindow(host.Handle, ref r); h.DoPreview();
+                return true;
+            }
+            catch { Unload(); return false; }
+        }
+
+        public void Unload()
+        {
+            if (handler == null) return;
+            try { ((IPreviewHandler)handler).Unload(); } catch { }
+            try { Marshal.ReleaseComObject(handler); } catch { }
+            handler = null;
+        }
+        public void Dispose() { Unload(); }
+    }
+
+    // ============================================================ MINIATURAS (las mismas que ve el Explorador)
+    static class ShellThumb
+    {
+        [StructLayout(LayoutKind.Sequential)] struct SIZE { public int cx, cy; }
+        [ComImport, Guid("BCC18B79-BA16-442F-80C4-8A59C30C463B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellItemImageFactory { [PreserveSig] int GetImage([In, MarshalAs(UnmanagedType.Struct)] SIZE size, [In] int flags, out IntPtr phbm); }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+        static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, [In] ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+        [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr h);
+        static Guid iid = new Guid("BCC18B79-BA16-442F-80C4-8A59C30C463B");
+
+        static Bitmap ToArgb(IntPtr hbm)
+        {
+            using (var b = Image.FromHbitmap(hbm))
+            {
+                if (Image.GetPixelFormatSize(b.PixelFormat) < 32) return new Bitmap(b);
+                var d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, b.PixelFormat);
+                try
+                {
+                    bool alpha = false; int step = Math.Max(1, (d.Height * d.Stride / 4) / 4000);
+                    for (int i = 0; i < d.Height * d.Stride / 4; i += step) if (Marshal.ReadByte(d.Scan0, i * 4 + 3) != 0) { alpha = true; break; }
+                    if (!alpha) return null;
+                    using (var res = new Bitmap(d.Width, d.Height, d.Stride, System.Drawing.Imaging.PixelFormat.Format32bppArgb, d.Scan0)) return new Bitmap(res);
+                }
+                finally { b.UnlockBits(d); }
+            }
+        }
+
+        static bool IsBlack(Bitmap b)
+        {
+            try
+            {
+                int stepX = Math.Max(1, b.Width / 16), stepY = Math.Max(1, b.Height / 16);
+                for (int y = 0; y < b.Height; y += stepY)
+                    for (int x = 0; x < b.Width; x += stepX)
+                    {
+                        Color c = b.GetPixel(x, y);
+                        if (c.A > 10 && (c.R > 12 || c.G > 12 || c.B > 12)) return false;
+                    }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // Devuelve una miniatura cuadrada s x s (centrada sobre blanco), o null si no se pudo
+        public static Bitmap Get(string path, int s, bool isDir)
+        {
+            IShellItemImageFactory f = null; IntPtr hbm = IntPtr.Zero;
+            try
+            {
+                SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out f);
+                Bitmap src = null;
+                // 1) miniatura real (foto, video, PDF, Office...). Si llega vacia (negra), se reintenta una vez.
+                for (int attempt = 0; attempt < 2 && src == null; attempt++)
+                {
+                    if (attempt > 0) Thread.Sleep(250);
+                    if (f.GetImage(new SIZE { cx = s, cy = s }, 8, out hbm) == 0 && hbm != IntPtr.Zero)
+                    {
+                        Bitmap t = ToArgb(hbm); if (t == null) using (var raw = Image.FromHbitmap(hbm)) t = new Bitmap(raw);
+                        if (IsBlack(t)) t.Dispose(); else src = t;
+                    }
+                    if (hbm != IntPtr.Zero) { DeleteObject(hbm); hbm = IntPtr.Zero; }
+                }
+                // 2) sin miniatura: icono del tipo de archivo
+                if (src == null && !isDir) { try { using (var ic = Icon.ExtractAssociatedIcon(path)) src = ic.ToBitmap(); } catch { } }
+                if (src == null)
+                {
+                    if (f.GetImage(new SIZE { cx = s, cy = s }, 4, out hbm) != 0 || hbm == IntPtr.Zero) return null;
+                    using (var raw = Image.FromHbitmap(hbm)) src = new Bitmap(raw);
+                    try { src.MakeTransparent(Color.Black); } catch { }
+                }
+                var canvas = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(canvas))
+                {
+                    g.Clear(Color.White); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    double sc = Math.Min((s - 6.0) / src.Width, (s - 6.0) / src.Height); if (sc > 1) sc = Math.Min(sc, 1.0);
+                    int w = Math.Max(1, (int)(src.Width * sc)), h = Math.Max(1, (int)(src.Height * sc));
+                    var r = new Rectangle((s - w) / 2, (s - h) / 2, w, h);
+                    g.DrawImage(src, r);
+                    using (var pen = new Pen(Color.FromArgb(215, 215, 215))) g.DrawRectangle(pen, 0, 0, s - 1, s - 1);
+                }
+                src.Dispose(); return canvas;
+            }
+            catch { return null; }
+            finally { if (hbm != IntPtr.Zero) DeleteObject(hbm); if (f != null) try { Marshal.ReleaseComObject(f); } catch { } }
+        }
+    }
+
+    // ============================================================ PESO DE ARCHIVOS: formato, color por rango, barra y etiqueta
+    static class SizeUi
+    {
+        public static string Fmt(long b)
+        {
+            if (b < 1024) return b + " B";
+            double g = b / 1073741824.0; if (g >= 1) return g.ToString(g >= 100 ? "0" : "0.0") + " GB";
+            double m = b / 1048576.0; if (m >= 1) return m.ToString(m >= 100 ? "0" : "0.0") + " MB";
+            return Math.Max(1, (long)Math.Round(b / 1024.0)) + " KB";
+        }
+        // 0 = menos de 1 MB, 1 = hasta 100 MB, 2 = hasta 1 GB, 3 = 1 GB o más
+        public static int Tier(long b) { return b >= 1073741824L ? 3 : b >= 104857600L ? 2 : b >= 1048576L ? 1 : 0; }
+        public static readonly Color[] Text = { Color.FromArgb(118, 126, 120), Color.FromArgb(35, 35, 35), Color.FromArgb(172, 98, 0), Color.FromArgb(190, 38, 28) };
+        public static readonly Color[] Bar = { Color.FromArgb(150, 160, 152), Brand.Lima, Color.FromArgb(240, 165, 40), Color.FromArgb(226, 84, 70) };
+        static readonly Color[] Pill = { Color.FromArgb(220, 70, 78, 72), Color.FromArgb(230, 31, 122, 65), Color.FromArgb(235, 196, 112, 0), Color.FromArgb(240, 192, 40, 30) };
+        // Largo de la barra en escala logarítmica: 1 KB casi vacío, ~30 GB lleno (un archivo de 5 GB no aplasta a uno de 50 MB)
+        public static double Frac(long b) { if (b <= 0) return 0; return Math.Max(0.03, Math.Min(1.0, (Math.Log10(b) - 3.0) / 7.5)); }
+
+        static System.Drawing.Drawing2D.GraphicsPath Round(float x, float y, float w, float h, float r)
+        {
+            var p = new System.Drawing.Drawing2D.GraphicsPath(); float d = Math.Min(r * 2, Math.Min(w, h));
+            p.AddArc(x, y, d, d, 180, 90); p.AddArc(x + w - d, y, d, d, 270, 90); p.AddArc(x + w - d, y + h - d, d, d, 0, 90); p.AddArc(x, y + h - d, d, d, 90, 90);
+            p.CloseFigure(); return p;
+        }
+
+        // Etiqueta con el peso en la esquina inferior derecha de una miniatura
+        public static void Badge(Bitmap bmp, long bytes)
+        {
+            try
+            {
+                int s = bmp.Width; string t = Fmt(bytes); int tier = Tier(bytes);
+                float fpx = Math.Max(10f, s * 0.085f);
+                using (var g = Graphics.FromImage(bmp))
+                using (var f = new Font("Segoe UI Semibold", fpx, FontStyle.Regular, GraphicsUnit.Pixel))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    var sz = g.MeasureString(t, f, 1000, StringFormat.GenericTypographic);
+                    float padX = fpx * 0.6f, h = fpx * 1.6f, w = sz.Width + 2 * padX, x = s - w - 5, y = s - h - 5;
+                    using (var p = Round(x, y, w, h, h / 2)) using (var br = new SolidBrush(Pill[tier])) g.FillPath(br, p);
+                    using (var br = new SolidBrush(Color.White)) g.DrawString(t, f, br, x + padX, y + (h - sz.Height) / 2, StringFormat.GenericTypographic);
+                }
+            }
+            catch { }
+        }
+    }
+
+    // ListView con doble búfer (LVS_EX_DOUBLEBUFFER): sin él, cada repintado (scroll, miniaturas que van llegando) borra y
+    // redibuja todo a la vista y la pantalla parpadea. También se evita el borrado de fondo, que es lo que más se nota.
+    class BufListView : ListView
+    {
+        const int WM_ERASEBKGND = 0x14;
+        public BufListView() { DoubleBuffered = true; SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true); }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            SendMessage(Handle, 0x1036, (IntPtr)0x10000, (IntPtr)0x10000);       // LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_DOUBLEBUFFER
+        }
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        const int WM_LBUTTONDOWN = 0x201;
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_ERASEBKGND && View == View.LargeIcon) { m.Result = (IntPtr)1; return; }   // en miniaturas el fondo ya lo pinta el control
+            if (m.Msg == WM_LBUTTONDOWN && MarqueeHits != null)
+            {
+                int lp = m.LParam.ToInt32();
+                if (StartMarquee(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)))) return;
+            }
+            base.WndProc(ref m);
+        }
+
+        // ---- seleccion con recuadro: arrastrar con el boton izquierdo desde un espacio vacio (Ctrl = sumar a lo ya seleccionado)
+        public Func<Rectangle, List<int>> MarqueeHits;          // la ventana dice que elementos toca un recuadro
+        public Func<int, bool> IsEmptyCell;                      // la ventana dice si una celda es solo relleno (hueco)
+        bool marquee; Point mStart; HashSet<int> mBase = new HashSet<int>(), mCur = new HashSet<int>(); Panel[] edge;
+
+        // Indice del elemento bajo un punto, directo con LVM_HITTEST (HitTest de .NET no da el indice en listas virtuales); -1 = nada
+        [StructLayout(LayoutKind.Sequential)] struct LVHITTESTINFO { public int x, y, flags, iItem, iSubItem, iGroup; }
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, ref LVHITTESTINFO l);
+        int ItemAt(Point p)
+        {
+            var hi = new LVHITTESTINFO { x = p.X, y = p.Y, iItem = -1 };
+            SendMessage(Handle, 0x1012, IntPtr.Zero, ref hi);                // LVM_HITTEST
+            return hi.iItem;
+        }
+
+        bool StartMarquee(Point p)
+        {
+            // clic sobre un elemento real: comportamiento normal. Los huecos de relleno del modo agrupado son "elementos" vacios: cuentan como espacio libre
+            int idx = ItemAt(p);
+            if (idx >= 0 && !(IsEmptyCell != null && IsEmptyCell(idx))) return false;
+            Focus(); marquee = true; mStart = p; mBase.Clear(); mCur.Clear();
+            if ((ModifierKeys & Keys.Control) != 0) { foreach (int i in SelectedIndices) mBase.Add(i); } else SelectedIndices.Clear();
+            if (edge == null)
+            {
+                edge = new Panel[4];
+                for (int i = 0; i < 4; i++) { edge[i] = new Panel { BackColor = Color.FromArgb(40, 150, 40), Visible = false }; Controls.Add(edge[i]); }
+            }
+            Capture = true;
+            // Windows puede quitar la captura del raton (p. ej. al soltar sobre un control hijo) y entonces no llega el aviso de "soltado":
+            // por eso un temporizador pregunta directamente si el boton sigue pulsado y sigue el puntero.
+            if (mTimer == null) { mTimer = new System.Windows.Forms.Timer { Interval = 25 }; mTimer.Tick += delegate { MarqueeTick(); }; }
+            mLast = Rectangle.Empty; mTimer.Start();
+            return true;
+        }
+
+        System.Windows.Forms.Timer mTimer; Rectangle mLast;
+        void MarqueeTick()
+        {
+            if (!marquee) { mTimer.Stop(); return; }
+            if ((MouseButtons & MouseButtons.Left) == 0) { EndMarquee(); Capture = false; return; }
+            try { UpdateMarquee(PointToClient(Cursor.Position)); } catch { }
+        }
+
+        void EndMarquee()
+        {
+            if (mTimer != null) mTimer.Stop();
+            if (!marquee) return;
+            marquee = false; if (edge != null) foreach (var e in edge) e.Visible = false;
+            if (!mLast.IsEmpty) { Invalidate(Rectangle.Inflate(mLast, 4, 4), false); Update(); }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (marquee) { try { UpdateMarquee(e.Location); } catch { } }
+        }
+        // (Windows retira la captura del raton justo tras pulsar: solo se cancela el recuadro si el boton ya se solto)
+        protected override void OnMouseUp(MouseEventArgs e) { if (marquee) { EndMarquee(); Capture = false; } base.OnMouseUp(e); }
+        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (marquee && !Capture && (MouseButtons & MouseButtons.Left) == 0) EndMarquee(); }
+
+        void UpdateMarquee(Point p)
+        {
+            Rectangle cr = ClientRectangle;
+            int x1 = Math.Max(cr.Left, Math.Min(mStart.X, p.X)), y1 = Math.Max(cr.Top, Math.Min(mStart.Y, p.Y));
+            int x2 = Math.Min(cr.Right - 1, Math.Max(mStart.X, p.X)), y2 = Math.Min(cr.Bottom - 1, Math.Max(mStart.Y, p.Y));
+            var r = Rectangle.FromLTRB(x1, y1, Math.Max(x1 + 1, x2), Math.Max(y1 + 1, y2));
+            if (r == mLast) return;
+            var old = mLast; mLast = r;
+            const int t = 2;
+            edge[0].SetBounds(r.Left, r.Top, r.Width, t); edge[1].SetBounds(r.Left, r.Bottom - t, r.Width, t);
+            edge[2].SetBounds(r.Left, r.Top, t, r.Height); edge[3].SetBounds(r.Right - t, r.Top, t, r.Height);
+            foreach (var e in edge) { e.Visible = true; e.BringToFront(); }
+            // al moverse rapido, la lista no repinta a tiempo lo que dejaron las lineas: se obliga a repintar la zona anterior (sin esto queda "sombra" verde)
+            if (!old.IsEmpty) { Invalidate(Rectangle.Inflate(old, 4, 4), false); Update(); }
+            var now = new HashSet<int>(MarqueeHits(r));            foreach (int i in new List<int>(mCur)) if (!now.Contains(i) && !mBase.Contains(i)) SelectedIndices.Remove(i);
+            foreach (int i in now) if (!mCur.Contains(i) && !mBase.Contains(i)) SelectedIndices.Add(i);
+            mCur = now;
+        }
+    }
+
+    // ============================================================ VENTANA
+    class FileSearchForm : Form
+    {
+        // ---- miniaturas
+        ImageList ilBig; Dictionary<int, int> thumbMap = new Dictionary<int, int>();
+        Stack<int> pending = new Stack<int>(); HashSet<int> queued = new HashSet<int>(); readonly object tlock = new object();
+        AutoResetEvent tsignal = new AutoResetEvent(false); bool thumbs, dirty, tclosing; Button bView; System.Windows.Forms.Timer redraw = new System.Windows.Forms.Timer { Interval = 220 };
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+        void StartThumbWorkers()
+        {
+            for (int w = 0; w < 3; w++)
+            {
+                var th = new Thread(delegate ()
+                {
+                    while (!tclosing)
+                    {
+                        int i = -1;
+                        lock (tlock) { if (pending.Count > 0) i = pending.Pop(); }
+                        if (i < 0) { tsignal.WaitOne(500); continue; }
+                        var index = ix; if (index == null || i >= index.Count) continue;
+                        Bitmap bmp = ShellThumb.Get(index.PathOf(i), ilBig.ImageSize.Width, index.IsDir[i]);
+                        if (bmp != null && !index.IsDir[i])
+                        {
+                            long fl; if (!sizes.TryGetValue(i, out fl)) { try { fl = new FileInfo(index.PathOf(i)).Length; } catch { fl = -1; } }
+                            if (fl >= 0) SizeUi.Badge(bmp, fl);
+                        }
+                        try
+                        {
+                            BeginInvoke(new Action(delegate
+                            {
+                                lock (tlock) { queued.Remove(i); }
+                                if (bmp == null) { thumbMap[i] = 0; return; }
+                                if (ilBig.Images.Count > ThumbCap()) { ilBig.Images.Clear(); ilBig.Images.Add(Blank()); ilBig.Images.Add(HeaderImg()); thumbMap.Clear(); }
+                                ilBig.Images.Add(bmp); thumbMap[i] = ilBig.Images.Count - 1; bmp.Dispose(); dirty = true;
+                            }));
+                        }
+                        catch { return; }
+                    }
+                });
+                th.IsBackground = true; th.SetApartmentState(ApartmentState.STA); th.Start();
+            }
+        }
+
+        Bitmap Blank()
+        {
+            int s = ilBig.ImageSize.Width; var b = new Bitmap(s, s);
+            using (var g = Graphics.FromImage(b)) { g.Clear(Color.FromArgb(246, 246, 246)); using (var pen = new Pen(Color.FromArgb(225, 225, 225))) g.DrawRectangle(pen, 0, 0, s - 1, s - 1); }
+            return b;
+        }
+
+        void Enqueue(int i)
+        {
+            lock (tlock) { if (queued.Add(i)) pending.Push(i); }
+            tsignal.Set();
+        }
+
+        Button bList, bThumbs, bClear, bReindex; bool suspendSearch;
+
+        // el boton activo de la vista (lista / miniaturas) va en verde
+        void StyleView()
+        {
+            bList.BackColor = thumbs ? Brand.Panel : Brand.Primary; bList.ForeColor = thumbs ? Brand.Dark : Color.White;
+            bThumbs.BackColor = thumbs ? Brand.Primary : Brand.Panel; bThumbs.ForeColor = thumbs ? Color.White : Brand.Dark;
+        }
+
+        // Tamaños de miniatura (px): medianas, grandes y muy grandes. Cuanto mayores, menos se guardan en memoria a la vez.
+        static readonly int[] ThumbSizes = { 112, 176, 256 };
+        ComboBox cThumb; Button bPrev; SplitContainer sc;
+
+        // Muestra u oculta el panel de vista previa (oculto, la lista ocupa todo el ancho y no se genera la vista previa)
+        void TogglePreview()
+        {
+            sc.Panel2Collapsed = !sc.Panel2Collapsed;
+            bool on = !sc.Panel2Collapsed;
+            bPrev.BackColor = on ? Brand.Primary : Brand.Panel; bPrev.ForeColor = on ? Color.White : Brand.Dark;
+            if (on) ShowPreview(); else { pvTimer.Stop(); ClearPreview(); }
+        }
+        int ThumbCap() { int s = ilBig.ImageSize.Width; return s >= Sc(220) ? 300 : s >= Sc(150) ? 600 : 1200; }
+
+        void ApplyIconSpacing()
+        {
+            int s = ilBig.ImageSize.Width; SendMessage(lv.Handle, 0x1035, IntPtr.Zero, (IntPtr)(((s + Sc(26)) & 0xFFFF) | (((s + Sc(40)) & 0xFFFF) << 16)));
+        }
+
+        void SetThumbSize()
+        {
+            int s = Sc(ThumbSizes[Math.Max(0, cThumb.SelectedIndex)]);
+            if (ilBig.ImageSize.Width != s)
+            {
+                lock (tlock) { pending.Clear(); queued.Clear(); }
+                ilBig.Images.Clear(); ilBig.ImageSize = new Size(s, s);
+                ilBig.Images.Add(Blank()); ilBig.Images.Add(HeaderImg()); thumbMap.Clear();
+            }
+            if (!thumbs) { ToggleThumbs(); return; }       // si estaba en lista, pasa a miniaturas con el tamaño elegido
+            ApplyIconSpacing();
+            if (groupedShown) RebuildRows(); else lv.Invalidate();
+        }
+
+        void ToggleThumbs()
+        {
+            thumbs = !thumbs; lv.View = thumbs ? View.LargeIcon : View.Details;
+            lv.OwnerDraw = !thumbs;                         // la barra de peso se dibuja solo en la lista; en miniaturas la pinta el propio sistema
+            StyleView();
+            if (thumbs) ApplyIconSpacing();
+            lock (tlock) { pending.Clear(); queued.Clear(); }
+            if (groupedShown) RebuildRows(); else lv.Invalidate();
+        }
+
+        public static string TestRoot;                       // solo para pruebas: indexar una carpeta
+        FileIndex ix; volatile int gen;
+        TextBox q; CheckBox cRegex, cPath; ComboBox cType, cLoc, cDate, cSort, cSize; TextBox sizeMin, sizeMax; Label sizeLbl; DateTimePicker dFrom, dTo; Label st; ListView lv; ImageList il = new ImageList { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
+        List<int> hits = new List<int>(); bool more;
+        System.Windows.Forms.Timer deb = new System.Windows.Forms.Timer { Interval = 140 }, pvTimer = new System.Windows.Forms.Timer { Interval = 160 };
+        Dictionary<int, string[]> stat = new Dictionary<int, string[]>();
+        Panel pvImgHost, pvHost, pvInfoHost; PictureBox pic; TextBox txt; Label info, pvMsg; ShellPreview shell;
+        float k; int Sc(int v) { return (int)Math.Round(v * k); }
+        const int Limit = 30000;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SHGetFileInfo(string path, uint attrs, ref SHFILEINFO fi, uint cb, uint flags);
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct SHFILEINFO { public IntPtr hIcon; public int iIcon; public uint attrs; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string disp; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string type; }
+
+        public FileSearchForm()
+        {
+            k = DeviceDpi / 96f;
+            Text = "Buscador de archivos · GigaTech";
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(Sc(1040), Sc(640)); MinimumSize = new Size(Sc(900), Sc(460));
+            BackColor = Brand.Bg; Font = Brand.Body(9f);
+            var head = Brand.Header("Buscador de archivos", "Búsqueda instantánea en todos los discos, con vista previa", Sc);
+
+            var top = new Panel { Dock = DockStyle.Top, Height = Sc(132) };
+            q = new TextBox { Font = Brand.Body(11f) };
+            bList = new Button { Text = "☰  Lista", Size = new Size(Sc(92), Sc(30)) }; Brand.StyleButton(bList, false);
+            bThumbs = new Button { Text = "▦  Miniaturas", Size = new Size(Sc(112), Sc(30)) }; Brand.StyleButton(bThumbs, false);
+            bPrev = new Button { Text = "◧  Vista previa", Size = new Size(Sc(124), Sc(30)) }; Brand.StyleButton(bPrev, false);
+            // la vista previa arranca oculta (el boton se enciende al mostrarla)
+            cThumb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Sc(120) };
+            cThumb.Items.AddRange(new object[] { "Medianas", "Grandes", "Muy grandes" }); cThumb.SelectedIndex = 1;      // por defecto: grandes
+            Func<string, Label> lab = delegate (string t) { return new Label { Text = t, AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f) }; };
+            var labs = new[] { lab("Categoría"), lab("Ubicación"), lab("Modificado"), lab("Tamaño"), lab("Orden") };
+            cType = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+            cType.Items.AddRange(Categories.Select(c => (object)c.Name).ToArray()); cType.SelectedIndex = 0;
+            cLoc = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }; FillLocations();
+            cDate = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+            cDate.Items.AddRange(new object[] { "Cualquier fecha", "Hoy", "Ayer", "Últimos 7 días", "Últimos 30 días", "Últimos 90 días", "Este año", "Año pasado", "Rango…" }); cDate.SelectedIndex = 0;
+            cSize = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+            cSize.Items.AddRange(new object[] { "Cualquier tamaño", "Vacío (0 bytes)", "Diminuto (< 10 KB)", "Pequeño (10 KB – 1 MB)", "Mediano (1 – 100 MB)", "Grande (100 MB – 1 GB)", "Enorme (> 1 GB)", "Rango (MB)…" }); cSize.SelectedIndex = 0;
+            cSort = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+            cSort.Items.AddRange(new object[] { "Nombre (A → Z)", "Fecha: más reciente primero", "Fecha: más antiguo primero", "Tamaño: mayor primero", "Agrupar por carpeta" }); cSort.SelectedIndex = 4;      // por defecto: agrupado por carpeta
+            var combos = new Control[] { cType, cLoc, cDate, cSize, cSort };
+            dFrom = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yy", Visible = false, Value = DateTime.Today.AddMonths(-1) };
+            dTo = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yy", Visible = false, Value = DateTime.Today };
+            var dateLbl = new Label { Text = "–", AutoSize = true, ForeColor = Brand.Muted, Visible = false };
+            sizeMin = new TextBox { Visible = false }; sizeMax = new TextBox { Visible = false };
+            sizeLbl = new Label { Text = "–", AutoSize = true, ForeColor = Brand.Muted, Visible = false };
+            cRegex = new CheckBox { Text = "Regex", AutoSize = true };
+            cPath = new CheckBox { Text = "Buscar en la ruta", AutoSize = true };
+            bClear = new Button { Text = "Limpiar filtros", Size = new Size(Sc(112), Sc(28)) }; Brand.StyleButton(bClear, false);
+            bReindex = new Button { Text = "↻  Reindexar", Size = new Size(Sc(104), Sc(28)) }; Brand.StyleButton(bReindex, false);
+            var tt = new ToolTip(); tt.SetToolTip(q, "Ejemplos:  informe pdf  ·  *.docx  ·  ext:jpg;png  ·  size:>5mb  ·  folder: gigatech  ·  path: proyectos");
+            tt.SetToolTip(sizeMin, "Mínimo en MB (vacío = sin mínimo)"); tt.SetToolTip(sizeMax, "Máximo en MB (vacío = sin máximo)");
+            tt.SetToolTip(dFrom, "Desde"); tt.SetToolTip(dTo, "Hasta (incluido)");
+            tt.SetToolTip(bClear, "Quita categoría, ubicación, fecha, tamaño y orden"); tt.SetToolTip(bReindex, "Vuelve a leer los discos (para ver archivos creados después de abrir)");
+            tt.SetToolTip(bList, "Lista con detalles"); tt.SetToolTip(bThumbs, "Cuadrícula de miniaturas");
+            tt.SetToolTip(cThumb, "Tamaño de las miniaturas"); tt.SetToolTip(bPrev, "Mostrar u ocultar el panel de vista previa");
+            top.Controls.AddRange(new Control[] { q, bList, bThumbs, cThumb, bPrev, dFrom, dateLbl, dTo, sizeMin, sizeLbl, sizeMax, cRegex, cPath });
+            top.Controls.AddRange(labs); top.Controls.AddRange(combos);
+
+            // ---- rejilla: 5 columnas proporcionales (etiqueta arriba, lista abajo); fila inferior con opciones y rangos
+            double[] wts = { 1.0, 1.7, 1.0, 1.15, 1.35 };
+            Action layout = delegate
+            {
+                int W = top.ClientSize.Width, pad = Sc(12), gap = Sc(10);
+                bThumbs.Location = new Point(W - pad - bThumbs.Width, Sc(9)); bList.Location = new Point(bThumbs.Left - bList.Width, Sc(9));
+                cThumb.Location = new Point(bList.Left - gap - cThumb.Width, Sc(10));
+                bPrev.Location = new Point(cThumb.Left - gap - bPrev.Width, Sc(9));
+                q.Location = new Point(pad, Sc(10)); q.Width = Math.Max(Sc(120), bPrev.Left - gap - pad);
+                double avail = W - 2 * pad - 4 * gap, sum = wts.Sum(); int x = pad; var cx = new int[5]; var cw = new int[5];
+                for (int i = 0; i < 5; i++)
+                {
+                    cw[i] = (int)(avail * wts[i] / sum); cx[i] = x;
+                    labs[i].Location = new Point(x, Sc(48)); combos[i].Location = new Point(x, Sc(64)); combos[i].Width = cw[i];
+                    x += cw[i] + gap;
+                }
+                int ry = Sc(98);
+                cRegex.Location = new Point(pad, ry + 2); cPath.Location = new Point(cRegex.Right + Sc(14), ry + 2);
+                int hw = (cw[2] - Sc(14)) / 2;
+                dFrom.Location = new Point(cx[2], ry); dFrom.Width = hw; dateLbl.Location = new Point(dFrom.Right + Sc(2), ry + 3); dTo.Location = new Point(dFrom.Right + Sc(14), ry); dTo.Width = hw;
+                int sw2 = (cw[3] - Sc(14)) / 2;
+                sizeMin.Location = new Point(cx[3], ry); sizeMin.Width = sw2; sizeLbl.Location = new Point(sizeMin.Right + Sc(2), ry + 3); sizeMax.Location = new Point(sizeMin.Right + Sc(14), ry); sizeMax.Width = sw2;
+            };
+            top.Resize += delegate { layout(); };
+
+            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(38) };
+            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(12)) }; bar.Controls.Add(st);
+            bClear.Size = new Size(Sc(112), Sc(26)); bReindex.Size = new Size(Sc(108), Sc(26));
+            bar.Controls.Add(bClear); bar.Controls.Add(bReindex);
+            // acciones sobre lo seleccionado: aparecen solo cuando hay algo seleccionado
+            // (fila propia encima de la barra inferior, visible solo con algo seleccionado)
+            // Flota sobre la lista (abajo a la izquierda) y NO cambia su tamaño: si la lista cambiara de tamaño al seleccionar, se recalcularia y perderia la seleccion
+            selBar = new Panel { Height = Sc(40), Visible = false, BackColor = Color.FromArgb(226, 240, 226), BorderStyle = BorderStyle.FixedSingle };
+            selLbl = new Label { AutoSize = true, ForeColor = Brand.Dark, Font = new Font(Brand.Body(9.5f), FontStyle.Bold), Location = new Point(Sc(12), Sc(11)) };
+            bDel = new Button { Text = "🗑  Eliminar", Size = new Size(Sc(120), Sc(28)) }; Brand.StyleButton(bDel, true);
+            bCopyP = new Button { Text = "Copiar rutas", Size = new Size(Sc(104), Sc(28)) }; Brand.StyleButton(bCopyP, false);
+            bNoSel = new Button { Text = "Deseleccionar", Size = new Size(Sc(110), Sc(28)) }; Brand.StyleButton(bNoSel, false);
+            selBar.Controls.AddRange(new Control[] { selLbl, bDel, bCopyP, bNoSel });
+            Action barLayout = delegate { bReindex.Location = new Point(bar.ClientSize.Width - Sc(12) - bReindex.Width, Sc(6)); bClear.Location = new Point(bReindex.Left - Sc(8) - bClear.Width, Sc(6)); };
+            bar.Resize += delegate { barLayout(); }; barLayout();
+
+            lv = new BufListView { BackColor = Brand.Panel, View = View.Details, VirtualMode = true, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, SmallImageList = il, HideSelection = false };
+            lv.Columns.Add("Nombre", Sc(250)); lv.Columns.Add("Ruta", Sc(300)); lv.Columns.Add("Tamaño", Sc(160)); lv.Columns.Add("Modificado", Sc(125));
+            lv.OwnerDraw = true;
+            lv.DrawColumnHeader += delegate (object s, DrawListViewColumnHeaderEventArgs e) { e.DrawDefault = true; };
+            lv.DrawItem += delegate (object s, DrawListViewItemEventArgs e) { };
+            lv.DrawSubItem += DrawSub;
+            ilBig = new ImageList { ImageSize = new Size(Sc(ThumbSizes[cThumb.SelectedIndex]), Sc(ThumbSizes[cThumb.SelectedIndex])), ColorDepth = ColorDepth.Depth32Bit };
+            ilBig.Images.Add(Blank()); ilBig.Images.Add(HeaderImg()); lv.LargeImageList = ilBig;       // 0 = miniatura pendiente, 1 = encabezado de carpeta
+            // al cambiar el ancho de la ventana cambian las miniaturas por fila: se recalcula el relleno de los encabezados
+            padTimer = new System.Windows.Forms.Timer { Interval = 250 };
+            padTimer.Tick += delegate { padTimer.Stop(); if (groupedShown && thumbs) RebuildRows(); };
+            int lastW = 0;                              // solo cuando cambia el ANCHO cambian las miniaturas por fila (recalcular borra la seleccion)
+            lv.Resize += delegate { if (lv.ClientSize.Width != lastW) { lastW = lv.ClientSize.Width; if (groupedShown && thumbs) { padTimer.Stop(); padTimer.Start(); } } };
+            // (los botones de vista se crean arriba, junto a los filtros)
+            redraw.Tick += delegate { if (dirty) { dirty = false; lv.Invalidate(); } };
+            redraw.Start(); StartThumbWorkers();
+            sc = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel2, SplitterWidth = Sc(5) };
+            sc.Panel1.Controls.Add(lv);
+
+            // ---- panel de vista previa
+            pvInfoHost = new Panel { Dock = DockStyle.Top, Height = Sc(92), Padding = new Padding(Sc(8)) };
+            info = new Label { Dock = DockStyle.Fill, Font = Brand.Body(8f), ForeColor = Brand.Dark };
+            pvInfoHost.Controls.Add(info);
+            pvHost = new Panel { Dock = DockStyle.Fill, BackColor = Brand.Panel };
+            pic = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Visible = false, BackColor = Brand.Panel };
+            txt = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = new Font("Consolas", 8.5f), Visible = false, BackColor = Brand.Panel, BorderStyle = BorderStyle.None };
+            pvMsg = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Brand.Muted, Text = "Selecciona un archivo para ver su vista previa" };
+            pvHost.Controls.Add(pic); pvHost.Controls.Add(txt); pvHost.Controls.Add(pvMsg);
+            sc.Panel2.Controls.Add(pvHost); sc.Panel2.Controls.Add(pvInfoHost);
+            shell = new ShellPreview(pvHost);
+
+            Controls.Add(sc); Controls.Add(bar); Controls.Add(top); Controls.Add(head);
+            layout(); StyleView();
+            bList.Click += delegate { if (thumbs) ToggleThumbs(); };
+            bThumbs.Click += delegate { if (!thumbs) ToggleThumbs(); };
+            cThumb.SelectedIndexChanged += delegate { SetThumbSize(); };
+            bClear.Click += delegate
+            {
+                suspendSearch = true;
+                cType.SelectedIndex = 0; cLoc.SelectedIndex = 0; cDate.SelectedIndex = 0; cSize.SelectedIndex = 0; cSort.SelectedIndex = 4;
+                cRegex.Checked = false; cPath.Checked = false; sizeMin.Text = ""; sizeMax.Text = "";
+                suspendSearch = false; RunSearch();
+            };
+            bReindex.Click += delegate { locKey = null; locMask = null; thumbMap.Clear(); StartIndex(); };
+            sc.Panel2Collapsed = true;                  // vista previa apagada por defecto
+            Shown += delegate { try { sc.SplitterDistance = sc.Width - Sc(360); } catch { } if (!thumbs) ToggleThumbs(); StartIndex(); };       // arranca en miniaturas
+            FormClosed += delegate { gen++; tclosing = true; tsignal.Set(); redraw.Stop(); shell.Dispose(); };
+
+            deb.Tick += delegate { deb.Stop(); RunSearch(); };
+            q.TextChanged += delegate { deb.Stop(); deb.Start(); };
+            cType.SelectedIndexChanged += delegate { RunSearch(); };
+            cLoc.SelectedIndexChanged += delegate { LocationChanged(); };
+            cSort.SelectedIndexChanged += delegate { RunSearch(); };
+            cSize.SelectedIndexChanged += delegate { bool r = cSize.SelectedIndex == 7; sizeMin.Visible = r; sizeMax.Visible = r; sizeLbl.Visible = r; RunSearch(); };
+            sizeMin.TextChanged += delegate { deb.Stop(); deb.Start(); };
+            sizeMax.TextChanged += delegate { deb.Stop(); deb.Start(); };
+            cDate.SelectedIndexChanged += delegate { bool r = cDate.SelectedIndex == 8; dFrom.Visible = r; dTo.Visible = r; dateLbl.Visible = r; RunSearch(); };
+            dFrom.ValueChanged += delegate { if (cDate.SelectedIndex == 8) RunSearch(); };
+            dTo.ValueChanged += delegate { if (cDate.SelectedIndex == 8) RunSearch(); };
+            cRegex.CheckedChanged += delegate { RunSearch(); };
+            cPath.CheckedChanged += delegate { RunSearch(); };
+            q.KeyDown += delegate (object s, KeyEventArgs e) { if (e.KeyCode == Keys.Down && lv.Items.Count > 0) { lv.Focus(); if (lv.SelectedIndices.Count == 0) lv.SelectedIndices.Add(0); e.Handled = true; } };
+
+            lv.RetrieveVirtualItem += Retrieve;
+            lv.SelectedIndexChanged += delegate { pvTimer.Stop(); pvTimer.Start(); UpdateSelBar(); };
+            lv.VirtualItemsSelectionRangeChanged += delegate { UpdateSelBar(); };
+            lv.MouseUp += delegate { UpdateSelBar(); };
+            bDel.Click += delegate { DeleteSel(false); UpdateSelBar(); };
+            bNoSel.Click += delegate { lv.SelectedIndices.Clear(); UpdateSelBar(); };
+            bCopyP.Click += delegate
+            {
+                var ps = SelItems().Select(i => ix.PathOf(i)).ToArray();
+                if (ps.Length > 0) { Clipboard.SetText(string.Join("\r\n", ps)); st.Text = ps.Length + " ruta" + (ps.Length == 1 ? "" : "s") + " copiada" + (ps.Length == 1 ? "" : "s") + " al portapapeles"; }
+            };
+            pvTimer.Tick += delegate { pvTimer.Stop(); if (!sc.Panel2Collapsed) ShowPreview(); };
+            bPrev.Click += delegate { TogglePreview(); };
+            lv.DoubleClick += delegate { OpenSel(false); };
+            lv.Controls.Add(selBar); lv.Resize += delegate { if (selBar.Visible) PlaceSelBar(); };
+            ((BufListView)lv).MarqueeHits = MarqueeHits;
+            ((BufListView)lv).IsEmptyCell = delegate (int i) { return i >= 0 && i < hits.Count && hits[i] == Pad; };
+            lv.MultiSelect = true;                     // Ctrl / Mayús + clic; en miniaturas también se puede arrastrar un recuadro con el ratón
+            lv.KeyDown += delegate (object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter) OpenSel(false);
+                else if (e.KeyCode == Keys.Delete) { DeleteSel(e.Shift); e.Handled = true; }
+            };
+            var m = new ContextMenuStrip();
+            m.Items.Add("Abrir", null, delegate { OpenSel(false); });
+            m.Items.Add("Mostrar en el Explorador", null, delegate { OpenSel(true); });
+            m.Items.Add("Copiar ruta completa", null, delegate { var p = SelPath(); if (p != null) Clipboard.SetText(p); });
+            m.Items.Add("Copiar nombre", null, delegate { var i = SelIdx(); if (i >= 0) Clipboard.SetText(ix.Name[i]); });
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(new ToolStripMenuItem("Eliminar (a la Papelera)", null, delegate { DeleteSel(false); }) { ShortcutKeyDisplayString = "Supr" });
+            m.Items.Add(new ToolStripMenuItem("Eliminar permanentemente", null, delegate { DeleteSel(true); }) { ShortcutKeyDisplayString = "Mayús+Supr" });
+            lv.ContextMenuStrip = m;
+        }
+
+        // ---------------------------------------------------- indice
+        void StartIndex()
+        {
+            st.Text = "Indexando discos…"; q.Enabled = false;
+            var th = Brand.Work(this, delegate ()
+            {
+                FileIndex f = FileIndex.Build(TestRoot, delegate (string s) { try { BeginInvoke(new Action(delegate { st.Text = "Indexando… " + s; })); } catch { } }, delegate { return IsDisposed; });
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        ix = f; removed.Clear(); q.Enabled = true; q.Focus();
+                        st.Text = ix.Info + (ix.UsedMft ? "" : "   (sin acceso directo a la MFT: ejecuta como administrador para indexar al instante)");
+                        RunSearch();
+                    }));
+                }
+                catch { }
+            });
+            th.IsBackground = true; th.Start();
+        }
+
+        // ---------------------------------------------------- categorias y ubicaciones
+        class Category { public string Name; public string[] Exts; public bool Dirs, Files; public Category(string n, string exts, bool dirs = false, bool files = false) { Name = n; Exts = exts == null ? null : exts.Split(' '); Dirs = dirs; Files = files; } }
+        static readonly Category[] Categories = {
+            new Category("Todo", null),
+            new Category("Documentos", "doc docx xls xlsx ppt pptx pdf txt rtf odt ods odp csv md"),
+            new Category("Imágenes", "jpg jpeg png gif bmp webp tif tiff ico psd heic svg raw"),
+            new Category("Video", "mp4 mkv avi mov wmv flv webm m4v mpg mpeg"),
+            new Category("Audio", "mp3 wav flac aac ogg m4a wma"),
+            new Category("Comprimidos", "zip rar 7z gz tar iso cab"),
+            new Category("Programas", "exe msi bat cmd ps1 lnk"),
+            new Category("Código", "cs js ts py cpp c h java json xml html css php sql vb go rs"),
+            new Category("Solo archivos", null, false, true),
+            new Category("Solo carpetas", null, true, false) };
+
+        List<string> locPaths = new List<string>();          // paralelo a cLoc.Items ("" = todas)
+        int locPrev = 0;
+        string locKey; bool[] locMask;                        // cache de "esta dentro de la ubicacion"
+
+        void FillLocations()
+        {
+            cLoc.Items.Add("Todas las ubicaciones"); locPaths.Add("");
+            if (TestRoot == null)
+                foreach (var d in DriveInfo.GetDrives())
+                    if (d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable) { cLoc.Items.Add("Disco " + d.Name.Substring(0, 2)); locPaths.Add(d.Name); }
+            Action<string, string> add = delegate (string label, string p) { if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) { cLoc.Items.Add(label); locPaths.Add(p); } };
+            string up = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            add("Escritorio", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            add("Documentos", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+            add("Descargas", Path.Combine(up, "Downloads"));
+            add("Imágenes", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
+            add("Música", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
+            add("Videos", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
+            add("Carpeta personal", up);
+            cLoc.Items.Add("Elegir carpeta…"); locPaths.Add(null);
+            cLoc.SelectedIndex = 0;
+        }
+
+        void LocationChanged()
+        {
+            int i = cLoc.SelectedIndex; if (i < 0) return;
+            if (locPaths[i] == null)       // Elegir carpeta…
+            {
+                using (var fb = new FolderBrowserDialog { Description = "Buscar solo dentro de esta carpeta" })
+                {
+                    if (fb.ShowDialog(this) == DialogResult.OK)
+                    {
+                        string p = fb.SelectedPath; int exist = locPaths.IndexOf(p);
+                        if (exist < 0) { int at = cLoc.Items.Count - 1; cLoc.Items.Insert(at, Path.GetFileName(p.TrimEnd('\\')) == "" ? p : "📁 " + Path.GetFileName(p.TrimEnd('\\'))); locPaths.Insert(at, p); exist = at; }
+                        locPrev = exist; cLoc.SelectedIndex = exist; return;       // vuelve a disparar el evento
+                    }
+                    cLoc.SelectedIndex = locPrev; return;
+                }
+            }
+            locPrev = i; RunSearch();
+        }
+
+        // Marca los elementos que cuelgan de la carpeta dada (recorriendo la cadena de padres con memoria)
+        static bool[] BuildMask(FileIndex index, string folder)
+        {
+            string target = folder.TrimEnd('\\').ToLowerInvariant();
+            string last = target.Substring(target.LastIndexOf('\\') + 1);
+            int node = -1;
+            for (int i = 0; i < index.Count && node < 0; i++)
+            {
+                if (!index.IsDir[i]) continue;
+                string lw = index.Lower[i];
+                if (lw == last || (index.Parent[i] < 0 && (lw == target || target.StartsWith(lw + "\\") || lw.EndsWith("\\" + last))))
+                    if (index.PathOf(i).TrimEnd('\\').ToLowerInvariant() == target) node = i;
+            }
+            var inside = new bool[index.Count]; if (node < 0) return inside;
+            var state = new sbyte[index.Count];               // 0 desconocido, 1 dentro, 2 fuera
+            var chain = new List<int>();
+            for (int i = 0; i < index.Count; i++)
+            {
+                if (state[i] != 0) continue;
+                chain.Clear(); int c = i; sbyte res = 2; int guard = 0;
+                while (c >= 0 && guard++ < 600)
+                {
+                    if (state[c] != 0) { res = state[c]; break; }
+                    chain.Add(c);
+                    int par = index.Parent[c];
+                    if (par == node) { res = 1; break; }
+                    c = par;
+                }
+                foreach (int x in chain) state[x] = res;
+            }
+            for (int i = 0; i < index.Count; i++) inside[i] = state[i] == 1;
+            return inside;
+        }
+
+        // ---------------------------------------------------- busqueda
+        void RunSearch()
+        {
+            if (ix == null || suspendSearch) return;
+            var query = SearchQuery.Parse(q.Text, cRegex.Checked, cPath.Checked);
+            var cat = Categories[Math.Max(0, cType.SelectedIndex)];
+            if (cat.Files) query.OnlyFiles = true; if (cat.Dirs) query.OnlyDirs = true;
+            string[] catExts = cat.Exts; string locFolder = cLoc.SelectedIndex > 0 ? locPaths[cLoc.SelectedIndex] : null;
+            if (catExts != null) query.OnlyFiles = true;
+            // ---- rango de fechas de modificacion [dFromT, dToT)
+            DateTime dFromT = DateTime.MinValue, dToT = DateTime.MaxValue; DateTime today = DateTime.Today;
+            switch (cDate.SelectedIndex)
+            {
+                case 1: dFromT = today; break;
+                case 2: dFromT = today.AddDays(-1); dToT = today; break;
+                case 3: dFromT = today.AddDays(-7); break;
+                case 4: dFromT = today.AddDays(-30); break;
+                case 5: dFromT = today.AddDays(-90); break;
+                case 6: dFromT = new DateTime(today.Year, 1, 1); break;
+                case 7: dFromT = new DateTime(today.Year - 1, 1, 1); dToT = new DateTime(today.Year, 1, 1); break;
+                case 8: dFromT = dFrom.Value.Date; dToT = dTo.Value.Date.AddDays(1); break;
+            }
+            bool hasDate = cDate.SelectedIndex > 0;
+            // ---- rango de tamaño [sMin, sMax) en bytes (-1 = sin limite)
+            long sMin = -1, sMax = -1; const long KB = 1024, MB = 1048576, GB = 1073741824;
+            switch (cSize.SelectedIndex)
+            {
+                case 1: sMin = 0; sMax = 1; break;
+                case 2: sMin = 1; sMax = 10 * KB; break;
+                case 3: sMin = 10 * KB; sMax = MB; break;
+                case 4: sMin = MB; sMax = 100 * MB; break;
+                case 5: sMin = 100 * MB; sMax = GB; break;
+                case 6: sMin = GB; break;
+                case 7:
+                    double a, b;
+                    string ts1 = sizeMin.Text.Trim().Replace(',', '.'), ts2 = sizeMax.Text.Trim().Replace(',', '.');
+                    if (ts1 != "" && double.TryParse(ts1, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out a)) sMin = (long)(a * MB);
+                    if (ts2 != "" && double.TryParse(ts2, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out b)) sMax = (long)(b * MB) + 1;
+                    break;
+            }
+            if (query.MinSize >= 0) sMin = Math.Max(sMin, query.MinSize + 1);                 // size:>  dentro del texto
+            if (query.MaxSize >= 0) sMax = sMax < 0 ? query.MaxSize : Math.Min(sMax, query.MaxSize);
+            bool hasSize = sMin >= 0 || sMax >= 0;
+            if (hasSize) query.OnlyFiles = true;
+            int sortMode = cSort.SelectedIndex < 0 ? 0 : cSort.SelectedIndex;      // 0 nombre, 1 mas reciente, 2 mas antiguo, 3 mayor tamaño, 4 agrupar por carpeta
+            bool needTimes = hasDate || hasSize || (sortMode > 0 && sortMode < 4);
+            int my = ++gen; var sw = Stopwatch.StartNew(); var index = ix;
+            if (query.Empty && catExts == null && locFolder == null && !hasDate && !hasSize) { groupedShown = false; baseRes = new List<int>(); hits = new List<int>(); lv.VirtualListSize = 0; lv.Invalidate(); st.Text = index.Info; ClearPreview(); return; }
+            var th = Brand.Work(this, delegate ()
+            {
+                var res = new List<int>(); bool over = false;
+                bool[] mask = null;
+                if (locFolder != null)
+                {
+                    string key = locFolder.ToLowerInvariant();
+                    if (locKey == key && locMask != null && locMask.Length == index.Count) mask = locMask;
+                    else { mask = BuildMask(index, locFolder); locMask = mask; locKey = key; }
+                }
+                int n = index.Count;
+                var rem = removed.Count > 0 ? new HashSet<int>(removed) : null;            // lo eliminado desde aqui no vuelve a salir (el indice no se entera)
+                for (int i = 0; i < n; i++)
+                {
+                    if ((i & 0xFFFF) == 0 && my != gen) return;
+                    if (index.Name[i].Length == 0) continue;
+                    if (rem != null && rem.Contains(i)) continue;
+                    if (mask != null && !mask[i]) continue;
+                    if (query.OnlyDirs && !index.IsDir[i]) continue;
+                    if (query.OnlyFiles && index.IsDir[i]) continue;
+                    string nm = index.Lower[i];
+                    if (catExts != null)
+                    {
+                        bool okc = false;
+                        foreach (string e in catExts) if (nm.EndsWith("." + e, StringComparison.Ordinal)) { okc = true; break; }
+                        if (!okc) continue;
+                    }
+                    if (query.Exts.Count > 0)
+                    {
+                        if (index.IsDir[i]) continue; bool ok = false;
+                        foreach (string e in query.Exts) if (nm.EndsWith("." + e, StringComparison.Ordinal)) { ok = true; break; }
+                        if (!ok) continue;
+                    }
+                    string text = nm;
+                    if (query.FullPath) text = index.PathOf(i).ToLowerInvariant();
+                    if (query.Whole != null) { if (!query.Whole.IsMatch(query.FullPath ? text : index.Name[i])) continue; }
+                    else
+                    {
+                        bool ok = true;
+                        foreach (string t in query.Terms) if (text.IndexOf(t, StringComparison.Ordinal) < 0) { ok = false; break; }
+                        if (!ok) continue;
+                        foreach (var r in query.Rx) if (!r.IsMatch(nm)) { ok = false; break; }
+                        if (!ok) continue;
+                    }
+                    res.Add(i);
+                    if (!needTimes && res.Count >= Limit) { over = true; break; }
+                    if (needTimes && res.Count >= (hasDate ? 3000000 : 400000)) break;
+                }
+                if (needTimes)
+                {
+                    // Fechas y tamaños se leen por carpeta (una enumeracion por carpeta, en paralelo): mucho mas rapido que archivo por archivo
+                    int cand = res.Count;
+                    try { BeginInvoke(new Action(delegate { if (my == gen) st.Text = "Leyendo fechas de " + cand.ToString("N0") + " elementos…"; })); } catch { }
+                    var mt = new System.Collections.Concurrent.ConcurrentDictionary<int, long>();
+                    var sz = new System.Collections.Concurrent.ConcurrentDictionary<int, long>();
+                    var groups = res.GroupBy(i => index.Parent[i]).ToList();
+                    System.Threading.Tasks.Parallel.ForEach(groups, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 6 }, delegate (IGrouping<int, int> g)
+                    {
+                        if (my != gen || g.Key < 0) return;
+                        var times = new Dictionary<string, KeyValuePair<long, long>>(StringComparer.OrdinalIgnoreCase);
+                        try
+                        {
+                            foreach (var fsi in new DirectoryInfo(index.PathOf(g.Key)).EnumerateFileSystemInfos())
+                            { var fi2 = fsi as FileInfo; times[fsi.Name] = new KeyValuePair<long, long>(fsi.LastWriteTime.Ticks, fi2 == null ? 0 : fi2.Length); }
+                        }
+                        catch { return; }
+                        foreach (int i in g) { KeyValuePair<long, long> v; if (times.TryGetValue(index.Name[i], out v)) { mt[i] = v.Key; sz[i] = v.Value; } }
+                    });
+                    if (my != gen) return;
+                    if (hasDate) res = res.Where(i => { long m; return mt.TryGetValue(i, out m) && m >= dFromT.Ticks && m < dToT.Ticks; }).ToList();
+                    if (hasSize) res = res.Where(i => { long z; return sz.TryGetValue(i, out z) && (sMin < 0 || z >= sMin) && (sMax < 0 || z < sMax); }).ToList();
+                    Func<int, long> gt = delegate (int i) { long m; return mt.TryGetValue(i, out m) ? m : 0; };
+                    Func<int, long> gs = delegate (int i) { long m; return sz.TryGetValue(i, out m) ? m : 0; };
+                    if (sortMode == 1) res.Sort(delegate (int a, int b) { return gt(b).CompareTo(gt(a)); });
+                    else if (sortMode == 2) res.Sort(delegate (int a, int b) { return gt(a).CompareTo(gt(b)); });
+                    else if (sortMode == 3) res.Sort(delegate (int a, int b) { return gs(b).CompareTo(gs(a)); });
+                    else if (sortMode == 4) SortByFolder(res, index);
+                    else res.Sort(delegate (int a, int b) { return string.Compare(index.Name[a], index.Name[b], StringComparison.OrdinalIgnoreCase); });
+                    if (res.Count > Limit) { res = res.Take(Limit).ToList(); over = true; }
+                }
+                else if (sortMode == 4) SortByFolder(res, index);
+                else res.Sort(delegate (int a, int b) { return string.Compare(index.Name[a], index.Name[b], StringComparison.OrdinalIgnoreCase); });
+                if (my != gen) return;
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (my != gen) return;
+                        baseRes = res; groupedShown = sortMode == 4; more = over; stat.Clear(); sizes = new System.Collections.Concurrent.ConcurrentDictionary<int, long>(); lock (tlock) { pending.Clear(); queued.Clear(); }
+                        lv.SelectedIndices.Clear();
+                        if (groupedShown) RebuildRows(); else { hits = res; lv.VirtualListSize = res.Count; lv.Invalidate(); }
+                        resHead = res.Count.ToString("N0") + (over ? "+" : "") + " resultados" + (groupedShown ? " en " + grpCount.Count.ToString("N0") + " carpetas" : "");
+                        resTail = "  ·  " + sw.ElapsedMilliseconds + " ms  ·  " + index.Info;
+                        st.Text = resHead + resTail; resOver = over;
+                        StartTotals(res, my);
+                        ClearPreview();
+                    }));
+                }
+                catch { }
+            });
+            th.IsBackground = true; th.Start();
+        }
+
+        // ---------------------------------------------------- peso total de los resultados
+        // Pesos de los archivos de los resultados (se llena en segundo plano, una enumeración por carpeta)
+        System.Collections.Concurrent.ConcurrentDictionary<int, long> sizes = new System.Collections.Concurrent.ConcurrentDictionary<int, long>();
+        string resHead = "", resTail = ""; bool resOver;
+
+        void StartTotals(List<int> res, int my)
+        {
+            var index = ix; var map = sizes;
+            var th = new Thread(delegate ()
+            {
+                try
+                {
+                    var files = res.Where(i => !index.IsDir[i]).ToList();
+                    if (files.Count == 0) return;
+                    var groups = files.GroupBy(i => index.Parent[i]).ToList();
+                    System.Threading.Tasks.Parallel.ForEach(groups, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 }, delegate (IGrouping<int, int> g)
+                    {
+                        if (my != gen || g.Key < 0) return;
+                        var d = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                        try { foreach (var f in new DirectoryInfo(index.PathOf(g.Key)).EnumerateFiles()) d[f.Name] = f.Length; } catch { return; }
+                        foreach (int i in g) { long v; if (d.TryGetValue(index.Name[i], out v)) map[i] = v; }
+                    });
+                    if (my != gen) return;
+                    long total = 0; foreach (int i in files) { long v; if (map.TryGetValue(i, out v)) total += v; }
+                    BeginInvoke(new Action(delegate
+                    {
+                        if (my != gen || map != sizes) return;
+                        st.Text = resHead + "  ·  " + SizeUi.Fmt(total) + (resOver ? "+" : "") + resTail;
+                    }));
+                }
+                catch { }
+            });
+            th.IsBackground = true; th.Start();
+        }
+
+        // ---------------------------------------------------- agrupado por carpeta
+        // Con "Agrupar por carpeta" la lista lleva filas especiales: encabezado de carpeta = -(carpeta+2); relleno (para que
+        // el encabezado ocupe una fila entera en miniaturas) = int.MinValue. Los archivos son su indice normal (>= 0).
+        List<int> baseRes = new List<int>(); Dictionary<int, int> grpCount = new Dictionary<int, int>(); bool groupedShown;
+        Font hdrFont; System.Windows.Forms.Timer padTimer;
+        const int Pad = int.MinValue;
+
+        static void SortByFolder(List<int> res, FileIndex index)
+        {
+            // Se compara carpeta por carpeta (no la ruta como un solo texto): así las subcarpetas van justo despues de su carpeta
+            // madre. Comparando el texto completo, una carpeta como "Proyectos-viejo" se colaba entre "Proyectos" y "Proyectos\Sub".
+            var paths = new Dictionary<int, string[]>();
+            Func<int, string[]> pp = delegate (int i)
+            {
+                int p = index.Parent[i]; string[] s;
+                if (!paths.TryGetValue(p, out s)) { s = p < 0 ? new string[0] : index.PathOf(p).Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries); paths[p] = s; }
+                return s;
+            };
+            res.Sort(delegate (int a, int b)
+            {
+                string[] x = pp(a), y = pp(b);
+                for (int n = 0; n < Math.Min(x.Length, y.Length); n++)
+                {
+                    int c = string.Compare(x[n], y[n], StringComparison.OrdinalIgnoreCase);
+                    if (c != 0) return c;
+                }
+                if (x.Length != y.Length) return x.Length < y.Length ? -1 : 1;          // la carpeta madre antes que las de dentro
+                return string.Compare(index.Name[a], index.Name[b], StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        List<int> BuildRows(List<int> res, int cols)
+        {
+            var rows = new List<int>(res.Count + 64); grpCount.Clear();
+            foreach (int i in res) { int p = ix.Parent[i], c; grpCount.TryGetValue(p, out c); grpCount[p] = c + 1; }
+            int pos = 0, last = 0; bool have = false;
+            foreach (int i in res)
+            {
+                int p = ix.Parent[i];
+                if (!have || p != last)
+                {
+                    if (cols > 1 && pos != 0) for (int k = pos; k < cols; k++) rows.Add(Pad);          // completa la fila anterior
+                    rows.Add(-(p + 2));                                                                   // la carpeta sola en la primera columna; su contenido va a la derecha
+                    pos = cols > 1 ? 1 : 0; last = p; have = true;
+                }
+                if (cols > 1 && pos == 0) { rows.Add(Pad); pos = 1; }                                     // filas siguientes: la primera columna queda vacia
+                rows.Add(i); if (cols > 1) pos = (pos + 1) % cols;
+            }
+            return rows;
+        }
+
+        // Cuantas miniaturas caben por fila en este momento (se mide con la posicion real de las celdas)
+        int ColsInRow()
+        {
+            int n = lv.VirtualListSize; if (n < 2) return 1;
+            try
+            {
+                int top0 = lv.GetItemRect(0).Top;
+                for (int i = 1; i < Math.Min(n, 120); i++) if (lv.GetItemRect(i).Top != top0) return i;
+            }
+            catch { }
+            int s = ilBig.ImageSize.Width; return Math.Max(1, lv.ClientSize.Width / (s + Sc(26)));
+        }
+
+        void RebuildRows()
+        {
+            if (!groupedShown) return;
+            hits = BuildRows(baseRes, 0); lv.VirtualListSize = hits.Count;
+            if (thumbs)
+            {
+                int cols = ColsInRow();
+                if (cols > 1) { hits = BuildRows(baseRes, cols); lv.VirtualListSize = hits.Count; }
+            }
+            lv.SelectedIndices.Clear(); lv.Invalidate();
+        }
+
+        Bitmap HeaderImg()
+        {
+            int s = ilBig.ImageSize.Width; var b = new Bitmap(s, s);
+            using (var g = Graphics.FromImage(b))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.Clear(Color.FromArgb(232, 242, 232));
+                float w = s * 0.62f, h = s * 0.42f, x = (s - w) / 2, y = (s - h) / 2 + 6;
+                using (var br = new SolidBrush(Brand.Lima)) g.FillRectangle(br, x, y - s * 0.08f, w * 0.4f, s * 0.1f);
+                using (var br = new SolidBrush(Brand.Primary)) g.FillRectangle(br, x, y, w, h);
+            }
+            return b;
+        }
+
+        // ---------------------------------------------------- lista virtual
+        string IconKey(int i) { return IconKeyFor(ix.IsDir[i] ? "<dir>" : Path.GetExtension(ix.Name[i]).ToLowerInvariant(), ix.IsDir[i]); }
+
+        string IconKeyFor(string ext, bool isDir)
+        {
+            if (ext == "" && !isDir) ext = "<none>";
+            if (ext == ".exe" || ext == ".lnk" || ext == ".ico") ext = ".exe";     // iconos propios: se resuelve generico para no cargar miles
+            if (il.Images.ContainsKey(ext)) return ext;
+            try
+            {
+                var fi = new SHFILEINFO();
+                uint attr = isDir ? 0x10u : 0x80u;
+                string name = isDir ? "folder" : (ext == "<none>" ? "file" : "file" + ext);
+                SHGetFileInfo(name, attr, ref fi, (uint)Marshal.SizeOf(fi), 0x10 | 0x100 | 0x1);
+                if (fi.hIcon != IntPtr.Zero) { using (var ic = Icon.FromHandle(fi.hIcon)) il.Images.Add(ext, (Icon)ic.Clone()); DestroyIcon(fi.hIcon); return ext; }
+            }
+            catch { }
+            return null;
+        }
+
+        string[] Stat(int i)
+        {
+            string[] s; if (stat.TryGetValue(i, out s)) return s;
+            string size = "", date = "", bytes = "";
+            try
+            {
+                string p = ix.PathOf(i);
+                if (ix.IsDir[i]) date = Directory.GetLastWriteTime(p).ToString("dd/MM/yyyy HH:mm");
+                else { var f = new FileInfo(p); size = Fmt(f.Length); bytes = f.Length.ToString(); sizes[i] = f.Length; date = f.LastWriteTime.ToString("dd/MM/yyyy HH:mm"); }
+            }
+            catch { }
+            if (stat.Count > 6000) stat.Clear();
+            return stat[i] = new[] { size, date, bytes };
+        }
+
+        static string Fmt(long b) { return SizeUi.Fmt(b); }
+
+        // Columna Tamaño en la lista: peso a la derecha, con el color de su rango y una barra detrás (escala logarítmica)
+        void DrawSub(object s, DrawListViewSubItemEventArgs e)
+        {
+            long bytes; var tag = e.Item.Tag as string;
+            if (e.ColumnIndex != 2 || string.IsNullOrEmpty(e.SubItem.Text) || tag == null || !long.TryParse(tag, out bytes)) { e.DrawDefault = true; return; }
+            bool sel = e.Item.Selected; int tier = SizeUi.Tier(bytes); Rectangle b = e.Bounds;
+            Color hi = lv.Focused ? SystemColors.Highlight : Color.FromArgb(240, 240, 240);      // igual que las demás columnas (con y sin foco)
+            using (var br = new SolidBrush(sel ? hi : lv.BackColor)) e.Graphics.FillRectangle(br, b);
+            // el texto ocupa la derecha; la barra, el espacio que queda a su izquierda (así nunca se pisan)
+            int textW = Sc(64), bw = (int)((b.Width - textW - Sc(14)) * SizeUi.Frac(bytes));
+            if (bw > 0)
+            {
+                var r = new Rectangle(b.X + Sc(6), b.Y + Sc(5), bw, b.Height - Sc(10));
+                using (var br = new SolidBrush(Color.FromArgb(sel && lv.Focused ? 170 : 190, SizeUi.Bar[tier]))) e.Graphics.FillRectangle(br, r);
+            }
+            Color tc = sel && lv.Focused ? Color.White : SizeUi.Text[tier];
+            TextRenderer.DrawText(e.Graphics, e.SubItem.Text, lv.Font, new Rectangle(b.X, b.Y, b.Width - Sc(8), b.Height), tc, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+
+        void Retrieve(object s, RetrieveVirtualItemEventArgs e)
+        {
+            int i = hits[e.ItemIndex];
+            if (i == Pad)
+            {   // relleno invisible: solo sirve para que el encabezado ocupe una fila entera
+                var pad = new ListViewItem("") { ImageIndex = -1 }; pad.SubItems.Add(""); pad.SubItems.Add(""); pad.SubItems.Add(""); e.Item = pad; return;
+            }
+            if (i < 0)
+            {   // encabezado de carpeta
+                int p = -i - 2, cnt; grpCount.TryGetValue(p, out cnt);
+                string full = p >= 0 ? ix.PathOf(p) : "(raíz)";
+                if (hdrFont == null) hdrFont = new Font(Font, FontStyle.Bold);
+                string shortName = full;                                                      // en miniaturas: las dos últimas carpetas de la ruta
+                if (p >= 0) { string[] parts = full.TrimEnd('\\').Split('\\'); shortName = parts.Length >= 2 ? parts[parts.Length - 2] + "\\" + parts[parts.Length - 1] : full; }
+                var hi = new ListViewItem((thumbs ? shortName : full) + "  (" + cnt.ToString("N0") + ")")
+                { Font = hdrFont, BackColor = Color.FromArgb(232, 242, 232) };
+                if (thumbs) hi.ImageIndex = 1; else { string dk = IconKeyFor("<dir>", true); if (dk != null) hi.ImageKey = dk; }
+                hi.SubItems.Add(""); hi.SubItems.Add(""); hi.SubItems.Add(""); e.Item = hi; return;
+            }
+            if (thumbs)
+            {
+                int img; if (!thumbMap.TryGetValue(i, out img)) { Enqueue(i); img = 0; }
+                var ti = new ListViewItem(ix.Name[i]) { ImageIndex = img };
+                ti.SubItems.Add(""); ti.SubItems.Add(""); ti.SubItems.Add(""); e.Item = ti; return;
+            }
+            var sv = Stat(i); string key = IconKey(i);
+            var it = new ListViewItem(ix.Name[i]); if (key != null) it.ImageKey = key;
+            it.SubItems.Add(ix.DirOf(i)); it.SubItems.Add(sv[0]); it.SubItems.Add(sv[1]);
+            it.Tag = sv[2];                                  // bytes (la columna Tamaño los usa para colorear y dibujar la barra)
+            e.Item = it;
+        }
+
+        // ---------------------------------------------------- seleccion multiple y eliminar
+        HashSet<int> removed = new HashSet<int>();
+        Label selLbl; Button bDel, bCopyP, bNoSel; Panel selBar;
+
+        // Fila "N seleccionados  [Eliminar] [Copiar rutas] [Deseleccionar]", solo si hay algo seleccionado
+        void UpdateSelBar()
+        {
+            var sel = SelItems(); int n = sel.Count;
+            selBar.Visible = n > 0; if (n == 0) return;
+            long tot = 0; int dirs = 0;
+            foreach (int i in sel)
+            {
+                if (ix.IsDir[i]) { dirs++; continue; }
+                long v;
+                if (!sizes.TryGetValue(i, out v)) { if (n > 2000) continue; try { v = new FileInfo(ix.PathOf(i)).Length; sizes[i] = v; } catch { v = 0; } }
+                tot += v;
+            }
+            string peso = n == dirs ? "" : "  ·  " + SizeUi.Fmt(tot) + (dirs > 0 ? " (sin contar " + dirs + (dirs == 1 ? " carpeta)" : " carpetas)") : "");
+            selLbl.Text = n + (n == 1 ? " seleccionado" : " seleccionados") + peso;
+            bDel.Text = "🗑  Eliminar" + (n > 1 ? " (" + n + ")" : "");
+            bDel.Left = selLbl.Right + Sc(18); bCopyP.Left = bDel.Right + Sc(8); bNoSel.Left = bCopyP.Right + Sc(8);
+            bDel.Top = bCopyP.Top = bNoSel.Top = Sc(5);
+            selBar.Width = bNoSel.Right + Sc(12); PlaceSelBar();
+        }
+        void PlaceSelBar() { selBar.Location = new Point(Sc(12), Math.Max(0, lv.ClientSize.Height - selBar.Height - Sc(12))); selBar.BringToFront(); }
+
+        // Elementos (archivos y carpetas, no encabezados ni relleno) que toca un recuadro de seleccion, en coordenadas del control.
+        // Solo se miran las filas que cubre el recuadro (las filas de miniaturas miden lo mismo), no toda la lista.
+        List<int> MarqueeHits(Rectangle rect)
+        {
+            var r = new List<int>(); int n = lv.VirtualListSize; if (n == 0) return r;
+            int cols = thumbs ? Math.Max(1, ColsInRow()) : 1;
+            int t0 = lv.GetItemRect(0).Top; int rowH = n > cols ? lv.GetItemRect(cols).Top - t0 : lv.GetItemRect(0).Height;
+            if (rowH <= 0) return r;
+            int first = Math.Max(0, (rect.Top - t0) / rowH), last = Math.Min((n - 1) / cols, Math.Max(0, (rect.Bottom - t0) / rowH));
+            for (int row = first; row <= last; row++)
+                for (int c = 0; c < cols; c++)
+                {
+                    int i = row * cols + c; if (i >= n) break;
+                    if (i >= hits.Count || hits[i] < 0) continue;
+                    if (lv.GetItemRect(i).IntersectsWith(rect)) r.Add(i);
+                }
+            return r;
+        }
+
+        // Archivos y carpetas seleccionados (los encabezados de grupo y el relleno no cuentan)
+        List<int> SelItems()
+        {
+            var r = new List<int>();
+            foreach (int s in lv.SelectedIndices) { int h = s < hits.Count ? hits[s] : Pad; if (h >= 0) r.Add(h); }
+            return r;
+        }
+
+        // Papelera de reciclaje por defecto (se puede recuperar); permanente solo con Shift + Supr o el menu
+        void DeleteSel(bool permanent)
+        {
+            var items = SelItems(); if (items.Count == 0) { st.Text = "Selecciona uno o más archivos o carpetas para eliminar."; return; }
+            int nd = items.Count(i => ix.IsDir[i]);
+            string what = items.Count == 1 ? "«" + ix.Name[items[0]] + "»" : items.Count + " elementos" + (nd > 0 ? " (" + nd + " carpeta" + (nd == 1 ? "" : "s") + " con todo su contenido)" : "");
+            string msg = permanent ? "Se eliminará PERMANENTEMENTE " + what + ".\nNo se podrá recuperar. ¿Continuar?" : "Se enviará " + what + " a la Papelera de reciclaje. ¿Continuar?";
+            if (MessageBox.Show(this, msg, "Eliminar", MessageBoxButtons.YesNo, permanent ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            var opt = permanent ? Microsoft.VisualBasic.FileIO.RecycleOption.DeletePermanently : Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin;
+            int ok = 0, fail = 0; string firstErr = null;
+            foreach (int i in items)
+            {
+                string p = ix.PathOf(i);
+                try
+                {
+                    if (ix.IsDir[i] && Directory.Exists(p)) Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(p, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, opt);
+                    else if (!ix.IsDir[i] && File.Exists(p)) Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(p, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, opt);
+                    removed.Add(i); ok++;                                  // (si ya no existia, tambien deja de salir en la lista)
+                }
+                catch (OperationCanceledException) { break; }
+                catch (Exception ex) { fail++; if (firstErr == null) firstErr = ex.Message; }
+            }
+            baseRes = baseRes.Where(i => !removed.Contains(i)).ToList(); stat.Clear();
+            lv.SelectedIndices.Clear();
+            if (groupedShown) RebuildRows(); else { hits = baseRes; lv.VirtualListSize = hits.Count; lv.Invalidate(); }
+            ClearPreview();
+            st.Text = ok + " eliminado" + (ok == 1 ? "" : "s") + (permanent ? " para siempre" : " (a la Papelera)") + (fail > 0 ? "  ·  " + fail + " no se pudieron eliminar: " + firstErr : "");
+        }
+
+        int SelIdx() { if (lv.SelectedIndices.Count == 0) return -1; int h = hits[lv.SelectedIndices[0]]; return h < 0 ? -1 : h; }      // -1 también en encabezados y relleno
+        string SelPath()
+        {
+            if (lv.SelectedIndices.Count == 0) return null;
+            int h = hits[lv.SelectedIndices[0]];
+            if (h == Pad) return null;
+            if (h < 0) { int p = -h - 2; return p >= 0 ? ix.PathOf(p) : null; }        // encabezado: abre / muestra la carpeta
+            return ix.PathOf(h);
+        }
+        void OpenSel(bool inExplorer)
+        {
+            string p = SelPath(); if (p == null) return;
+            try
+            {
+                if (inExplorer) Process.Start("explorer.exe", "/select,\"" + p + "\"");
+                else Process.Start(new ProcessStartInfo(p) { UseShellExecute = true });
+            }
+            catch (Exception ex) { st.Text = "No se pudo abrir: " + ex.Message; }
+        }
+
+        // ---------------------------------------------------- vista previa
+        static readonly string[] ImgExt = { ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".ico", ".tif", ".tiff" };
+        static readonly string[] TxtExt = { ".txt", ".log", ".ini", ".cfg", ".conf", ".json", ".xml", ".csv", ".md", ".bat", ".cmd", ".ps1", ".py", ".js", ".cs", ".html", ".htm", ".css", ".sql", ".yml", ".yaml", ".reg", ".inf", ".vbs", ".c", ".h", ".cpp", ".java", ".php", ".tsv", ".lnk.txt" };
+
+        void ClearPreview()
+        {
+            shell.Unload(); pic.Visible = false; txt.Visible = false; pvMsg.Visible = true; pvMsg.Text = "Selecciona un archivo para ver su vista previa"; info.Text = "";
+            if (pic.Image != null) { var o = pic.Image; pic.Image = null; o.Dispose(); }
+        }
+
+        void ShowPreview()
+        {
+            int i = SelIdx(); if (i < 0) { ClearPreview(); return; }
+            string p = ix.PathOf(i); ClearPreview();
+            try
+            {
+                if (ix.IsDir[i])
+                {
+                    info.Text = ix.Name[i] + "\n" + p; pvMsg.Text = "Carpeta"; return;
+                }
+                var fi = new FileInfo(p);
+                info.Text = fi.Name + "\n" + p + "\n" + Fmt(fi.Length) + "  ·  modificado " + fi.LastWriteTime.ToString("dd/MM/yyyy HH:mm");
+                string ext = fi.Extension.ToLowerInvariant();
+                if (Array.IndexOf(ImgExt, ext) >= 0 && fi.Length < 80L * 1048576)
+                {
+                    using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) using (var im = Image.FromStream(fs, false, false)) pic.Image = new Bitmap(im);
+                    info.Text += "\n" + pic.Image.Width + " × " + pic.Image.Height + " px";
+                    pvMsg.Visible = false; pic.Visible = true; return;
+                }
+                if (Array.IndexOf(TxtExt, ext) >= 0 && fi.Length < 8L * 1048576)
+                {
+                    byte[] buf = new byte[Math.Min(fi.Length, 160 * 1024)];
+                    using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) { int n = fs.Read(buf, 0, buf.Length); Array.Resize(ref buf, n); }
+                    if (Array.IndexOf(buf, (byte)0) < 0)
+                    {
+                        txt.Text = Encoding.UTF8.GetString(buf).Replace("\r\n", "\n").Replace("\n", "\r\n"); pvMsg.Visible = false; txt.Visible = true;
+                        if (fi.Length > buf.Length) info.Text += "\n(se muestran los primeros " + buf.Length / 1024 + " KB)"; return;
+                    }
+                }
+                if (ShellPreview.Supports(ext))
+                {
+                    pvMsg.Text = "Cargando vista previa…"; pvMsg.Refresh();
+                    if (shell.Show(p)) { pvMsg.Visible = false; return; }
+                }
+                pvMsg.Text = "Sin vista previa para este tipo de archivo";
+            }
+            catch (Exception ex) { pvMsg.Text = "No se pudo mostrar: " + ex.Message; }
+        }
+    }
+}

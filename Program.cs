@@ -1,0 +1,271 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace CajaGigaTech
+{
+    class Tool
+    {
+        public string Id, Name, Desc, Tab, Exe;          // Exe = programa externo (si no es modulo interno)
+        public Func<Form> Make;                           // modulo interno
+        public Tool(string id, string tab, string name, string desc, Func<Form> make, string exe = null) { Id = id; Tab = tab; Name = name; Desc = desc; Make = make; Exe = exe; }
+
+        public string FindExe()
+        {
+            if (Exe == null) return null;
+            foreach (string d in new[] { AppDomain.CurrentDomain.BaseDirectory, @"C:\Users\Win10\Desktop\Release" })
+            { string p = Path.Combine(d, Exe); if (File.Exists(p)) return p; }
+            return null;
+        }
+        public bool Available { get { return Make != null || FindExe() != null; } }
+    }
+
+    // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
+    static class AppInfo
+    {
+        public const string Version = "1.0.1";
+    }
+
+    static class Catalog
+    {
+        public static readonly string[] Tabs = { "Sistema", "Disco", "Mantenimiento", "Seguridad", "Red", "Rendimiento", "Utilidades" };
+        public static List<Tool> All = new List<Tool> {
+            // ---- Sistema
+            new Tool("hw", "Sistema", "Info de Hardware", "Placa, BIOS, RAM, canal y VT-x", delegate { return new HardwareForm(); }),
+            new Tool("report", "Sistema", "Informe completo del equipo", "Hardware, discos, red y programas en un solo informe", delegate { return new ReportForm("Informe completo", "Hardware, discos, red y programas del equipo", FullReport.Run, 780, 640); }),
+            new Tool("licenses", "Sistema", "Licencias y claves", "Windows y Office: estado y claves", delegate { return new ReportForm("Licencias y claves", "Estado de activación y claves de Windows y Office", LicenseCheck.Run, 780, 540); }),
+            new Tool("win11", "Sistema", "Compatibilidad con Windows 11", "TPM, Secure Boot, UEFI, CPU, RAM y disco", delegate { return new ReportForm("Compatibilidad con Windows 11", "Comprueba si el equipo puede pasar a Windows 11", Win11Check.Run, 780, 540); }),
+            new Tool("bsod", "Sistema", "Pantallazos azules", "Qué código falló, cuándo y qué hacer", delegate { return new ReportForm("Pantallazos azules", "Historial de pantallazos azules y apagados inesperados", Bsod.Run, 860, 640); }),
+            new Tool("diag", "Sistema", "Recolectar Diagnóstico", "Informe del equipo para soporte", null, "Recolectar Diagnostico.exe"),
+            // ---- Disco
+            new Tool("search", "Disco", "Buscador de archivos", "Búsqueda instantánea con vista previa", delegate { return new FileSearchForm(); }),
+            new Tool("space", "Disco", "Mapa de espacio", "Qué carpetas ocupan más (bloques)", delegate { return new SpaceForm(); }),
+            new Tool("diskhealth", "Disco", "Salud de disco", "SMART, temperatura y desgaste", delegate { return new DiskHealthForm(); }),
+            new Tool("backup", "Disco", "Respaldo de datos del cliente", "Copia y restaura escritorio, documentos y navegadores", delegate { return new BackupForm(); }),
+            // ---- Mantenimiento
+            new Tool("office", "Mantenimiento", "Desinstalador de Office", "Quita Office y sus restos (C2R y MSI)", delegate { return new OfficeForm(); }),
+            new Tool("uninstall", "Mantenimiento", "Desinstalar programas", "Lista completa, normal o silenciosa", delegate { return new UninstallForm(); }),
+            new Tool("startup", "Mantenimiento", "Programas de inicio", "Qué arranca con Windows, activar o quitar", delegate { return new StartupForm(); }),
+            new Tool("cleaner", "Mantenimiento", "Limpiador de Windows", "Temporales, cachés, papelera y registros", delegate { return new CleanerForm(); }),
+            new Tool("printfix", "Mantenimiento", "Reparador de impresión", "Cola atascada, spooler y errores comunes", delegate { return new PrinterFixForm(); }),
+            new Tool("winrepair", "Mantenimiento", "Reparar Windows", "SFC, DISM, chkdsk y Windows Update", delegate { return new WinRepairForm(); }),
+            new Tool("wupdate", "Mantenimiento", "Control de Windows Update", "Pospone las actualizaciones meses o años", delegate { return new UpdateControlForm(); }),
+            new Tool("drivers", "Mantenimiento", "Drivers", "Respalda y restaura los drivers del equipo", delegate { return new DriversForm(); }),
+            new Tool("restore", "Mantenimiento", "Restauración y registro", "Punto de restauración y respaldo del registro", delegate { return new RestoreForm(); }),
+            new Tool("explorer", "Mantenimiento", "Reparar Explorer e íconos", "Reinicia el escritorio y limpia cachés", delegate { return new ExplorerFixForm(); }),
+            new Tool("bloat", "Mantenimiento", "Quitar bloatware", "Desinstala apps de fábrica de la Store", delegate { return new BloatForm(); }),
+            new Tool("store", "Mantenimiento", "Microsoft Store", "Reinstala o repara la Store y sus componentes", delegate { return new StoreForm(); }),
+            new Tool("postformat", "Mantenimiento", "Kit post-formateo", "Instala programas básicos en lote (winget)", delegate { return new PostFormatForm(); }),
+            new Tool("printers", "Mantenimiento", "Respaldo de Impresoras", "Copia y restaura impresoras", null, "RespaldoImpresoras.exe"),
+            new Tool("autodesk", "Mantenimiento", "Limpiador de Autodesk", "Quita restos de Autodesk", null, "AutodeskCleanup.exe"),
+            // ---- Seguridad
+            new Tool("security", "Seguridad", "Defender, UAC y Firewall", "Ver y cambiar las protecciones de Windows", delegate { return new SecurityForm(); }),
+            new Tool("accounts", "Seguridad", "Cuentas locales", "Activar, contraseñas, permisos y cuentas nuevas", delegate { return new AccountsForm(); }),
+            new Tool("hosts", "Seguridad", "Editor de hosts", "Redirige o bloquea nombres de sitios", delegate { return new HostsForm(); }),
+            // ---- Red
+            new Tool("lan", "Red", "Escáner de LAN", "Equipos de la red: IP, nombre, MAC y puertos", delegate { return new LanScanForm(); }),
+            new Tool("dns", "Red", "Cambiador de DNS", "Cambia y mide servidores DNS", delegate { return new DnsForm(); }),
+            new Tool("wifi", "Red", "Claves Wi-Fi", "Redes guardadas y sus contraseñas", delegate { return new WifiForm(); }),
+            new Tool("netfix", "Red", "Reparar red", "Diagnóstico y restablecimiento de la red", delegate { return new NetRepairForm(); }),
+            new Tool("mac", "Red", "Cambiador de MAC", "Cambia la dirección MAC de un adaptador y verifica el cambio", delegate { return new MacForm(); }),
+            // ---- Rendimiento
+            new Tool("tweaks", "Rendimiento", "Ajustes rápidos", "Energía, hibernación, núcleos y efectos", delegate { return new TweaksForm(); }),
+            new Tool("cpulimit", "Rendimiento", "Límite de CPU", "Mide si un cargador débil limita la velocidad", delegate { return new CpuLimitForm(); }),
+            new Tool("nosleep", "Rendimiento", "Sin Suspensión", "Evita que el equipo se duerma", delegate { return new NoSleepForm(); }, "SinSuspension.exe"),
+            // ---- Utilidades
+            new Tool("quick", "Utilidades", "Herramientas de Windows", "Accesos rápidos y acciones de un clic", delegate { return new QuickToolsForm(); }),
+            new Tool("ctxmenu", "Utilidades", "Menú del clic derecho", "CMD admin, tomar propiedad, hash y más", delegate { return new CtxMenuForm(); }),
+            new Tool("identity", "Utilidades", "Identidad del equipo", "Nombre, grupo de trabajo, imagen de usuario, fabricante y logo de «Sistema»", delegate { return new IdentityForm(); }),
+            new Tool("notes", "Utilidades", "Notas", "Bloc de notas con guardado automático", delegate { return new NotesForm(); }),
+        };
+        public static Tool Find(string id) { return All.FirstOrDefault(t => t.Id == id); }
+
+        public static void Open(Tool t, bool blocking)
+        {
+            if (t.Make != null)
+            {
+                var f = t.Make();
+                if (blocking) Application.Run(f); else f.Show();
+                return;
+            }
+            string p = t.FindExe();
+            if (p == null) { MessageBox.Show("No se encontró " + t.Exe + "\nColócalo junto a la Caja o en Release.", "GigaTech"); return; }
+            try { Process.Start(new ProcessStartInfo(p) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(p) }); } catch (Exception ex) { MessageBox.Show(ex.Message); }
+        }
+    }
+
+    // Menu Shift + clic derecho en el escritorio / fondo de carpeta (HKLM\Software\Classes\Directory\Background)
+    static class ShellMenu
+    {
+        // Las herramientas por categorias viven dentro del MISMO submenu «GigaTech» que las acciones (ver CtxMenu)
+        public static bool Enabled() { return CtxMenu.ProgramsOn(); }
+        public static void Enable()
+        {
+            Installer.Install();                 // el menu apunta siempre a la copia fija de Program Files
+            CtxMenu.Apply(CtxMenu.Installed(), Installer.Exe, true);
+        }
+        public static void Disable()
+        {
+            try { CtxMenu.Apply(CtxMenu.Installed(), Application.ExecutablePath, false); } catch { }
+        }
+    }
+
+    class Launcher : Form
+    {
+        float k; int Sc(int v) { return (int)Math.Round(v * k); }
+        Button bMenu; Label st;
+
+        public Launcher()
+        {
+            k = DeviceDpi / 96f;
+            Text = "Caja de Herramientas · GigaTech";
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(Sc(820), Sc(560)); MinimumSize = new Size(Sc(560), Sc(380));
+            BackColor = Brand.Bg; Font = Brand.Body(9f);
+
+            var head = Brand.Header("Caja de Herramientas", "Soporte técnico · GigaTech", Sc);
+            // categorias en una columna a la izquierda; la activa se ilumina y a la derecha salen sus herramientas
+            var content = new Panel { Dock = DockStyle.Fill, BackColor = Brand.Panel, Padding = new Padding(Sc(4)) };
+            var side = new FlowLayoutPanel { Dock = DockStyle.Left, Width = Sc(190), FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(Sc(10), Sc(12), Sc(6), Sc(8)) };
+            var panels = new Dictionary<string, FlowLayoutPanel>(); var cats = new Dictionary<string, Label>();
+            string current = null;
+            Color idle = Brand.Bg, hover = Color.FromArgb(226, 240, 226);
+            Action<string> show = delegate (string tn)
+            {
+                current = tn;
+                foreach (var kv in cats) { bool on = kv.Key == tn; kv.Value.BackColor = on ? Brand.Primary : idle; kv.Value.ForeColor = on ? Color.White : Brand.Dark; }
+                content.Controls.Clear(); content.Controls.Add(panels[tn]);
+            };
+            foreach (string tn in Catalog.Tabs)
+            {
+                var fl = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(Sc(10)), AutoScroll = true, BackColor = Brand.Panel };
+                foreach (var t in Catalog.All.Where(x => x.Tab == tn)) fl.Controls.Add(Tile(t));
+                panels[tn] = fl;
+                string name = tn;
+                var b = new Label { Text = tn, AutoSize = false, Size = new Size(Sc(172), Sc(40)), Margin = new Padding(0, Sc(2), 0, Sc(2)), Font = Brand.Sub(10.5f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Sc(14), 0, 0, 0), BackColor = idle, ForeColor = Brand.Dark, Cursor = Cursors.Hand };
+                b.Click += delegate { show(name); };
+                b.MouseEnter += delegate { if (current != name) b.BackColor = hover; };
+                b.MouseLeave += delegate { if (current != name) b.BackColor = idle; };
+                cats[tn] = b; side.Controls.Add(b);
+            }
+            show(Catalog.Tabs[0]);
+
+            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
+            bMenu = new Button { Size = new Size(Sc(260), Sc(30)), Location = new Point(Sc(12), Sc(9)) }; Brand.StyleButton(bMenu, false);
+            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(284), Sc(16)) };
+            bar.Controls.Add(bMenu); bar.Controls.Add(st);
+            var bInst = new Button { Size = new Size(Sc(190), Sc(30)), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            bInst.Location = new Point(Sc(820) - bInst.Width - Sc(12), Sc(9)); Brand.StyleButton(bInst, false);
+            bInst.Text = Installer.RunningInstalled ? "Desinstalar de este equipo" : (Installer.IsInstalled ? "Actualizar instalación" : "Instalar en este equipo");
+            bInst.Click += delegate
+            {
+                bool close = Installer.RunningInstalled ? Installer.DoUninstall(this) : Installer.DoInstall(this);
+                if (close) Close();
+            };
+            bar.Controls.Add(bInst);
+            bMenu.Click += delegate { Toggle(); };
+            Controls.Add(content); Controls.Add(side); Controls.Add(bar); Controls.Add(head);
+            RefreshMenuButton();
+        }
+
+        Control Tile(Tool t)
+        {
+            var p = new Panel { Size = new Size(Sc(236), Sc(104)), Margin = new Padding(Sc(6)), BackColor = Color.FromArgb(246, 248, 246), Cursor = Cursors.Hand };
+            bool ok = t.Available;
+            // el nombre puede ocupar 2 lineas (no se corta); la descripcion va debajo
+            var ic = new Label { Text = Glyph(t.Id), Font = new Font("Segoe MDL2 Assets", 20f, GraphicsUnit.Point), ForeColor = ok ? Brand.Green : Color.Silver, AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Location = new Point(Sc(10), Sc(8)), Size = new Size(Sc(40), Sc(40)) };
+            var n = new Label { Text = t.Name, Font = Brand.Sub(10.5f), ForeColor = ok ? Brand.Dark : Brand.Muted, AutoSize = false, Location = new Point(Sc(54), Sc(8)), Size = new Size(Sc(174), Sc(40)), TextAlign = ContentAlignment.MiddleLeft };
+            var d = new Label { Text = ok ? t.Desc : "No encontrado (" + t.Exe + ")", Font = Brand.Body(8f), ForeColor = Brand.Muted, AutoSize = false, Location = new Point(Sc(12), Sc(52)), Size = new Size(Sc(216), Sc(46)) };
+            var bar = new Panel { Dock = DockStyle.Left, Width = Sc(4), BackColor = ok ? Brand.Green : Color.Silver };
+            p.Controls.Add(ic); p.Controls.Add(n); p.Controls.Add(d); p.Controls.Add(bar);
+            EventHandler go = delegate { Catalog.Open(t, false); };
+            foreach (Control c in new Control[] { p, ic, n, d }) { c.Click += go; c.Cursor = Cursors.Hand; }
+            Action<bool> hov = delegate (bool on) { p.BackColor = on ? Color.FromArgb(226, 240, 226) : Color.FromArgb(246, 248, 246); };
+            foreach (Control c in new Control[] { p, ic, n, d }) { c.MouseEnter += delegate { hov(true); }; c.MouseLeave += delegate { hov(false); }; }
+            return p;
+        }
+
+        // Iconos de las tarjetas: glifos de la fuente Segoe MDL2 Assets (incluida en Windows 10/11, no pesa en el .exe)
+        static string Glyph(string id)
+        {
+            string c;
+            switch (id)
+            {
+                case "hw": c = ""; break;        case "report": c = ""; break;     case "licenses": c = ""; break;
+                case "win11": c = ""; break;     case "diag": c = ""; break;
+                case "search": c = ""; break;    case "space": c = ""; break;     case "diskhealth": c = ""; break;
+                case "backup": c = ""; break;
+                case "office": c = ""; break;    case "uninstall": c = ""; break;  case "startup": c = ""; break;
+                case "cleaner": c = ""; break;   case "printfix": c = ""; break;   case "winrepair": c = ""; break;
+                case "wupdate": c = ""; break;   case "postformat": c = ""; break; case "printers": c = ""; break;
+                case "autodesk": c = ""; break;
+                case "lan": c = ""; break;       case "dns": c = ""; break;        case "wifi": c = ""; break;
+                case "netfix": c = ""; break;    case "mac": c = ""; break;
+                case "tweaks": c = ""; break;    case "nosleep": c = ""; break;
+                case "quick": c = ""; break;     case "notes": c = ""; break;
+                default: c = ""; break;
+            }
+            switch (id)     // herramientas nuevas (los glifos se escriben con \u para no depender de la codificación)
+            {
+                case "identity": c = ""; break;
+                case "bsod": c = ""; break;       case "drivers": c = ""; break;      case "restore": c = ""; break;
+                case "explorer": c = ""; break;   case "bloat": c = ""; break;        case "security": c = ""; break;
+                case "store": c = ""; break;      case "accounts": c = ""; break;        case "cpulimit": c = ""; break;   case "hosts": c = ""; break;        case "ctxmenu": c = ""; break;
+            }
+            return c;
+        }
+
+        void RefreshMenuButton()
+        {
+            bMenu.Text = ShellMenu.Enabled() ? "Quitar herramientas del clic derecho" : "Poner herramientas en el clic derecho";
+        }
+        void Toggle()
+        {
+            try
+            {
+                if (ShellMenu.Enabled()) { ShellMenu.Disable(); st.Text = "Menú quitado"; }
+                else { ShellMenu.Enable(); st.Text = "Listo: clic derecho en el Escritorio, submenú GigaTech"; }
+            }
+            catch (Exception ex) { st.Text = "Error: " + ex.Message; }
+            RefreshMenuButton();
+        }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            if (args.Length >= 2 && args[0] == "--run")
+            {
+                var t = Catalog.Find(args[1]);
+                if (t != null) { Catalog.Open(t, t.Make != null); return; }
+            }
+            if (args.Length >= 1 && args[0] == "--popup") { ToolPopup.Show(); return; }                  // menú propio con todas las herramientas
+            if (args.Length >= 2 && args[0] == "--ctx") { CtxActions.Handle(args); return; }          // acciones del menú de clic derecho
+            if (args.Length >= 1 && args[0] == "--menu-on") { try { ShellMenu.Enable(); } catch { } return; }
+            if (args.Length >= 1 && args[0] == "--menu-off") { try { ShellMenu.Disable(); } catch { } return; }
+            if (args.Length >= 1 && args[0] == "--uninstall") { Installer.DoUninstall(null); return; }
+            if (!Installer.RunningInstalled && !(args.Length >= 1 && args[0] == "--portable"))
+            {
+                using (var d = new InstallPromptForm())
+                {
+                    d.ShowDialog();
+                    if (d.Result == InstallPromptForm.Choice.Install && Installer.DoInstall(null)) return;
+                    if (d.Result == InstallPromptForm.Choice.Uninstall && Installer.DoUninstall(null)) return;
+                }
+            }
+            Application.Run(new Launcher());
+        }
+    }
+}
+
+
