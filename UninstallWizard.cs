@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -31,6 +31,7 @@ namespace CajaGigaTech
         public string Why;           // por qué se propone
         public bool Sure;            // alta confianza: va marcado por defecto
         public long Size;
+        public string Owner = "";    // programa al que pertenece el resto (se enseña cuando se limpian varios a la vez)
         public string Show { get { return Kind == LeftKind.RegValue ? Path + "  →  " + ValueName : Path; } }
     }
 
@@ -164,7 +165,26 @@ namespace CajaGigaTech
                 }
                 catch { }
             }
+            foreach (var l in res) l.Owner = p.Name;
+            return Sorted(res);
+        }
+
+        static List<Leftover> Sorted(IEnumerable<Leftover> res)
+        {
             return res.OrderBy(l => l.Kind == LeftKind.Dir || l.Kind == LeftKind.File ? 0 : l.Kind == LeftKind.Service ? 2 : 1).ThenBy(l => l.Path, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        // Junta los restos de varios programas en una sola lista: lo repetido se une (con todos sus dueños) y se quita lo que ya cae dentro de otra carpeta o clave
+        public static List<Leftover> Merge(IEnumerable<Leftover> all)
+        {
+            var map = new Dictionary<string, Leftover>(StringComparer.OrdinalIgnoreCase);
+            foreach (var l in all)
+            {
+                string key = l.Kind + "|" + l.Path + "|" + l.ValueName; Leftover o;
+                if (!map.TryGetValue(key, out o)) map[key] = l;
+                else { if (o.Owner.IndexOf(l.Owner, StringComparison.OrdinalIgnoreCase) < 0) o.Owner += ", " + l.Owner; o.Sure = o.Sure || l.Sure; }
+            }
+            var res = map.Values.ToList(); Prune(res); return Sorted(res);
         }
 
         static IEnumerable<string> SafeDirs(string root)
@@ -463,7 +483,7 @@ namespace CajaGigaTech
             top.Controls.Add(new Label { Text = "Mostrar", AutoSize = true, ForeColor = Brand.Muted, Location = new Point(Sc(346), Sc(14)) });
             cCat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(404), Sc(10)), Width = Sc(300) };
             cCat.Items.AddRange(new object[] { "Programas instalados", "Instalados en los últimos 30 días", "Actualizaciones, componentes y ocultos" }); cCat.SelectedIndex = 0; top.Controls.Add(cCat);
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false };
+            lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false, MultiSelect = true };       // Ctrl / Mayús = varios programas a la vez
             lv.Columns.Add("Programa", Sc(380)); lv.Columns.Add("Versión", Sc(110)); lv.Columns.Add("Editor", Sc(200)); lv.Columns.Add("Instalado", Sc(90)); lv.Columns.Add("Tamaño", Sc(90));
             var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), 0, Sc(12), Sc(4)) }; host.Controls.Add(lv);
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
@@ -519,67 +539,104 @@ namespace CajaGigaTech
                 if (cat == 0 && p.Installed.HasValue && p.Installed.Value >= limit) it.BackColor = Color.FromArgb(232, 244, 232);       // recién instalados, resaltados
                 lv.Items.Add(it);
             }
-            lv.EndUpdate(); st.Text = lv.Items.Count + " programas";
+            lv.EndUpdate(); st.Text = lv.Items.Count + " programas  ·  Ctrl o Mayús para elegir varios";
         }
 
-        ProgInfo Selected() { if (lv.SelectedItems.Count == 0) { st.Text = "Selecciona un programa de la lista."; return null; } return (ProgInfo)lv.SelectedItems[0].Tag; }
+        List<ProgInfo> SelectedProgs()
+        {
+            var l = lv.SelectedItems.Cast<ListViewItem>().Select(i => (ProgInfo)i.Tag).ToList();
+            if (l.Count == 0) st.Text = "Selecciona uno o más programas de la lista (Ctrl o Mayús para elegir varios).";
+            return l;
+        }
+
+        static string Names(List<ProgInfo> l) { return string.Join("\n", l.Take(12).Select(p => "  • " + p.Name).ToArray()) + (l.Count > 12 ? "\n  … y " + (l.Count - 12) + " más" : ""); }
 
         void Uninstall(bool quiet)
         {
-            if (busy) return; var p = Selected(); if (p == null) return;
-            if (string.IsNullOrEmpty(p.Uninstall)) { MessageBox.Show(this, "«" + p.Name + "» no tiene desinstalador.\n\nSi quieres limpiarlo igualmente, usa «Forzar borrado».", "Desinstalar"); return; }
-            string cmd = ProgCore.Command(p, quiet);
-            if (cmd == null) { MessageBox.Show(this, "Este programa no tiene desinstalación silenciosa conocida. Usa «Desinstalar».", "Silenciosa"); return; }
-            if (MessageBox.Show(this, "¿Desinstalar «" + p.Name + "»?\n\nPrimero se ejecuta su desinstalador. Después se buscan los restos que deje (carpetas, accesos directos, registro) y tú eliges qué borrar.", "Desinstalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            Wizard(p, cmd, quiet);
+            if (busy) return; var sel = SelectedProgs(); if (sel.Count == 0) return;
+            if (sel.Count == 1)
+            {
+                var p = sel[0];
+                if (string.IsNullOrEmpty(p.Uninstall)) { MessageBox.Show(this, "«" + p.Name + "» no tiene desinstalador.\n\nSi quieres limpiarlo igualmente, usa «Forzar borrado».", "Desinstalar"); return; }
+                if (quiet && ProgCore.Command(p, true) == null) { MessageBox.Show(this, "Este programa no tiene desinstalación silenciosa conocida. Usa «Desinstalar».", "Silenciosa"); return; }
+                if (MessageBox.Show(this, "¿Desinstalar «" + p.Name + "»?\n\nPrimero se ejecuta su desinstalador. Después se buscan los restos que deje (carpetas, accesos directos, registro) y tú eliges qué borrar.", "Desinstalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                Wizard(sel, quiet, false); return;
+            }
+            // varios a la vez
+            var ok = sel.Where(p => !string.IsNullOrEmpty(p.Uninstall)).ToList(); int sin = sel.Count - ok.Count;
+            if (ok.Count == 0) { MessageBox.Show(this, "Ninguno de los programas elegidos tiene desinstalador. Usa «Forzar borrado».", "Desinstalar"); return; }
+            string msg = "Se desinstalarán " + ok.Count + " programas, uno tras otro:\n\n" + Names(ok) + (sin > 0 ? "\n\nSe omiten " + sin + " sin desinstalador (para esos usa «Forzar borrado»)." : "") + "\n\n" +
+                (quiet ? "Se usa la desinstalación silenciosa cuando el programa la tiene; los demás mostrarán su ventana." : "Cada desinstalador mostrará su ventana: ve contestándolas una a una.") +
+                "\n\nAl terminar verás UNA sola lista con los restos de todos, con los seguros ya marcados. Los que se cancelen o fallen se saltan. ¿Continuar?";
+            if (MessageBox.Show(this, msg, "Desinstalar varios programas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            Wizard(ok, quiet, false);
         }
 
         void Force()
         {
-            if (busy) return; var p = Selected(); if (p == null) return;
-            if (MessageBox.Show(this, "Forzar el borrado de «" + p.Name + "» NO ejecuta su desinstalador: solo busca lo que pertenece al programa (carpetas, accesos directos, registro) y te lo muestra para borrarlo.\n\nÚsalo solo con programas rotos, que no se desinstalan o que ya se borraron a mano.\n\n¿Continuar?", "Forzar borrado", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            Wizard(p, null, false);
+            if (busy) return; var sel = SelectedProgs(); if (sel.Count == 0) return;
+            string que = sel.Count == 1 ? "«" + sel[0].Name + "»" : sel.Count + " programas:\n\n" + Names(sel) + "\n";
+            if (MessageBox.Show(this, "Forzar el borrado de " + que + " NO ejecuta " + (sel.Count == 1 ? "su desinstalador" : "sus desinstaladores") + ": solo busca lo que pertenece " + (sel.Count == 1 ? "al programa" : "a esos programas") + " (carpetas, accesos directos, registro) y te lo muestra para borrarlo.\n\nÚsalo solo con programas rotos, que no se desinstalan o que ya se borraron a mano.\n\n¿Continuar?", "Forzar borrado", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            Wizard(sel, false, true);
         }
 
         void RemoveEntry()
         {
-            if (busy) return; var p = Selected(); if (p == null) return;
-            if (MessageBox.Show(this, "Se quitará «" + p.Name + "» de esta lista (de Programas y características).\n\nNO se borra ningún archivo del programa. Úsalo solo con entradas rotas. Se guarda una copia de la clave para deshacerlo. ¿Continuar?", "Quitar de la lista", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            string bk; LeftoverRemover.Run(new List<Leftover> { new Leftover { Kind = LeftKind.RegKey, Path = p.RegPath } }, p.Name, delegate (string s) { }, out bk);
-            st.Text = "Entrada quitada" + (bk != null ? " (copia en " + bk + ")" : ""); Load();
+            if (busy) return; var sel = SelectedProgs(); if (sel.Count == 0) return;
+            string que = sel.Count == 1 ? "«" + sel[0].Name + "»" : sel.Count + " programas:\n\n" + Names(sel) + "\n";
+            if (MessageBox.Show(this, "Se quitará " + que + " de esta lista (de Programas y características).\n\nNO se borra ningún archivo del programa. Úsalo solo con entradas rotas. Se guarda una copia de las claves para deshacerlo. ¿Continuar?", "Quitar de la lista", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            string bk; LeftoverRemover.Run(sel.Select(p => new Leftover { Kind = LeftKind.RegKey, Path = p.RegPath }).ToList(), sel.Count == 1 ? sel[0].Name : sel.Count + " programas", delegate (string s) { }, out bk);
+            st.Text = (sel.Count == 1 ? "Entrada quitada" : sel.Count + " entradas quitadas") + (bk != null ? " (copia en " + bk + ")" : ""); Load();
         }
 
-        // Desinstalador (si lo hay) → buscar restos → revisar y borrar
-        void Wizard(ProgInfo p, string cmd, bool quiet)
+        // Para cada programa: desinstalador (si no es «forzar») → buscar restos. Al final, UNA sola lista de restos para revisar y borrar.
+        // En una sola desinstalación, si el programa sigue en la lista al terminar (¿se canceló?) se pregunta; en masa simplemente se salta
+        // ese programa y se avisa al final, para no proponer borrar algo cuya desinstalación el usuario canceló.
+        void Wizard(List<ProgInfo> progs, bool quiet, bool force)
         {
-            SetBusy(true); st.Text = cmd != null ? "Desinstalando " + p.Name + "…" : "Buscando…";
+            SetBusy(true); bool batch = progs.Count > 1;
             var th = Brand.Work(this, delegate ()
             {
-                List<Leftover> items = null; bool go = true;
+                var found = new List<Leftover>(); var skipped = new List<string>(); bool skipAll = false; int n = 0;
                 try
                 {
-                    LeftoverScanner.Prepare(p);                                                     // se anota la carpeta de instalación mientras todo existe
-                    if (cmd != null)
+                    foreach (var p in progs)
                     {
-                        try { var ps = Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"") { UseShellExecute = false, CreateNoWindow = quiet }); ps.WaitForExit(30 * 60 * 1000); } catch { }
-                        // algunos desinstaladores se relanzan y terminan antes de acabar: se espera a que su entrada desaparezca
-                        for (int i = 0; i < 30; i++) { using (var k = LeftoverScanner.OpenKey(p.RegPath, false)) if (k == null) break; Thread.Sleep(1000); }
-                        bool stillThere; using (var k = LeftoverScanner.OpenKey(p.RegPath, false)) stillThere = k != null;
-                        string q = stillThere
-                            ? "El desinstalador terminó pero «" + p.Name + "» sigue en la lista. Puede que lo hayas cancelado o que falle.\n\n¿Buscar restos de todas formas? (se propondría borrar también su carpeta)"
-                            : "«" + p.Name + "» se desinstaló.\n\n¿Buscar ahora los restos que haya dejado en el equipo?";
-                        go = (bool)Invoke(new Func<bool>(delegate { return MessageBox.Show(this, q, "Buscar restos", MessageBoxButtons.YesNo, stillThere ? MessageBoxIcon.Warning : MessageBoxIcon.Question, stillThere ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) == DialogResult.Yes; }));
+                        n++; string tag = batch ? " (" + n + " de " + progs.Count + ")" : "";
+                        LeftoverScanner.Prepare(p);                                                 // se anota la carpeta de instalación mientras todo existe
+                        if (!force)
+                        {
+                            string silent = quiet ? ProgCore.Command(p, true) : null; string cmd = silent ?? ProgCore.Command(p, false);
+                            if (cmd == null) { skipped.Add(p.Name + " (sin desinstalador)"); continue; }
+                            UI(delegate { st.Text = "Desinstalando " + p.Name + tag + "…"; });
+                            try { var ps = Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"") { UseShellExecute = false, CreateNoWindow = silent != null }); ps.WaitForExit(30 * 60 * 1000); } catch { }
+                            // algunos desinstaladores se relanzan y terminan antes de acabar: se espera a que su entrada desaparezca
+                            for (int i = 0; i < 30; i++) { using (var k = LeftoverScanner.OpenKey(p.RegPath, false)) if (k == null) break; Thread.Sleep(1000); }
+                            bool stillThere; using (var k = LeftoverScanner.OpenKey(p.RegPath, false)) stillThere = k != null;
+                            if (batch) { if (stillThere) { skipped.Add(p.Name + " (sigue instalado: se canceló o falló)"); continue; } }
+                            else
+                            {
+                                string q = stillThere
+                                    ? "El desinstalador terminó pero «" + p.Name + "» sigue en la lista. Puede que lo hayas cancelado o que falle.\n\n¿Buscar restos de todas formas? (se propondría borrar también su carpeta)"
+                                    : "«" + p.Name + "» se desinstaló.\n\n¿Buscar ahora los restos que haya dejado en el equipo?";
+                                bool go = (bool)Invoke(new Func<bool>(delegate { return MessageBox.Show(this, q, "Buscar restos", MessageBoxButtons.YesNo, stillThere ? MessageBoxIcon.Warning : MessageBoxIcon.Question, stillThere ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) == DialogResult.Yes; }));
+                                if (!go) { skipAll = true; continue; }
+                            }
+                        }
+                        UI(delegate { st.Text = "Buscando restos de " + p.Name + tag + "…"; });
+                        found.AddRange(LeftoverScanner.Scan(p, null));
                     }
-                    if (go) items = LeftoverScanner.Scan(p, delegate (string s) { UI(delegate { st.Text = s; }); });
                 }
                 catch (Exception ex) { UI(delegate { MessageBox.Show(this, "Error: " + ex.Message, "Desinstalar"); }); }
                 UI(delegate
                 {
                     SetBusy(false);
-                    if (items != null)
+                    if (skipped.Count > 0) MessageBox.Show(this, "No se buscaron restos de estos programas:\n\n" + string.Join("\n", skipped.Take(15).Select(s => "  • " + s).ToArray()), "Programas omitidos", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (!skipAll)
                     {
-                        if (items.Count == 0) MessageBox.Show(this, "No se encontraron restos de «" + p.Name + "».", "Buscar restos", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        else using (var dlg = new LeftoversDialog(p, items)) dlg.ShowDialog(this);
+                        var items = batch ? LeftoverScanner.Merge(found) : found;
+                        if (items.Count == 0) { if (skipped.Count < progs.Count) MessageBox.Show(this, batch ? "No se encontraron restos de los programas procesados." : "No se encontraron restos de «" + progs[0].Name + "».", "Buscar restos", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+                        else using (var dlg = new LeftoversDialog(batch ? progs.Count + " programas" : progs[0].Name, items, batch)) dlg.ShowDialog(this);
                     }
                     Load();
                 });
@@ -591,20 +648,22 @@ namespace CajaGigaTech
     // ---------------------------------------------------- ventana de revision de restos
     class LeftoversDialog : ToolBase
     {
-        ListView lv; Label info; RichTextBox log; Button bSure, bAll, bNone, bDel, bClose; ProgInfo prog; bool busy; bool updating;
+        ListView lv; Label info; RichTextBox log; Button bSure, bAll, bNone, bDel, bClose; string label; bool busy; bool updating, multi;
         public bool Removed;
 
-        public LeftoversDialog(ProgInfo p, List<Leftover> items) : base("Restos de " + p.Name, "Revisa lo que dejó el programa y borra solo lo que quieras", 980, 640)
+        // label = nombre del programa, o «N programas» cuando es una limpieza en masa (entonces se añade la columna «Programa»)
+        public LeftoversDialog(string label, List<Leftover> items, bool multi) : base("Restos de " + label, multi ? "Revisa lo que dejaron los programas y borra solo lo que quieras" : "Revisa lo que dejó el programa y borra solo lo que quieras", 1060, 660)
         {
-            prog = p;
+            this.label = label; this.multi = multi;
             info = new Label { Dock = DockStyle.Top, Height = Sc(48), Padding = new Padding(Sc(14), Sc(6), Sc(14), 0), ForeColor = Brand.Dark };
             lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, CheckBoxes = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false, ShowGroups = true };
-            lv.Columns.Add("Elemento", Sc(520)); lv.Columns.Add("Por qué", Sc(250)); lv.Columns.Add("Tamaño", Sc(80)); lv.Columns.Add("Confianza", Sc(80));
+            lv.Columns.Add("Elemento", Sc(multi ? 430 : 520)); lv.Columns.Add("Por qué", Sc(multi ? 220 : 250)); lv.Columns.Add("Tamaño", Sc(80)); lv.Columns.Add("Confianza", Sc(80)); if (multi) lv.Columns.Add("Programa", Sc(190));
             var gF = new ListViewGroup("Archivos y carpetas"); var gR = new ListViewGroup("Registro de Windows"); var gS = new ListViewGroup("Servicios");
             lv.Groups.AddRange(new[] { gF, gR, gS });
             foreach (var l in items)
             {
-                var it = new ListViewItem(new[] { l.Show, l.Why, l.Size > 0 ? Sys.Fmt(l.Size) : "", l.Sure ? "Segura" : "Revisar" }) { Tag = l, Checked = l.Sure };
+                var cols = new List<string> { l.Show, l.Why, l.Size > 0 ? Sys.Fmt(l.Size) : "", l.Sure ? "Segura" : "Revisar" }; if (multi) cols.Add(l.Owner);
+                var it = new ListViewItem(cols.ToArray()) { Tag = l, Checked = l.Sure };
                 it.Group = l.Kind == LeftKind.Dir || l.Kind == LeftKind.File ? gF : l.Kind == LeftKind.Service ? gS : gR;
                 if (!l.Sure) it.ForeColor = Color.FromArgb(150, 90, 0);
                 lv.Items.Add(it);
@@ -649,7 +708,7 @@ namespace CajaGigaTech
             if (busy) return;
             var chosen = lv.CheckedItems.Cast<ListViewItem>().Select(i => (Leftover)i.Tag).ToList(); if (chosen.Count == 0) return;
             int dud = chosen.Count(l => !l.Sure);
-            string msg = "Se borrarán " + chosen.Count + " elementos de " + prog.Name + ". Esto no va a la Papelera." + (dud > 0 ? "\n\n⚠ " + dud + " de ellos son de confianza «Revisar»." : "") + "\n\nDe las claves de registro se guarda una copia para poder deshacer. ¿Continuar?";
+            string msg = "Se borrarán " + chosen.Count + " elementos de " + label + ". Esto no va a la Papelera." + (dud > 0 ? "\n\n⚠ " + dud + " de ellos son de confianza «Revisar»." : "") + "\n\nDe las claves de registro se guarda una copia para poder deshacer. ¿Continuar?";
             if (MessageBox.Show(this, msg, "Eliminar restos", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             // procesos que usan esas carpetas: se cierran antes (un archivo en uso no se puede borrar)
             var run = LeftoverScanner.RunningFrom(chosen.Where(l => l.Kind == LeftKind.Dir).Select(l => l.Path));
@@ -664,7 +723,7 @@ namespace CajaGigaTech
             var th = Brand.Work(this, delegate ()
             {
                 bool reboot = false; string bk = null;
-                try { reboot = LeftoverRemover.Run(chosen, prog.Name, L, out bk); } catch (Exception ex) { L("ERROR: " + ex.Message); }
+                try { reboot = LeftoverRemover.Run(chosen, label, L, out bk); } catch (Exception ex) { L("ERROR: " + ex.Message); }
                 try { File.WriteAllText(Path.Combine(bk ?? Path.GetTempPath(), "RegistroDeBorrado_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt"), log.Text, Encoding.UTF8); } catch { }
                 UI(delegate
                 {

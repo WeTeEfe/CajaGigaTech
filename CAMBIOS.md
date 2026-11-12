@@ -2,6 +2,10 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.1.1
+- Desinstalar programas: ahora se pueden elegir varios con Ctrl o Mayús y usar «Desinstalar», «Silenciosa», «Forzar borrado» o «Quitar de la lista» sobre todos a la vez.
+- En masa: se desinstalan uno tras otro (en silencio si el programa lo permite) y al final sale UNA sola lista de restos con una columna «Programa», con los restos «Seguros» ya marcados por defecto. Los programas que se cancelen, fallen o no tengan desinstalador se saltan y se avisan al final (no se propone borrar algo cuya desinstalación se canceló).
+- Lo repetido entre programas se une en una sola fila y lo que cae dentro de otra carpeta o clave no se duplica.
 ## 1.1.0
 - Desinstalar programas, rehecho con un asistente de limpieza: ejecuta el desinstalador del programa y después busca lo que dejó (carpeta de instalación, carpetas de ProgramData/AppData/Menú Inicio, accesos directos, claves de registro, arranque automático, App Paths y servicios) para que elijas qué borrar.
 - Solo se marcan por defecto los restos «Seguros» (dentro de la carpeta de instalación o con el nombre exacto del programa); los dudosos salen desmarcados como «Revisar». Nunca se tocan carpetas de Windows ni de Microsoft, y la carpeta del editor solo se borra si queda vacía.
