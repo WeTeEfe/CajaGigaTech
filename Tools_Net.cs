@@ -58,22 +58,38 @@ namespace CajaGigaTech
     {
         [DllImport("iphlpapi.dll", ExactSpelling = true)] static extern int SendARP(int dest, int src, byte[] mac, ref int len);
 
-        ListView lv; TextBox tBase; NumericUpDown nFrom, nTo; CheckBox cPorts; Button bGo, bCopy, bCsv; Label st;
-        volatile bool cancel, running; string myIp = "", gw = "";
+        ListView lv; TextBox tBase; NumericUpDown nFrom, nTo; CheckBox cPorts; Button bGo, bCopy, bCsv, bRefresh; Label st; ComboBox cNet; Panel top; Control[] manual;
+        volatile bool cancel, running; HashSet<string> myIps = new HashSet<string>(), gws = new HashSet<string>();
+
+        // Rango a escanear ofrecido al técnico, calculado de la IP y la máscara reales de un adaptador
+        class NetOpt
+        {
+            public string Text; public uint From, To; public bool Custom;
+            public override string ToString() { return Text; }
+        }
         static readonly int[] Ports = { 21, 22, 23, 80, 135, 139, 443, 445, 515, 631, 3389, 5900, 8080, 9100 };
 
         public LanScanForm() : base("Escáner de LAN", "Equipos de la red local: IP, nombre, MAC y puertos", 860, 560)
         {
-            var top = new Panel { Dock = DockStyle.Top, Height = Sc(46) };
-            var l1 = new Label { Text = "Red", AutoSize = true, ForeColor = Brand.Muted, Location = new Point(Sc(12), Sc(14)) };
-            tBase = new TextBox { Location = new Point(Sc(44), Sc(10)), Width = Sc(120) };
-            var l2 = new Label { Text = ".", AutoSize = true, Location = new Point(Sc(166), Sc(14)) };
-            nFrom = new NumericUpDown { Minimum = 1, Maximum = 254, Value = 1, Location = new Point(Sc(176), Sc(10)), Width = Sc(56) };
-            var l3 = new Label { Text = "a", AutoSize = true, Location = new Point(Sc(238), Sc(14)) };
-            nTo = new NumericUpDown { Minimum = 1, Maximum = 254, Value = 254, Location = new Point(Sc(254), Sc(10)), Width = Sc(56) };
-            cPorts = new CheckBox { Text = "Probar puertos comunes", AutoSize = true, Checked = true, Location = new Point(Sc(330), Sc(12)) };
-            bGo = Btn("Escanear", true, 100); bGo.Location = new Point(Sc(520), Sc(8));
-            top.Controls.AddRange(new Control[] { l1, tBase, l2, nFrom, l3, nTo, cPorts, bGo });
+            top = new Panel { Dock = DockStyle.Top, Height = Sc(78) };
+            var l1 = new Label { Text = "Red a escanear", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(8)) };
+            cNet = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(12), Sc(24)), Width = Sc(520), DropDownWidth = Sc(640) };
+            bRefresh = Btn("↻", false, 34); bRefresh.Location = new Point(Sc(538), Sc(21)); new ToolTip().SetToolTip(bRefresh, "Volver a leer los adaptadores de red");
+            cPorts = new CheckBox { Text = "Probar puertos comunes", AutoSize = true, Checked = true, Location = new Point(Sc(584), Sc(26)) };
+            bGo = Btn("Escanear", true, 100); bGo.Location = new Point(Sc(740), Sc(21));
+            // Rango a mano: solo aparece al elegir «Personalizado…»
+            var l0 = new Label { Text = "Rango personalizado:", AutoSize = true, ForeColor = Brand.Muted, Location = new Point(Sc(12), Sc(54)) };
+            tBase = new TextBox { Location = new Point(Sc(150), Sc(50)), Width = Sc(120) };
+            var l2 = new Label { Text = ".", AutoSize = true, Location = new Point(Sc(272), Sc(54)) };
+            nFrom = new NumericUpDown { Minimum = 1, Maximum = 254, Value = 1, Location = new Point(Sc(282), Sc(50)), Width = Sc(56) };
+            var l3 = new Label { Text = "a", AutoSize = true, Location = new Point(Sc(344), Sc(54)) };
+            nTo = new NumericUpDown { Minimum = 1, Maximum = 254, Value = 254, Location = new Point(Sc(360), Sc(50)), Width = Sc(56) };
+            var l4 = new Label { Text = "(3 primeros números de la red, ej. 192.168.1)", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(426), Sc(54)) };
+            manual = new Control[] { l0, tBase, l2, nFrom, l3, nTo, l4 }; foreach (var c in manual) c.Visible = false;
+            top.Controls.AddRange(new Control[] { l1, cNet, bRefresh, cPorts, bGo }); top.Controls.AddRange(manual);
+            top.Resize += delegate { bGo.Left = top.ClientSize.Width - Sc(12) - bGo.Width; cPorts.Left = bGo.Left - Sc(12) - cPorts.Width; bRefresh.Left = Math.Min(Sc(538), cPorts.Left - Sc(12) - bRefresh.Width); cNet.Width = Math.Max(Sc(200), bRefresh.Left - Sc(6) - cNet.Left); };
+            cNet.SelectedIndexChanged += delegate { var o = cNet.SelectedItem as NetOpt; bool c = o != null && o.Custom; foreach (var x in manual) x.Visible = c; top.Height = Sc(c ? 78 : 52); };
+            bRefresh.Click += delegate { if (!running) LoadNets(); };
 
             lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false };
             lv.Columns.Add("IP", Sc(120)); lv.Columns.Add("Nombre", Sc(210)); lv.Columns.Add("MAC", Sc(130)); lv.Columns.Add("Puertos abiertos", Sc(230)); lv.Columns.Add("Nota", Sc(110));
@@ -94,7 +110,7 @@ namespace CajaGigaTech
             m.Items.Add("Hacer ping continuo", null, delegate { var i = Sel(); if (i != null) try { Process.Start("cmd.exe", "/k ping -t " + i.Text); } catch { } });
             lv.ContextMenuStrip = m;
 
-            DetectLocal();
+            LoadNets();
             bGo.Click += delegate { if (running) cancel = true; else Scan(); };
             bCopy.Click += delegate { Clipboard.SetText(Plain()); st.Text = "Copiado"; };
             bCsv.Click += delegate
@@ -107,15 +123,58 @@ namespace CajaGigaTech
 
         ListViewItem Sel() { return lv.SelectedItems.Count == 0 ? null : lv.SelectedItems[0]; }
 
-        void DetectLocal()
+        static uint ToU(IPAddress a) { var b = a.GetAddressBytes(); return ((uint)b[0] << 24) | ((uint)b[1] << 16) | ((uint)b[2] << 8) | b[3]; }
+        static string FromU(uint u) { return ((u >> 24) & 255) + "." + ((u >> 16) & 255) + "." + ((u >> 8) & 255) + "." + (u & 255); }
+
+        // Una opción por cada adaptador activo (con su IP y máscara reales) + «Todas las redes» + «Personalizado…».
+        // Los adaptadores con puerta de enlace y no virtuales van primero: normalmente es la red que se quiere escanear.
+        void LoadNets()
         {
-            var ad = NetUtil.ActiveAdapters().OrderByDescending(a => NetUtil.Gateway(a) != "").FirstOrDefault();
-            if (ad != null)
+            var opts = new List<NetOpt>(); myIps.Clear(); gws.Clear();
+            var rows = new List<Tuple<NetOpt, bool>>();
+            foreach (var n in NetUtil.ActiveAdapters())
             {
-                myIp = NetUtil.Ipv4(ad); gw = NetUtil.Gateway(ad);
-                var p = myIp.Split('.'); tBase.Text = p[0] + "." + p[1] + "." + p[2];
+                string gwa = NetUtil.Gateway(n); if (gwa != "") gws.Add(gwa);
+                bool virt = System.Text.RegularExpressions.Regex.IsMatch(n.Name + " " + n.Description, "VMware|VirtualBox|Hyper-V|vEthernet|Virtual|WSL|Npcap|Loopback", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                foreach (var ua in n.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask == null) continue;
+                    uint ip = ToU(ua.Address), mask = ToU(ua.IPv4Mask), net = ip & mask, bc = net | ~mask;
+                    int prefix = 0; for (uint m = mask; m != 0; m <<= 1) prefix++;
+                    myIps.Add(ua.Address.ToString());
+                    string nota = "";
+                    if (prefix < 22) { net = ip & 0xFFFFFF00u; bc = net | 255u; prefix = 24; nota = "  · red grande: se ofrece solo tu /24"; }   // /16 = 65 mil direcciones: demasiado lento
+                    if (bc <= net + 1) continue;                                                                                         // /31 y /32: sin equipos que escanear
+                    uint from = net + 1, to = bc - 1; int hosts = (int)(to - from + 1);
+                    string t = n.Name + "  ·  " + FromU(from) + " a " + FromU(to) + "  (" + FromU(net) + "/" + prefix + ", " + hosts + " direcciones)  ·  tu IP " + ua.Address + (gwa != "" ? "  ·  puerta " + gwa : "") + (virt ? "  · virtual" : "") + (ip >> 16 == 0xA9FE ? "  · sin DHCP (169.254)" : "") + nota;
+                    if (rows.Any(r => r.Item1.From == from && r.Item1.To == to)) continue;
+                    rows.Add(Tuple.Create(new NetOpt { Text = t, From = from, To = to }, gwa != "" && !virt));
+                }
             }
-            else tBase.Text = "192.168.1";
+            opts.AddRange(rows.OrderByDescending(r => r.Item2).Select(r => r.Item1));
+            if (opts.Count > 1) opts.Add(new NetOpt { Text = "Todas las redes de arriba (" + opts.Sum(o => (long)(o.To - o.From + 1)) + " direcciones)", From = 0, To = 0 });
+            opts.Add(new NetOpt { Text = "Personalizado…  (escribir el rango a mano)", Custom = true });
+            cNet.Items.Clear(); foreach (var o in opts) cNet.Items.Add(o);
+            cNet.SelectedIndex = 0;
+            if (tBase.Text == "") tBase.Text = "192.168.1";
+            if (opts.Count == 1) st.Text = "No se detectó ningún adaptador con red activa; escribe el rango a mano.";
+        }
+
+        // Rangos elegidos para escanear (uno por red; «Todas» los junta)
+        List<uint[]> ChosenRanges(out string error)
+        {
+            error = null; var r = new List<uint[]>(); var o = cNet.SelectedItem as NetOpt;
+            if (o == null) { error = "Elige la red a escanear"; return r; }
+            if (o.Custom)
+            {
+                string b = tBase.Text.Trim().TrimEnd('.'); IPAddress ip; int a = (int)nFrom.Value, z = (int)nTo.Value;
+                if (b.Split('.').Length != 3 || !IPAddress.TryParse(b + ".1", out ip)) { error = "Escribe los 3 primeros números de la red (ej. 192.168.1)"; return r; }
+                if (a > z) { int t = a; a = z; z = t; }
+                uint bu = ToU(ip) & 0xFFFFFF00u; r.Add(new[] { bu + (uint)a, bu + (uint)z });
+            }
+            else if (o.From == 0) { foreach (NetOpt x in cNet.Items) if (!x.Custom && x.From != 0) r.Add(new[] { x.From, x.To }); }
+            else r.Add(new[] { o.From, o.To });
+            return r;
         }
 
         string Plain()
@@ -178,22 +237,22 @@ namespace CajaGigaTech
 
         void Scan()
         {
-            string b = tBase.Text.Trim().TrimEnd('.'); int a = (int)nFrom.Value, z = (int)nTo.Value; bool ports = cPorts.Checked;
-            if (b.Split('.').Length != 3) { st.Text = "Escribe los 3 primeros números de la red (ej. 192.168.1)"; return; }
-            if (a > z) { int t = a; a = z; z = t; }
-            lv.Items.Clear(); cancel = false; running = true; bGo.Text = "Detener"; int done = 0, found = 0, total = z - a + 1; st.Text = "Escaneando…";
+            bool ports = cPorts.Checked; string err; var ranges = ChosenRanges(out err);
+            if (err != null || ranges.Count == 0) { st.Text = err ?? "Elige la red a escanear"; return; }
+            var targets = new List<uint>(); foreach (var rg in ranges) for (uint u = rg[0]; u <= rg[1]; u++) targets.Add(u);
+            lv.Items.Clear(); cancel = false; running = true; bGo.Text = "Detener"; int done = 0, found = 0, total = targets.Count; st.Text = "Escaneando " + total + " direcciones…";
             var th = Brand.Work(this, delegate ()
             {
                 try
                 {
-                    Parallel.For(a, z + 1, new ParallelOptions { MaxDegreeOfParallelism = 48 }, delegate (int i, ParallelLoopState state)
+                    Parallel.For(0, total, new ParallelOptions { MaxDegreeOfParallelism = 48 }, delegate (int i, ParallelLoopState state)
                     {
                         if (cancel) { state.Stop(); return; }
-                        string ip = b + "." + i; var r = Probe(ip, ports);
+                        string ip = FromU(targets[i]); var r = Probe(ip, ports);
                         int d = Interlocked.Increment(ref done);
                         if (r != null)
                         {
-                            if (ip == myIp) r[4] = "Este equipo"; else if (ip == gw) r[4] = "Puerta de enlace";
+                            if (myIps.Contains(ip)) r[4] = "Este equipo"; else if (gws.Contains(ip)) r[4] = "Puerta de enlace";
                             Interlocked.Increment(ref found);
                             UI(delegate { var it = new ListViewItem(r); if (r[4] != "") it.BackColor = Color.FromArgb(232, 244, 232); lv.Items.Add(it); });
                         }

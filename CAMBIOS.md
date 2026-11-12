@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.0.5
+- Escáner de LAN: ahora se elige la red de una lista con los rangos de cada adaptador (según su IP y máscara reales, con tu IP y la puerta de enlace), incluye «Todas las redes» y «Personalizado…» para escribir el rango a mano. Marca adaptadores virtuales y redes sin DHCP (169.254). Botón ↻ para releer los adaptadores.
+
 ## 1.0.4
 - Sin Suspensión: la tarjeta, el subtítulo y el panel de estado explican que es para LDPlayer (vigila dnplayer.exe y dnmultiplayerex.exe).
 
