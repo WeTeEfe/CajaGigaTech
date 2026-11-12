@@ -674,9 +674,10 @@ namespace CajaGigaTech
             Action layout = delegate
             {
                 int W = top.ClientSize.Width, pad = Sc(12), gap = Sc(10);
-                bThumbs.Location = new Point(W - pad - bThumbs.Width, Sc(9)); bList.Location = new Point(bThumbs.Left - bList.Width, Sc(9));
-                cThumb.Location = new Point(bList.Left - gap - cThumb.Width, Sc(10));
-                bPrev.Location = new Point(cThumb.Left - gap - bPrev.Width, Sc(9));
+                // orden de derecha a izquierda: [tamaño de miniaturas] pegado a [Miniaturas], luego [Lista] y [Vista previa]
+                cThumb.Location = new Point(W - pad - cThumb.Width, Sc(10));
+                bThumbs.Location = new Point(cThumb.Left - Sc(2) - bThumbs.Width, Sc(9)); bList.Location = new Point(bThumbs.Left - bList.Width, Sc(9));
+                bPrev.Location = new Point(bList.Left - gap - bPrev.Width, Sc(9));
                 q.Location = new Point(pad, Sc(10)); q.Width = Math.Max(Sc(120), bPrev.Left - gap - pad);
                 double avail = W - 2 * pad - 4 * gap, sum = wts.Sum(); int x = pad; var cx = new int[5]; var cw = new int[5];
                 for (int i = 0; i < 5; i++)
