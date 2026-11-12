@@ -2,6 +2,12 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.8.0
+- Kit post-formateo con caché: con internet descarga la última versión de cada programa a `KitCache\<ID>\` (junto a la Caja, portable o instalada) y la instala desde ahí en silencio; sin internet usa la copia de la caché. Si el instalador de la caché falla y hay internet, prueba con `winget install`.
+- Nueva herramienta «Actualizar caché del Kit» (Mantenimiento): muestra qué hay en caché (versión y tamaño) y descarga o actualiza lo marcado. Al instalar la Caja por primera vez ofrece abrirla.
+- Lista del Kit: Brave, Sumatra PDF (en lugar de Adobe Reader), PotPlayer, AIMP, ImageGlass, K-Lite, WebView2; quitados LibreOffice, AnyDesk, Telegram y Firefox. RustDesk, EqualizerAPO y Peace no están en winget y quedaron fuera.
+- Los programas ya instalados se agrupan al final, en gris. Tarjetas en 3 columnas en toda la Caja y lanzador más ancho (3 mosaicos por fila).
+
 ## 1.7.1
 - Limpieza de código sin cambios visibles: se quitó código que ya nadie usaba tras los rediseños (el antiguo dibujador de informes en cuadro de texto, auxiliares de botones laterales, campos y propiedades sin uso).
 
