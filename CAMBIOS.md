@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.0.4
+- Sin Suspensión: la tarjeta, el subtítulo y el panel de estado explican que es para LDPlayer (vigila dnplayer.exe y dnmultiplayerex.exe).
+
 ## 1.0.3
 - Respaldo: corregida la detección de la carpeta Descargas cuando está movida a otro disco (el identificador del registro estaba mal).
 

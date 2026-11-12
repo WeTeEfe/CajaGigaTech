@@ -384,7 +384,7 @@ namespace CajaGigaTech
         Thread holder; ManualResetEvent release;
         bool Manual { get { return holder != null && holder.IsAlive; } }
 
-        public NoSleepForm() : base("Sin Suspensión", "Evita que el equipo se duerma o apague la pantalla", 820, 560, 190)
+        public NoSleepForm() : base("Sin Suspensión", "Pensado para LDPlayer: evita que el equipo se duerma o apague la pantalla mientras esté abierto", 820, 560, 190)
         {
             StateProvider = State;
             AddAction("Mantener despierto ahora", delegate (Action<string> l)
@@ -430,6 +430,8 @@ namespace CajaGigaTech
         List<Item> State()
         {
             var r = new List<Item>();
+            r.Add(new Item("Qué hace", "Para qué sirve", "mantiene el equipo despierto mientras LDPlayer está abierto (si no, Windows suspende y se cortan las instancias)"));
+            r.Add(new Item("Qué hace", "Automático", "«Iniciar vigilante de LDPlayer»: vigila dnplayer.exe y dnmultiplayerex.exe, sin que tengas que hacer nada"));
             r.Add(new Item("Modo manual", "Estado", Manual ? "✔ activo: el equipo no se duerme" : "inactivo"));
             r.Add(new Item("Modo manual", "Dura", "mientras esta ventana esté abierta"));
             bool v = Vigilante().Length > 0, ld = Process.GetProcessesByName("dnplayer").Length + Process.GetProcessesByName("dnmultiplayerex").Length > 0;

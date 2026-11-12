@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.0.3";
+        public const string Version = "1.0.4";
 
         public static void About(IWin32Window owner)
         {
@@ -90,7 +90,7 @@ namespace CajaGigaTech
             // ---- Rendimiento
             new Tool("tweaks", "Rendimiento", "Ajustes rápidos", "Energía, hibernación, núcleos y efectos", delegate { return new TweaksForm(); }),
             new Tool("cpulimit", "Rendimiento", "Límite de CPU", "Mide si un cargador débil limita la velocidad", delegate { return new CpuLimitForm(); }),
-            new Tool("nosleep", "Rendimiento", "Sin Suspensión", "Evita que el equipo se duerma", delegate { return new NoSleepForm(); }, "SinSuspension.exe"),
+            new Tool("nosleep", "Rendimiento", "Sin Suspensión", "Para LDPlayer: evita que el equipo se duerma mientras esté abierto", delegate { return new NoSleepForm(); }, "SinSuspension.exe"),
             // ---- Utilidades
             new Tool("quick", "Utilidades", "Herramientas de Windows", "Accesos rápidos y acciones de un clic", delegate { return new QuickToolsForm(); }),
             new Tool("ctxmenu", "Utilidades", "Menú del clic derecho", "CMD admin, tomar propiedad, hash y más", delegate { return new CtxMenuForm(); }),
