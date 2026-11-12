@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.3.0
+- Salud de disco, con interfaz nueva al estilo de Info de hardware: una tarjeta por disco con sello de estado (Bueno / Atención / Malo / Sin datos), veredicto en lenguaje claro y qué hacer.
+- Mosaicos con lo que importa: temperatura, vida útil restante del SSD (con barra), tiempo encendido (en horas y en días o años), sectores dañados y veces encendido.
+- Barras de espacio libre por unidad (en naranja si pasa del 90 %), resumen arriba («2 discos: 2 bien») y detalles técnicos plegables (serie, firmware, contadores SMART).
+- Lectura en segundo plano (la ventana ya no se congela) y «Copiar informe» en texto. El Informe completo del equipo sigue igual.
 ## 1.2.1
 - Programas de inicio: ahora incluye las tareas programadas que arrancan al iniciar sesión o al encender el equipo (sin las de Windows en \Microsoft\). Se pueden encender, apagar o eliminar igual que los demás. Nuevo botón «Programador de tareas».
 ## 1.2.0
