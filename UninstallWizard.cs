@@ -242,7 +242,7 @@ namespace CajaGigaTech
         }
 
         static object wsh;
-        static string LnkTarget(string f)
+        public static string LnkTarget(string f)
         {
             try
             {

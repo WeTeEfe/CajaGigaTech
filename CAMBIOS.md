@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.2.0
+- Programas de inicio, con interfaz nueva de tarjetas: cada programa muestra su icono, su nombre real, el editor y si es para este usuario o para todos, con un interruptor de encendido/apagado en lugar de casillas.
+- Contadores arriba (se inician con Windows, desactivados, con problemas) que también filtran al hacer clic, y buscador.
+- Avisa en claro de las entradas rotas (el archivo ya no existe) o vacías.
+- Menú «•••» por programa: abrir la ubicación del archivo, ver o copiar el comando completo y eliminar del inicio (con confirmación; el programa no se desinstala).
 ## 1.1.1
 - Desinstalar programas: ahora se pueden elegir varios con Ctrl o Mayús y usar «Desinstalar», «Silenciosa», «Forzar borrado» o «Quitar de la lista» sobre todos a la vez.
 - En masa: se desinstalan uno tras otro (en silencio si el programa lo permite) y al final sale UNA sola lista de restos con una columna «Programa», con los restos «Seguros» ya marcados por defecto. Los programas que se cancelen, fallen o no tengan desinstalador se saltan y se avisan al final (no se propone borrar algo cuya desinstalación se canceló).
