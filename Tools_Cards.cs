@@ -251,7 +251,7 @@ namespace CajaGigaTech
         public PostFormatForm() : base("Kit post-formateo", "Instala programas básicos en lote con winget. Los marcados «Recomendado» son los de un equipo recién formateado", 1180, 760)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "comprobando lo que ya está instalado", "", Brand.Green);
-            list = new CardList(Sc) { MaxColumns = 3 };
+            list = new CardList(Sc) { MaxColumns = 3, MinCardWidth = 280 };
             foreach (var a in Apps) { var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, a.Def); if (a.Def) c.SetBadge("Recomendado", 1); c.CheckedChanged += delegate { Count(); }; }
             log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
             var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
