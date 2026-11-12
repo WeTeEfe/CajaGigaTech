@@ -16,6 +16,7 @@ namespace CajaGigaTech
     {
         public string Name, Command, Source; public RegistryHive Hive; public string ApprovedPath, ValueName;
         public RegistryView View; public string RegPath; public bool IsFolder;        // de dónde sale (para poder eliminarla)
+        public bool IsTask; public string TaskPath = "", When = "";                    // tarea programada que arranca al iniciar sesión / al encender
         // datos para enseñar (los rellena StartupCore.Resolve)
         public string Exe = "", Title = "", Company = ""; public bool Missing, Enabled, Empty;
     }
@@ -46,11 +47,50 @@ namespace CajaGigaTech
             };
             folder(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Carpeta Inicio (usuario)", RegistryHive.CurrentUser);
             folder(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), "Carpeta Inicio (equipo)", RegistryHive.LocalMachine);
+            Tasks(l);
             return l;
         }
 
+        // ---- tareas programadas (Programador de tareas, vía COM): solo las que se disparan al iniciar sesión o al encender.
+        // Las de \Microsoft\ son de Windows y se omiten (tocarlas puede romper el sistema).
+        static dynamic Svc() { dynamic s = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")); s.Connect(); return s; }
+
+        static void Tasks(List<StartupEntry> l)
+        {
+            try { dynamic s = Svc(); Walk(s.GetFolder("\\"), l); } catch { }
+        }
+
+        static void Walk(dynamic folder, List<StartupEntry> l)
+        {
+            string fp = Convert.ToString(folder.Path);
+            if (fp.StartsWith(@"\Microsoft", StringComparison.OrdinalIgnoreCase)) return;
+            try
+            {
+                foreach (dynamic t in folder.GetTasks(1))                // 1 = incluye las ocultas
+                {
+                    try
+                    {
+                        dynamic def = t.Definition; string when = null;
+                        foreach (dynamic tr in def.Triggers) { int ty = (int)tr.Type; if (ty == 9) when = "al iniciar sesión"; else if (ty == 8 && when == null) when = "al encender el equipo"; }
+                        if (when == null) continue;
+                        string cmd = "";
+                        foreach (dynamic a in def.Actions)
+                            if ((int)a.Type == 0) { string p = Convert.ToString(a.Path).Trim().Trim('"'), ar = Convert.ToString(a.Arguments); cmd = "\"" + p + "\"" + (string.IsNullOrEmpty(ar) ? "" : " " + ar); break; }
+                        if (cmd == "") cmd = "(acción interna de Windows, sin ejecutable)";
+                        l.Add(new StartupEntry { Name = Convert.ToString(t.Name), Command = cmd, Source = "Tarea programada (" + when + ")", IsTask = true, TaskPath = Convert.ToString(t.Path), When = when, Hive = RegistryHive.LocalMachine });
+                    }
+                    catch { }
+                }
+                foreach (dynamic sub in folder.GetFolders(0)) Walk(sub, l);
+            }
+            catch { }
+        }
+
+        static dynamic GetTask(string path) { dynamic s = Svc(); return s.GetFolder("\\").GetTask(path); }
+
         public static bool IsEnabled(StartupEntry e)
         {
+            if (e.IsTask) { try { return (bool)GetTask(e.TaskPath).Enabled; } catch { return true; } }
             try
             {
                 using (var b = RegistryKey.OpenBaseKey(e.Hive, RegistryView.Registry64)) using (var k = b.OpenSubKey(e.ApprovedPath))
@@ -64,6 +104,7 @@ namespace CajaGigaTech
 
         public static void SetEnabled(StartupEntry e, bool on)
         {
+            if (e.IsTask) { dynamic t = GetTask(e.TaskPath); t.Enabled = on; return; }
             using (var b = RegistryKey.OpenBaseKey(e.Hive, RegistryView.Registry64)) using (var k = b.CreateSubKey(e.ApprovedPath))
             {
                 var v = new byte[12]; v[0] = (byte)(on ? 0x02 : 0x03);
@@ -75,6 +116,11 @@ namespace CajaGigaTech
         // Quita la entrada del arranque para siempre (el programa sigue instalado). Los accesos de la carpeta Inicio van a la Papelera.
         public static void Delete(StartupEntry e)
         {
+            if (e.IsTask)
+            {
+                int i = e.TaskPath.LastIndexOf('\\'); string parent = i <= 0 ? "\\" : e.TaskPath.Substring(0, i);
+                dynamic s = Svc(); s.GetFolder(parent).DeleteTask(e.TaskPath.Substring(i + 1), 0); return;
+            }
             if (e.IsFolder) Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(e.Command, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
             else using (var b = RegistryKey.OpenBaseKey(e.Hive, e.View)) using (var k = b.OpenSubKey(e.RegPath, true)) if (k != null) k.DeleteValue(e.ValueName, false);
             try { using (var b = RegistryKey.OpenBaseKey(e.Hive, RegistryView.Registry64)) using (var k = b.OpenSubKey(e.ApprovedPath, true)) if (k != null) k.DeleteValue(e.ValueName, false); } catch { }
@@ -187,9 +233,10 @@ namespace CajaGigaTech
             // ---- abajo
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
             var bT = Btn("Administrador de tareas", false, 190); var bF = Btn("Carpeta de inicio", false, 140); var bR = Btn("Actualizar", false, 100);
+            var bS = Btn("Programador de tareas", false, 180); bS.Click += delegate { try { Process.Start("taskschd.msc"); } catch { } };
             st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
-            bar.Controls.AddRange(new Control[] { bT, bF, bR, st });
-            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bT, bF, bR }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } st.Width = Math.Max(Sc(60), x - Sc(12)); };
+            bar.Controls.AddRange(new Control[] { bT, bS, bF, bR, st });
+            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bT, bS, bF, bR }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } st.Width = Math.Max(Sc(60), x - Sc(12)); };
             bar.Resize += delegate { place(); };
             Compose(list, bar, top); place();
             bR.Click += delegate { Load(); };
@@ -236,7 +283,7 @@ namespace CajaGigaTech
             st.Text = (q.Count == all.Count ? all.Count + " programas" : q.Count + " de " + all.Count + " programas") + "  ·  " + Hint;
         }
 
-        static string Where(StartupEntry e) { return (e.Hive == RegistryHive.CurrentUser ? "Solo este usuario" : "Todos los usuarios") + (e.IsFolder ? " · carpeta Inicio" : ""); }
+        static string Where(StartupEntry e) { if (e.IsTask) return "Tarea programada · " + e.When; return (e.Hive == RegistryHive.CurrentUser ? "Solo este usuario" : "Todos los usuarios") + (e.IsFolder ? " · carpeta Inicio" : ""); }
 
         Control Card(StartupEntry e, int w)
         {
@@ -271,7 +318,7 @@ namespace CajaGigaTech
             };
             var m = new ContextMenuStrip();
             m.Items.Add("Abrir la ubicación del archivo", null, delegate { try { if (e.Exe.Length > 0 && (File.Exists(e.Exe) || Directory.Exists(e.Exe))) Process.Start("explorer.exe", "/select,\"" + e.Exe + "\""); else st.Text = "No se encontró el archivo de este programa."; } catch { } });
-            m.Items.Add("Ver el comando completo", null, delegate { MessageBox.Show(this, e.Command + "\n\nOrigen: " + e.Source + (e.IsFolder ? "" : "\nNombre de la entrada: " + e.Name), e.Title, MessageBoxButtons.OK, MessageBoxIcon.Information); });
+            m.Items.Add("Ver el comando completo", null, delegate { MessageBox.Show(this, e.Command + "\n\nOrigen: " + e.Source + (e.IsTask ? "\nTarea: " + e.TaskPath : e.IsFolder ? "" : "\nNombre de la entrada: " + e.Name), e.Title, MessageBoxButtons.OK, MessageBoxIcon.Information); });
             m.Items.Add("Copiar el comando", null, delegate { try { Clipboard.SetText(e.Command); st.Text = "Comando copiado."; } catch { } });
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Eliminar del inicio…", null, delegate

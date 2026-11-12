@@ -2,6 +2,8 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.2.1
+- Programas de inicio: ahora incluye las tareas programadas que arrancan al iniciar sesión o al encender el equipo (sin las de Windows en \Microsoft\). Se pueden encender, apagar o eliminar igual que los demás. Nuevo botón «Programador de tareas».
 ## 1.2.0
 - Programas de inicio, con interfaz nueva de tarjetas: cada programa muestra su icono, su nombre real, el editor y si es para este usuario o para todos, con un interruptor de encendido/apagado en lugar de casillas.
 - Contadores arriba (se inician con Windows, desactivados, con problemas) que también filtran al hacer clic, y buscador.
