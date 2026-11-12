@@ -228,16 +228,21 @@ namespace CajaGigaTech
     {
         class App { public string Name, Id, Hint, Info; public bool Def; public App(string n, string i, bool d, string hint, string info) { Name = n; Id = i; Def = d; Hint = hint; Info = info; } }
         static readonly App[] Apps = {
-            new App("Google Chrome", "Google.Chrome", true, "Google Chrome", "Navegador"), new App("Mozilla Firefox", "Mozilla.Firefox", false, "Mozilla Firefox", "Navegador"),
-            new App("7-Zip", "7zip.7zip", true, "7-Zip", "Abre y crea archivos comprimidos (zip, rar, 7z)"), new App("WinRAR", "RARLab.WinRAR", false, "WinRAR", "Comprimidos (rar, zip)"),
-            new App("VLC media player", "VideoLAN.VLC", true, "VLC media player", "Reproduce casi cualquier video o audio"),
-            new App("Adobe Acrobat Reader", "Adobe.Acrobat.Reader.64-bit", true, "Adobe Acrobat", "Lector de PDF"), new App("LibreOffice", "TheDocumentFoundation.LibreOffice", false, "LibreOffice", "Suite de oficina gratuita"),
+            new App("Google Chrome", "Google.Chrome", true, "Google Chrome", "Navegador"), new App("Brave", "BraveSoftware.BraveBrowser", true, "Brave", "Navegador privado"),
+            new App("7-Zip", "7zip.7zip", true, "7-Zip", "Abre y crea archivos comprimidos (zip, rar, 7z)"), new App("WinRAR", "RARLab.WinRAR", true, "WinRAR", "Comprimidos (rar, zip)"),
+            new App("VLC media player", "VideoLAN.VLC", true, "VLC media player", "Reproduce casi cualquier video o audio"), new App("PotPlayer", "Daum.PotPlayer", false, "PotPlayer", "Reproductor de video potente"),
+            new App("AIMP", "AIMP.AIMP", false, "AIMP", "Reproductor de música versátil"),
+            new App("Sumatra PDF", "SumatraPDF.SumatraPDF", true, "Sumatra PDF", "Lector de PDF ligero"), new App("ImageGlass", "ImageGlass.ImageGlass", false, "ImageGlass", "Visor de imágenes moderno"),
             new App("Notepad++", "Notepad++.Notepad++", false, "Notepad++", "Editor de texto y código"),
-            new App("RustDesk", "RustDesk.RustDesk", false, "RustDesk", "Escritorio remoto"), new App("AnyDesk", "AnyDeskSoftwareGmbH.AnyDesk", false, "AnyDesk", "Escritorio remoto"),
-            new App("Telegram", "Telegram.TelegramDesktop", false, "Telegram", "Mensajería"), new App("Zoom", "Zoom.Zoom", false, "Zoom", "Videollamadas"),
-            new App("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", false, "CrystalDiskInfo", "Estado de los discos"),
-            new App("Java (Runtime)", "Oracle.JavaRuntimeEnvironment", false, "Java", "Necesario para algunos programas antiguos"),
+            new App("RustDesk", "RustDesk.RustDesk", true, "RustDesk", "Escritorio remoto"),
+            new App("Zoom", "Zoom.Zoom", true, "Zoom", "Videollamadas"),
+            new App("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", true, "CrystalDiskInfo", "Estado de los discos"),
+            new App("Java (Runtime)", "Oracle.JavaRuntimeEnvironment", true, "Java", "Necesario para algunos programas antiguos"),
+            new App("K-Lite Codec Pack", "CodecGuide.KLiteCodecPackFull", false, "K-Lite Codec Pack", "Codecs para video y audio"),
+            new App("EqualizerAPO", "MoogBall.EqualizerAPO", false, "EqualizerAPO", "Ecualizador de audio avanzado"),
+            new App("Peace (GUI EqualizerAPO)", "Zaros.Peace", false, "Peace", "Interfaz gráfica para EqualizerAPO"),
             new App(".NET Desktop Runtime 8", "Microsoft.DotNet.DesktopRuntime.8", true, "Desktop Runtime - 8", "Necesario para programas modernos de Windows"),
+            new App("Microsoft Edge Webview2", "Microsoft.EdgeWebView2Runtime", true, "Edge Webview2", "Componente para aplicaciones modernas"),
             new App("Visual C++ 2015-2022 (x64)", "Microsoft.VCRedist.2015+.x64", true, "Visual C++ 2015-2022 Redistributable (x64)", "Librería que piden muchos programas y juegos"),
             new App("Visual C++ 2015-2022 (x86)", "Microsoft.VCRedist.2015+.x86", true, "Visual C++ 2015-2022 Redistributable (x86)", "Librería que piden muchos programas de 32 bits") };
 
@@ -246,7 +251,7 @@ namespace CajaGigaTech
         public PostFormatForm() : base("Kit post-formateo", "Instala programas básicos en lote con winget. Los marcados «Recomendado» son los de un equipo recién formateado", 1180, 760)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "comprobando lo que ya está instalado", "", Brand.Green);
-            list = new CardList(Sc);
+            list = new CardList(Sc) { MaxColumns = 3 };
             foreach (var a in Apps) { var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, a.Def); if (a.Def) c.SetBadge("Recomendado", 1); c.CheckedChanged += delegate { Count(); }; }
             log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
             var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
@@ -269,7 +274,7 @@ namespace CajaGigaTech
             string o = Sys.Out("cmd.exe", "/c where winget", 15000); return o.ToLower().Contains("winget.exe");
         }
 
-        // Marca como «Instalado» lo que ya está en el equipo (por el nombre que registra el programa) y lo deja desmarcado
+        // Detecta qué está instalado y agrupa: disponibles arriba, instalados abajo
         void Detect()
         {
             st.Text = "Comprobando lo que ya está instalado…";
@@ -278,11 +283,37 @@ namespace CajaGigaTech
                 bool w = HasWinget(); var progs = new List<string>(); try { progs = ProgCore.List(true).Select(p => p.Name).ToList(); } catch { }
                 UI(delegate
                 {
-                    foreach (var c in list.Cards)
+                    // Separa instalados de no instalados
+                    var available = new List<App>(); var installed = new List<App>();
+                    foreach (var a in Apps)
                     {
-                        var a = (App)c.Data;
-                        if (progs.Any(p => p.IndexOf(a.Hint, StringComparison.OrdinalIgnoreCase) >= 0)) { c.SetRight("Instalado", 1); c.Checked = false; }
+                        if (progs.Any(p => p.IndexOf(a.Hint, StringComparison.OrdinalIgnoreCase) >= 0)) installed.Add(a);
+                        else available.Add(a);
                     }
+
+                    // Reconstruye la lista: disponibles primero, luego instalados
+                    list.SuspendLayout();
+                    list.Controls.Clear();
+
+                    foreach (var a in available)
+                    {
+                        var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, a.Def);
+                        if (a.Def) c.SetBadge("Recomendado", 1);
+                        c.CheckedChanged += delegate { Count(); };
+                    }
+
+                    if (installed.Count > 0)
+                    {
+                        list.Header("Ya instalado");
+                        foreach (var a in installed)
+                        {
+                            var c = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, false);
+                            c.SetRight("✔ Instalado", 2);
+                            c.Enabled = false;
+                        }
+                    }
+
+                    list.ResumeLayout();
                     st.Text = w ? "winget disponible" : "winget NO está instalado (Windows 10/11 recientes lo traen: instala «Instalador de aplicación» desde Microsoft Store)";
                     Count();
                 });
@@ -301,18 +332,33 @@ namespace CajaGigaTech
         void Go()
         {
             if (busy) return; var sel = list.Checked.Select(c => (App)c.Data).ToList(); if (sel.Count == 0) { st.Text = "Marca al menos un programa."; return; }
-            if (MessageBox.Show(this, "Se instalarán " + sel.Count + " programas (necesita internet):\n\n" + string.Join("\n", sel.Take(14).Select(a => "  • " + a.Name).ToArray()) + "\n\n¿Continuar?", "Instalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (MessageBox.Show(this, "Se instalarán " + sel.Count + " programas:\n\n" + string.Join("\n", sel.Take(14).Select(a => "  • " + a.Name).ToArray()) + "\n\n(usa internet si está disponible, o caché local)", "Instalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true;
             var th = Brand.Work(this, delegate ()
             {
-                if (!HasWinget()) { L("winget no está disponible en este equipo."); UI(delegate { busy = false; bGo.Enabled = true; }); return; }
-                int ok = 0, i = 0;
+                bool hasWinget = HasWinget(); int ok = 0, i = 0;
+                AppCache.EnsureDirectory();
                 foreach (var a in sel)
                 {
                     i++; UI(delegate { st.Text = "Instalando " + a.Name + " (" + i + "/" + sel.Count + ")…"; }); L("▶ " + a.Name);
                     Brand.Percent(this, (i - 1) * 100 / sel.Count); Brand.Status(this, "Instalando " + a.Name + " (" + i + " de " + sel.Count + ")");
-                    int rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e --silent --accept-package-agreements --accept-source-agreements", delegate (string s) { if (s.Trim().Length > 3 && !s.Trim().StartsWith("-") && !s.Contains("█")) L("   " + s); }, 1800000, false);
-                    if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ listo"); } else L("   ✖ código " + rc);
+
+                    // Intenta instalar con winget primero
+                    int rc = -1;
+                    if (hasWinget) { rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e --silent --accept-package-agreements --accept-source-agreements", delegate (string s) { if (s.Trim().Length > 3 && !s.Trim().StartsWith("-") && !s.Contains("█")) L("   " + s); }, 1800000, false); }
+
+                    if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ instalado (desde internet)"); }
+                    else
+                    {
+                        // Si falló, intenta desde caché
+                        string cached = AppCache.GetPath(a.Id);
+                        if (cached != null)
+                        {
+                            rc = Sys.Run(cached, "", delegate (string s) { if (s.Trim().Length > 3) L("   " + s); }, 1800000, false);
+                            if (rc == 0 || rc == 3010) { ok++; L("   ✔ instalado (desde caché local)"); } else L("   ✖ error en caché (código " + rc + ")");
+                        }
+                        else L("   ✖ winget indisponible y sin caché local");
+                    }
                 }
                 L(""); L("Terminado: " + ok + " de " + sel.Count + " instalados.");
                 UI(delegate { busy = false; bGo.Enabled = true; st.Text = "Terminado"; Detect(); });

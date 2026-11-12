@@ -65,7 +65,26 @@ namespace CajaGigaTech
         // Instala y abre la copia instalada. Devuelve true si hay que cerrar esta ventana.
         public static bool DoInstall(IWin32Window owner)
         {
-            try { Install(); Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = true, WorkingDirectory = Dir }); return true; }
+            try
+            {
+                bool wasInstalled = IsInstalled;
+                Install();
+
+                // Si es primera instalación, pregunta si descargar caché
+                if (!wasInstalled && MessageBox.Show(owner, "¿Descargar caché de instaladores del Kit post-formateo?\n\n(Se descargará con internet y permitirá instalar sin conexión después)", "Descargar caché", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    // Crea la carpeta de caché
+                    Directory.CreateDirectory(Path.Combine(Dir, "KitCache"));
+                    // Inicia la Caja instalada con argumento para abrir la herramienta de caché
+                    Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = true, WorkingDirectory = Dir, Arguments = "--cache" });
+                }
+                else
+                {
+                    // Solo abre la Caja normalmente
+                    Process.Start(new ProcessStartInfo(Exe) { UseShellExecute = true, WorkingDirectory = Dir });
+                }
+                return true;
+            }
             catch (Exception ex) { MessageBox.Show(owner, "No se pudo instalar:\n" + ex.Message + (IsInstalled ? "\n\nSi la Caja instalada está abierta, ciérrala y vuelve a intentar." : ""), "GigaTech"); return false; }
         }
         public static bool DoUninstall(IWin32Window owner)

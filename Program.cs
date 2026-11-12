@@ -74,7 +74,8 @@ namespace CajaGigaTech
             new Tool("explorer", "Mantenimiento", "Reparar Explorer e íconos", "Reinicia el escritorio y limpia cachés", delegate { return new ExplorerFixForm(); }),
             new Tool("bloat", "Mantenimiento", "Quitar bloatware", "Desinstala apps de fábrica de la Store", delegate { return new BloatForm(); }),
             new Tool("store", "Mantenimiento", "Microsoft Store", "Reinstala o repara la Store y sus componentes", delegate { return new StoreForm(); }),
-            new Tool("postformat", "Mantenimiento", "Kit post-formateo", "Instala programas básicos en lote (winget)", delegate { return new PostFormatForm(); }),
+            new Tool("postformat", "Mantenimiento", "Kit post-formateo", "Instala programas básicos en lote (winget o caché)", delegate { return new PostFormatForm(); }),
+            new Tool("cacheupd", "Mantenimiento", "Actualizar caché del Kit", "Descarga los instaladores del Kit para usar sin internet", delegate { return new CacheUpdaterForm(); }),
             new Tool("printers", "Mantenimiento", "Respaldo de Impresoras", "Copia y restaura impresoras", null, "RespaldoImpresoras.exe"),
             new Tool("autodesk", "Mantenimiento", "Limpiador de Autodesk", "Quita restos de Autodesk", null, "AutodeskCleanup.exe"),
             // ---- Seguridad
@@ -263,6 +264,7 @@ namespace CajaGigaTech
                 var t = Catalog.Find(args[1]);
                 if (t != null) { Catalog.Open(t, t.Make != null); return; }
             }
+            if (args.Length >= 1 && args[0] == "--cache") { Application.Run(new CacheUpdaterForm()); return; }  // herramienta de caché del Kit
             if (args.Length >= 1 && args[0] == "--popup") { ToolPopup.Show(); return; }                  // menú propio con todas las herramientas
             if (args.Length >= 2 && args[0] == "--ctx") { CtxActions.Handle(args); return; }          // acciones del menú de clic derecho
             if (args.Length >= 1 && args[0] == "--menu-on") { try { ShellMenu.Enable(); } catch { } return; }
