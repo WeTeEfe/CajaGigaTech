@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.0.7
+- Buscador de archivos: Copiar y Cortar (Ctrl+C / Ctrl+X y menú del clic derecho) hacia el portapapeles de Windows; se pegan con Ctrl+V en el Explorador. Funciona con varios archivos y carpetas.
+
 ## 1.0.6
 - Buscador de archivos: el selector de tamaño de miniaturas ahora está pegado a la derecha del botón «Miniaturas».
 

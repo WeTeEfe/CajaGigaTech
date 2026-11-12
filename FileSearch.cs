@@ -796,10 +796,16 @@ namespace CajaGigaTech
             {
                 if (e.KeyCode == Keys.Enter) OpenSel(false);
                 else if (e.KeyCode == Keys.Delete) { DeleteSel(e.Shift); e.Handled = true; }
+                else if (e.Control && e.KeyCode == Keys.C) { CopyCut(false); e.Handled = true; e.SuppressKeyPress = true; }
+                else if (e.Control && e.KeyCode == Keys.X) { CopyCut(true); e.Handled = true; e.SuppressKeyPress = true; }
             };
             var m = new ContextMenuStrip();
             m.Items.Add("Abrir", null, delegate { OpenSel(false); });
             m.Items.Add("Mostrar en el Explorador", null, delegate { OpenSel(true); });
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(new ToolStripMenuItem("Copiar", null, delegate { CopyCut(false); }) { ShortcutKeyDisplayString = "Ctrl+C" });
+            m.Items.Add(new ToolStripMenuItem("Cortar", null, delegate { CopyCut(true); }) { ShortcutKeyDisplayString = "Ctrl+X" });
+            m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Copiar ruta completa", null, delegate { var p = SelPath(); if (p != null) Clipboard.SetText(p); });
             m.Items.Add("Copiar nombre", null, delegate { var i = SelIdx(); if (i >= 0) Clipboard.SetText(ix.Name[i]); });
             m.Items.Add(new ToolStripSeparator());
@@ -1362,6 +1368,24 @@ namespace CajaGigaTech
             if (groupedShown) RebuildRows(); else { hits = baseRes; lv.VirtualListSize = hits.Count; lv.Invalidate(); }
             ClearPreview();
             st.Text = ok + " eliminado" + (ok == 1 ? "" : "s") + (permanent ? " para siempre" : " (a la Papelera)") + (fail > 0 ? "  ·  " + fail + " no se pudieron eliminar: " + firstErr : "");
+        }
+
+        // Copiar / Cortar los archivos y carpetas seleccionados AL PORTAPAPELES DE WINDOWS (como en el Explorador): luego se pega con
+        // Ctrl+V en cualquier carpeta. «Cortar» solo marca el efecto «mover»: Windows mueve los archivos al pegar, no antes.
+        void CopyCut(bool cut)
+        {
+            var paths = SelItems().Select(i => ix.PathOf(i)).Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
+            if (paths.Count == 0) { st.Text = "Selecciona uno o más archivos o carpetas para " + (cut ? "cortar." : "copiar."); return; }
+            try
+            {
+                var files = new System.Collections.Specialized.StringCollection(); files.AddRange(paths.ToArray());
+                var data = new DataObject(); data.SetFileDropList(files);
+                data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(cut ? 2 : 1)));      // 1 = copiar, 2 = mover
+                Clipboard.SetDataObject(data, true);
+                string pl = paths.Count == 1 ? "" : "s";
+                st.Text = paths.Count + " elemento" + pl + " " + (cut ? "cortado" : "copiado") + pl + ": pégalo en el Explorador con Ctrl+V.";
+            }
+            catch (Exception ex) { st.Text = "No se pudo usar el portapapeles: " + ex.Message; }
         }
 
         int SelIdx() { if (lv.SelectedIndices.Count == 0) return -1; int h = hits[lv.SelectedIndices[0]]; return h < 0 ? -1 : h; }      // -1 también en encabezados y relleno
