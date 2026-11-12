@@ -141,7 +141,7 @@ namespace CajaGigaTech
             Text = "Caja de Herramientas · GigaTech";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Sc(820), Sc(560)); MinimumSize = new Size(Sc(560), Sc(380));
+            ClientSize = new Size(Sc(980), Sc(560)); MinimumSize = new Size(Sc(560), Sc(380));
             BackColor = Brand.Bg; Font = Brand.Body(9f);
 
             var head = Brand.Header("Caja de Herramientas", "Soporte técnico · GigaTech", Sc);
