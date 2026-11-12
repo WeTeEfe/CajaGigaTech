@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.0.3
+- Respaldo: corregida la detección de la carpeta Descargas cuando está movida a otro disco (el identificador del registro estaba mal).
+
 ## 1.0.2
 - Respaldo de datos del cliente: ya no depende de `C:\Users`. Detecta los perfiles de todos los discos (registro de Windows + `\Users` de cada disco fijo), permite elegir a mano la carpeta de un usuario («…») y usa la ruta real de Escritorio, Documentos, Descargas, Imágenes, Música, Videos y Favoritos (aunque estén movidas a otro disco u OneDrive).
 - «Acerca de»: al hacer clic en la versión (arriba a la derecha) de cualquier ventana.

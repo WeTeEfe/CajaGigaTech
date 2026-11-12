@@ -604,7 +604,7 @@ namespace CajaGigaTech
     class BackupForm : ToolBase
     {
         static readonly BackupItem[] Items = {
-            new BackupItem("Escritorio", "Desktop").Known("Desktop"), new BackupItem("Documentos", "Documents").Known("Personal"), new BackupItem("Descargas", "Downloads").Known("{374DE290-123F-4565-9164-3C9ADF1DE3A2}"),
+            new BackupItem("Escritorio", "Desktop").Known("Desktop"), new BackupItem("Documentos", "Documents").Known("Personal"), new BackupItem("Descargas", "Downloads").Known("{374DE290-123F-4565-9164-39C4925E467B}|{7D83EE9B-2244-4E70-B1F5-5393042AF1E4}"),
             new BackupItem("Imágenes", "Pictures").Known("My Pictures"), new BackupItem("Música", "Music").Known("My Music"), new BackupItem("Videos", "Videos").Known("My Video"), new BackupItem("Favoritos", "Favorites").Known("Favorites"),
             new BackupItem("Firefox (perfiles)", @"AppData\Roaming\Mozilla\Firefox", "cache2"),
             new BackupItem("Firmas de Outlook", @"AppData\Roaming\Microsoft\Signatures"),
@@ -732,7 +732,11 @@ namespace CajaGigaTech
         // Carpeta de origen de un elemento para ese perfil: la real del registro si existe, si no la clásica dentro del perfil
         static string Src(string profile, BackupItem b)
         {
-            if (b.Reg != null) { string v; if (LoadShell(profile).TryGetValue(b.Reg, out v) && Directory.Exists(v)) return v; }
+            if (b.Reg != null)
+            {
+                var map = LoadShell(profile);
+                foreach (string name in b.Reg.Split('|')) { string v; if (map.TryGetValue(name, out v) && Directory.Exists(v)) return v; }    // Reg admite varios nombres alternos separados por |
+            }
             return Path.Combine(profile, b.Rel);
         }
         void L(string s) { UI(delegate { log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); }); }
