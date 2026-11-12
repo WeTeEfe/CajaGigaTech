@@ -231,7 +231,7 @@ namespace CajaGigaTech
             k = DeviceDpi / 96f;
             Text = "Mapa de espacio · GigaTech";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-            StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(Sc(760), Sc(560)); MinimumSize = new Size(Sc(600), Sc(380));
+            StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(Sc(1180), Sc(760)); MinimumSize = new Size(Sc(600), Sc(380));
             BackColor = Brand.Bg; Font = Brand.Body(9f);
             var head = Brand.Header("Mapa de espacio", "Qué carpetas ocupan más en el disco", Sc);
 

@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.6.1
+- Desinstalador de Office con interfaz de tarjetas: los productos detectados y las cuatro opciones (conservar licencia, borrar configuración de usuario, punto de restauración, exportar claves) como tarjetas marcables, con las recomendadas y la de «Con cuidado» etiquetadas. El registro solo aparece al ejecutar.
+- Mapa de espacio: se abre más grande por defecto (pensado para Full HD).
 ## 1.6.0
 - Las tarjetas ahora forman una **rejilla de 1 a 4 columnas** según el ancho de la ventana (en Full HD caben 3 o 4), con los títulos de grupo en una fila entera. El nombre de cada tarjeta usa todo el ancho; el detalle, la etiqueta y el dato (tamaño, estado) van en la segunda línea. Las ventanas ya convertidas se abren más anchas.
 - Las 8 herramientas que faltaban pasan a tarjetas:

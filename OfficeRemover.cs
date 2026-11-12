@@ -340,51 +340,29 @@ namespace CajaGigaTech
         }
     }
 
-    class OfficeForm : Form
+    class OfficeForm : ToolBase
     {
-        ListView lv; RichTextBox log; CheckBox cLic, cUser, cRest, cExp; Button bPrev, bGo, bRef; Label st;
-        float k; int Sc(int v) { return (int)Math.Round(v * k); }
+        CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Button bPrev, bGo, bRef; Label st;
         List<OfficeProduct> found = new List<OfficeProduct>();
         volatile bool busy;
+        // opciones (se recuerdan al volver a detectar)
+        bool oLic, oUser, oRest = true, oExp = true;
 
-        public OfficeForm()
+        public OfficeForm() : base("Desinstalador de Office", "Quita Office (Click-to-Run y MSI) y sus restos. Marca qué se desinstala y con qué opciones", 1100, 740)
         {
-            k = DeviceDpi / 96f;
-            Text = "Desinstalador de Office · GigaTech";
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-            StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Sc(720), Sc(600)); MinimumSize = new Size(Sc(620), Sc(500));
-            BackColor = Brand.Bg; Font = Brand.Body(9f);
-
-            var head = Brand.Header("Desinstalador de Office", "Quita Office (Click-to-Run y MSI) y sus restos", Sc);
-
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, CheckBoxes = true, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, BorderStyle = BorderStyle.FixedSingle, Dock = DockStyle.Fill };
-            lv.Columns.Add("Producto detectado", Sc(440)); lv.Columns.Add("Versión", Sc(120)); lv.Columns.Add("Tipo", Sc(90));
-            var top = new Panel { Dock = DockStyle.Top, Height = Sc(118), Padding = new Padding(Sc(12), Sc(8), Sc(12), 0) };
-            top.Controls.Add(lv);
-
-            var opts = new Panel { Dock = DockStyle.Top, Height = Sc(78), Padding = new Padding(Sc(12), Sc(4), Sc(12), 0) };
-            cLic = new CheckBox { Text = "Conservar la licencia (no quitar claves)", AutoSize = true, Location = new Point(Sc(12), Sc(2)) };
-            cUser = new CheckBox { Text = "Borrar también configuración de usuario (puede reiniciar perfiles de Outlook)", AutoSize = true, Location = new Point(Sc(12), Sc(22)) };
-            cRest = new CheckBox { Text = "Crear punto de restauración antes", AutoSize = true, Checked = true, Location = new Point(Sc(12), Sc(42)) };
-            cExp = new CheckBox { Text = "Exportar claves de registro al Escritorio", AutoSize = true, Checked = true, Location = new Point(Sc(280), Sc(42)) };
-            opts.Controls.AddRange(new Control[] { cLic, cUser, cRest, cExp });
-
-            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Brand.Panel, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
-            var logHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(4), Sc(12), Sc(4)) }; logHost.Controls.Add(log);
+            strip = new SummaryStrip(Sc); strip.Set("…", "buscando Office instalado", "", Brand.Green);
+            list = new CardList(Sc) { MinCardWidth = 420 };
+            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
+            var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
+            logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(210), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(6)), BackColor = Brand.Bg, Visible = false }; logHost.Controls.Add(logFrame);
 
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
-            bPrev = new Button { Text = "Vista previa", Size = new Size(Sc(110), Sc(30)) }; Brand.StyleButton(bPrev, false);
-            bGo = new Button { Text = "Desinstalar y limpiar", Size = new Size(Sc(150), Sc(30)) }; Brand.StyleButton(bGo, true);
-            bRef = new Button { Text = "Detectar", Size = new Size(Sc(90), Sc(30)) }; Brand.StyleButton(bRef, false);
-            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
+            bPrev = Btn("Vista previa", false, 120); bGo = Btn("Desinstalar y limpiar", true, 180); bRef = Btn("Detectar de nuevo", false, 150);
+            st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
             bar.Controls.AddRange(new Control[] { bGo, bPrev, bRef, st });
-            bar.Resize += delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bGo, bPrev, bRef }) { x -= b.Width; b.Location = new Point(x, Sc(9)); x -= Sc(8); } };
-
-            Controls.Add(logHost); Controls.Add(bar); Controls.Add(opts); Controls.Add(top); Controls.Add(head);
-            bar.PerformLayout(); bar.GetType();
-            int xx = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bGo, bPrev, bRef }) { xx -= b.Width; b.Location = new Point(xx, Sc(9)); xx -= Sc(8); }
-
+            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bGo, bPrev, bRef }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } st.Width = Math.Max(Sc(60), x - Sc(12)); };
+            bar.Resize += delegate { place(); };
+            Compose(list, logHost, bar, strip); place();
             bRef.Click += delegate { Detectar(); };
             bPrev.Click += delegate { Ejecutar(false); };
             bGo.Click += delegate { Ejecutar(true); };
@@ -397,33 +375,51 @@ namespace CajaGigaTech
             log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret();
         }
 
+        void Count()
+        {
+            int n = list.Checked.Count(c => c.Data is OfficeProduct);
+            strip.Set(found.Count.ToString(), found.Count == 1 ? "producto de Office detectado" : "productos de Office detectados", found.Count == 0 ? "no se detectó Office instalado (se pueden limpiar restos igualmente)" : n + " marcados para desinstalar  ·  Word, Excel y Outlook se cierran sin guardar  ·  los .pst y .ost no se tocan", found.Count > 0 ? Brand.Green : Brand.Muted);
+        }
+
         void Detectar()
         {
-            lv.Items.Clear();
             try { found = OfficeCleaner.Detect(); } catch (Exception ex) { found = new List<OfficeProduct>(); L("Error al detectar: " + ex.Message); }
+            list.SuspendLayout(); list.Clear();
+            list.Header("Productos detectados");
+            if (found.Count == 0) list.Note("No se detectó ningún producto de Office. Puedes ejecutar igualmente para limpiar restos.");
             foreach (var p in found)
             {
-                var it = new ListViewItem(p.Name) { Checked = true, Tag = p };
-                it.SubItems.Add(p.Version);
-                it.SubItems.Add(p.Uninstall != null && p.Uninstall.IndexOf("ClickToRun", StringComparison.OrdinalIgnoreCase) >= 0 ? "Click-to-Run" : "MSI");
-                lv.Items.Add(it);
+                bool c2r = p.Uninstall != null && p.Uninstall.IndexOf("ClickToRun", StringComparison.OrdinalIgnoreCase) >= 0;
+                var c = list.Add(p.Name, "versión " + p.Version, "", p, true); c.SetBadge(c2r ? "Click-to-Run" : "MSI", 0);
+                c.CheckedChanged += delegate { Count(); };
             }
-            st.Text = found.Count == 0 ? "No se detectó Office instalado (se pueden limpiar restos igualmente)" : found.Count + " producto(s) detectado(s)";
+            list.Header("Opciones");
+            Action<string, string, string, bool, string, int, Action<bool>> opt = delegate (string title, string sub, string glyph, bool on, string badge, int bk, Action<bool> set)
+            {
+                var c = list.Add(title, sub, glyph, "opt", on); if (badge != null) c.SetBadge(badge, bk);
+                c.CheckedChanged += delegate { set(c.Checked); };
+            };
+            opt("Conservar la licencia", "no quita las claves de activación de Office", "", oLic, null, 0, delegate (bool v) { oLic = v; });
+            opt("Borrar también la configuración de usuario", "puede reiniciar los perfiles de Outlook", "", oUser, "Con cuidado", 2, delegate (bool v) { oUser = v; });
+            opt("Crear un punto de restauración antes", "para poder volver atrás si algo sale mal", "", oRest, "Recomendado", 1, delegate (bool v) { oRest = v; });
+            opt("Exportar las claves de registro al Escritorio", "copia de seguridad de lo que se va a borrar", "", oExp, "Recomendado", 1, delegate (bool v) { oExp = v; });
+            list.ResumeLayout(); list.Fit(); list.AutoScrollPosition = new Point(0, 0); Count();
+            st.Text = found.Count == 0 ? "No se detectó Office instalado" : found.Count + " producto(s) detectado(s)";
         }
 
         void Ejecutar(bool real)
         {
             if (busy) return;
-            var sel = lv.CheckedItems.Cast<ListViewItem>().Select(i => (OfficeProduct)i.Tag).ToList();
+            var sel = list.Checked.Where(c => c.Data is OfficeProduct).Select(c => (OfficeProduct)c.Data).ToList();
             if (real)
             {
                 string msg = "Se cerrarán Word, Excel, Outlook y el resto de Office SIN guardar, y se desinstalará:\n\n" +
-                    (sel.Count == 0 ? "(ningún producto: solo se limpiarán restos)" : string.Join("\n", sel.Select(p => "  • " + p.Name))) +
+                    (sel.Count == 0 ? "(ningún producto: solo se limpiarán restos)" : string.Join("\n", sel.Select(p => "  • " + p.Name).ToArray())) +
                     "\n\nLos archivos .pst / .ost de Outlook no se tocan. ¿Continuar?";
                 if (MessageBox.Show(this, msg, "Confirmar desinstalación", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             }
-            busy = true; bGo.Enabled = bPrev.Enabled = bRef.Enabled = false; log.Clear(); st.Text = real ? "Trabajando…" : "Analizando…";
-            bool keep = cLic.Checked, user = cUser.Checked, rest = cRest.Checked, exp = cExp.Checked;
+            busy = true; bGo.Enabled = bPrev.Enabled = bRef.Enabled = false; log.Clear(); logHost.Visible = true; st.Text = real ? "Trabajando…" : "Analizando…";
+            bool keep = oLic, user = oUser, rest = oRest, exp = oExp;
             var th = Brand.Work(this, delegate ()
             {
                 try
