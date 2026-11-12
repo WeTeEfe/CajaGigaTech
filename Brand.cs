@@ -193,6 +193,8 @@ namespace CajaGigaTech
             var ver = new Label { Text = "v" + AppInfo.Version, Font = Sub(8.5f), ForeColor = Lima, AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right, BackColor = Dark };
             ver.Location = new Point(head.Width - sc(60), sc(8));
             head.Resize += delegate { ver.Left = head.Width - ver.Width - sc(14); };
+            ver.Cursor = Cursors.Hand; ver.Click += delegate { AppInfo.About(host.FindForm()); };
+            new ToolTip().SetToolTip(ver, "Acerca de la Caja de Herramientas");
 
             head.Controls.Add(pic); head.Controls.Add(t); head.Controls.Add(st); head.Controls.Add(ver);
             host.Controls.Add(head); host.Controls.Add(line);

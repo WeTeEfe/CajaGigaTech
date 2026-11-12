@@ -596,13 +596,16 @@ namespace CajaGigaTech
     }
 
     // ============================================================ RESPALDO DE DATOS DEL CLIENTE
-    class BackupItem { public string Name, Rel; public string[] ExcludeDirs; public BackupItem(string n, string r, params string[] x) { Name = n; Rel = r; ExcludeDirs = x; } }
+    // Reg = nombre del valor en "User Shell Folders" donde Windows guarda la ruta REAL de esa carpeta (puede estar movida a otro disco u OneDrive)
+    class BackupItem { public string Name, Rel, Reg; public string[] ExcludeDirs; public BackupItem(string n, string r, params string[] x) { Name = n; Rel = r; ExcludeDirs = x; } public BackupItem Known(string reg) { Reg = reg; return this; } }
+    // Perfil de usuario a respaldar: nombre y carpeta (en cualquier disco)
+    class BackupProfile { public string Name, Path; public override string ToString() { return string.Equals(Path, System.IO.Path.Combine(Environment.GetEnvironmentVariable("SystemDrive") + @"\Users", Name), StringComparison.OrdinalIgnoreCase) ? Name : Name + "   (" + Path + ")"; } }
 
     class BackupForm : ToolBase
     {
         static readonly BackupItem[] Items = {
-            new BackupItem("Escritorio", "Desktop"), new BackupItem("Documentos", "Documents"), new BackupItem("Descargas", "Downloads"),
-            new BackupItem("Imágenes", "Pictures"), new BackupItem("Música", "Music"), new BackupItem("Videos", "Videos"), new BackupItem("Favoritos", "Favorites"),
+            new BackupItem("Escritorio", "Desktop").Known("Desktop"), new BackupItem("Documentos", "Documents").Known("Personal"), new BackupItem("Descargas", "Downloads").Known("{374DE290-123F-4565-9164-3C9ADF1DE3A2}"),
+            new BackupItem("Imágenes", "Pictures").Known("My Pictures"), new BackupItem("Música", "Music").Known("My Music"), new BackupItem("Videos", "Videos").Known("My Video"), new BackupItem("Favoritos", "Favorites").Known("Favorites"),
             new BackupItem("Firefox (perfiles)", @"AppData\Roaming\Mozilla\Firefox", "cache2"),
             new BackupItem("Firmas de Outlook", @"AppData\Roaming\Microsoft\Signatures"),
             new BackupItem("Notas adhesivas", @"AppData\Local\Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState") };
@@ -613,14 +616,28 @@ namespace CajaGigaTech
         {
             var top = new Panel { Dock = DockStyle.Top, Height = Sc(84) };
             top.Controls.Add(new Label { Text = "Usuario", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(8)) });
-            cUser = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(12), Sc(24)), Width = Sc(220) };
+            cUser = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(12), Sc(24)), Width = Sc(190), DropDownWidth = Sc(460) };
+            var bOther = Btn("…", false, 36); bOther.Location = new Point(Sc(206), Sc(21));
+            top.Controls.Add(bOther);
             top.Controls.Add(new Label { Text = "Guardar en (disco externo o red)", AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(250), Sc(8)) });
             tDest = new TextBox { Location = new Point(Sc(250), Sc(24)), Width = Sc(470) };
             var bBrowse = Btn("Elegir…", false, 90); bBrowse.Location = new Point(Sc(730), Sc(21));
             top.Controls.AddRange(new Control[] { cUser, tDest, bBrowse });
             top.Resize += delegate { bBrowse.Left = top.ClientSize.Width - Sc(12) - bBrowse.Width; tDest.Width = Math.Max(Sc(120), bBrowse.Left - Sc(8) - tDest.Left); };
-            try { foreach (string d in Directory.GetDirectories(@"C:\Users")) { string n = Path.GetFileName(d); if (n == "Public" || n == "Default" || n == "Default User" || n == "All Users") continue; cUser.Items.Add(n); } } catch { }
-            int ix = cUser.Items.IndexOf(Environment.UserName); cUser.SelectedIndex = ix >= 0 ? ix : (cUser.Items.Count > 0 ? 0 : -1);
+            foreach (var bp in FindProfiles()) cUser.Items.Add(bp);
+            int ix = -1; for (int i = 0; i < cUser.Items.Count; i++) if (string.Equals(((BackupProfile)cUser.Items[i]).Path, Environment.GetEnvironmentVariable("USERPROFILE"), StringComparison.OrdinalIgnoreCase)) ix = i;
+            cUser.SelectedIndex = ix >= 0 ? ix : (cUser.Items.Count > 0 ? 0 : -1);
+            // «…» = apuntar a mano a la carpeta de un usuario (otro disco, Windows viejo montado, etc.)
+            bOther.Click += delegate
+            {
+                using (var d = new FolderBrowserDialog { Description = "Carpeta del usuario (la que contiene Desktop, Documents, AppData…)" })
+                {
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    string path = d.SelectedPath.TrimEnd('\\'); if (path.Length < 3) path = d.SelectedPath;
+                    for (int i = 0; i < cUser.Items.Count; i++) if (string.Equals(((BackupProfile)cUser.Items[i]).Path, path, StringComparison.OrdinalIgnoreCase)) { cUser.SelectedIndex = i; return; }
+                    cUser.Items.Add(new BackupProfile { Name = Path.GetFileName(path).Length > 0 ? Path.GetFileName(path) : path.Replace(":", "").Replace("\\", ""), Path = path }); cUser.SelectedIndex = cUser.Items.Count - 1;
+                }
+            };
             var chip = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(58)), Text = "Marca lo que quieres copiar. Se crea una carpeta con el nombre del equipo y la fecha." };
             top.Controls.Add(chip);
 
@@ -647,13 +664,83 @@ namespace CajaGigaTech
             ShowPaths();
         }
 
-        string Profile() { return cUser.SelectedIndex < 0 ? null : Path.Combine(@"C:\Users", cUser.SelectedItem.ToString()); }
+        string Profile() { return cUser.SelectedIndex < 0 ? null : ((BackupProfile)cUser.SelectedItem).Path; }
+        string UserName() { return cUser.SelectedIndex < 0 ? "" : ((BackupProfile)cUser.SelectedItem).Name; }
+
+        // Perfiles de TODOS los discos: los registrados en Windows (ProfileList, donde sea que estén) + \Users de cada disco fijo
+        // (por ejemplo un Windows viejo conectado como segundo disco).
+        static List<BackupProfile> FindProfiles()
+        {
+            var r = new List<BackupProfile>(); var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string> add = delegate (string path)
+            {
+                try
+                {
+                    path = Environment.ExpandEnvironmentVariables(path ?? "").TrimEnd('\\'); if (path.Length < 4 || !Directory.Exists(path) || !seen.Add(path)) return;
+                    string n = Path.GetFileName(path); string[] skip = { "Public", "Default", "Default User", "All Users", "defaultuser0", "WsiAccount" };
+                    if (skip.Contains(n, StringComparer.OrdinalIgnoreCase) || path.IndexOf(@"\systemprofile", StringComparison.OrdinalIgnoreCase) >= 0 || path.IndexOf(@"\ServiceProfiles", StringComparison.OrdinalIgnoreCase) >= 0) return;
+                    r.Add(new BackupProfile { Name = n, Path = path });
+                }
+                catch { }
+            };
+            try { using (var pl = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList")) if (pl != null) foreach (string sid in pl.GetSubKeyNames()) using (var k = pl.OpenSubKey(sid)) if (k != null) add(Convert.ToString(k.GetValue("ProfileImagePath"))); } catch { }
+            try { foreach (var dr in DriveInfo.GetDrives()) if (dr.DriveType == DriveType.Fixed && dr.IsReady) { string u = Path.Combine(dr.RootDirectory.FullName, "Users"); if (Directory.Exists(u)) foreach (string d in Directory.GetDirectories(u)) add(d); } } catch { }
+            return r.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        // Ruta REAL de cada carpeta del usuario: Windows la guarda en su registro (User Shell Folders) y el técnico o OneDrive pueden haberla movido
+        // a otro disco. Si el usuario no ha iniciado sesión se carga su NTUSER.DAT un momento (reg load) y se descarga.
+        static readonly Dictionary<string, Dictionary<string, string>> ShellCache = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        static Dictionary<string, string> LoadShell(string profile)
+        {
+            Dictionary<string, string> m;
+            if (ShellCache.TryGetValue(profile, out m)) return m;
+            m = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            const string Sub = @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+            Action<RegistryKey> read = delegate (RegistryKey k)
+            {
+                if (k == null) return;
+                foreach (string v in k.GetValueNames())
+                {
+                    string s = k.GetValue(v, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string; if (string.IsNullOrEmpty(s)) continue;
+                    s = Regex.Replace(s, "%USERPROFILE%", profile.Replace("$", "$$"), RegexOptions.IgnoreCase);
+                    if (s.IndexOf('%') >= 0) continue;                      // variable que no se puede resolver para otro usuario: se usa la ruta normal
+                    m[v] = s;
+                }
+            };
+            try
+            {
+                string sid = null;
+                using (var pl = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"))
+                    if (pl != null) foreach (string s in pl.GetSubKeyNames()) using (var k = pl.OpenSubKey(s)) if (k != null && string.Equals(Convert.ToString(k.GetValue("ProfileImagePath")).TrimEnd('\\'), profile, StringComparison.OrdinalIgnoreCase)) { sid = s; break; }
+                bool ok = false;
+                if (sid != null) using (var k = Registry.Users.OpenSubKey(sid + "\\" + Sub)) if (k != null) { read(k); ok = true; }      // sesión cargada
+                if (!ok)
+                {
+                    string dat = Path.Combine(profile, "NTUSER.DAT");
+                    if (File.Exists(dat) && Sys.Run("reg.exe", "load HKU\\GT_RESPALDO \"" + dat + "\"", null, 20000, false) == 0)
+                    {
+                        try { using (var k = Registry.Users.OpenSubKey("GT_RESPALDO\\" + Sub)) read(k); }
+                        finally { for (int i = 0; i < 4; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); if (Sys.Run("reg.exe", "unload HKU\\GT_RESPALDO", null, 20000, false) == 0) break; Thread.Sleep(400); } }
+                    }
+                }
+            }
+            catch { }
+            ShellCache[profile] = m; return m;
+        }
+
+        // Carpeta de origen de un elemento para ese perfil: la real del registro si existe, si no la clásica dentro del perfil
+        static string Src(string profile, BackupItem b)
+        {
+            if (b.Reg != null) { string v; if (LoadShell(profile).TryGetValue(b.Reg, out v) && Directory.Exists(v)) return v; }
+            return Path.Combine(profile, b.Rel);
+        }
         void L(string s) { UI(delegate { log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); }); }
 
         void ShowPaths()
         {
             string p = Profile(); if (p == null) return;
-            foreach (ListViewItem i in lv.Items) { var b = (BackupItem)i.Tag; string src = Path.Combine(p, b.Rel); i.SubItems[2].Text = src; i.SubItems[1].Text = Directory.Exists(src) ? "" : "no existe"; }
+            foreach (ListViewItem i in lv.Items) { var b = (BackupItem)i.Tag; string src = Src(p, b); i.SubItems[2].Text = src; i.SubItems[1].Text = Directory.Exists(src) ? "" : "no existe"; }
         }
 
         void Sizes()
@@ -665,7 +752,7 @@ namespace CajaGigaTech
                 foreach (ListViewItem i in todos)
                 {
                     Brand.Percent(this, hecho++ * 100 / todos.Count);
-                    var b = (BackupItem)i.Tag; string src = Path.Combine(p, b.Rel); if (!Directory.Exists(src)) continue;
+                    var b = (BackupItem)i.Tag; string src = Src(p, b); if (!Directory.Exists(src)) continue;
                     long c = 0; long s = SpaceScanner.DirSize(src, ref c, delegate { return IsDisposed; });
                     UI(delegate { i.SubItems[1].Text = Sys.Fmt(s); });
                 }
@@ -686,23 +773,23 @@ namespace CajaGigaTech
         {
             if (busy) return; string p = Profile(); string dest = tDest.Text.Trim();
             if (p == null || dest == "") { st.Text = "Elige el usuario y la carpeta de destino"; return; }
-            var sel = lv.CheckedItems.Cast<ListViewItem>().Select(i => (BackupItem)i.Tag).Where(b => Directory.Exists(Path.Combine(p, b.Rel))).ToList();
+            var sel = lv.CheckedItems.Cast<ListViewItem>().Select(i => (BackupItem)i.Tag).Where(b => Directory.Exists(Src(p, b))).ToList();
             if (sel.Count == 0) { st.Text = "No hay nada que copiar"; return; }
-            string root = Path.Combine(dest, Environment.MachineName + "_" + cUser.SelectedItem + "_" + DateTime.Now.ToString("yyyyMMdd_HHmm"));
+            string root = Path.Combine(dest, Environment.MachineName + "_" + UserName() + "_" + DateTime.Now.ToString("yyyyMMdd_HHmm"));
             busy = true; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = false; log.Clear(); st.Text = dry ? "Simulando…" : "Copiando…";
             var th = Brand.Work(this, delegate ()
             {
                 try
                 {
                     L((dry ? "SIMULACIÓN (no se copia nada) → " : "Respaldo → ") + root);
-                    if (!dry) { Directory.CreateDirectory(root); File.WriteAllText(Path.Combine(root, "Respaldo_info.txt"), "Equipo: " + Environment.MachineName + "\r\nUsuario: " + cUser.SelectedItem + "\r\nFecha: " + DateTime.Now + "\r\nElementos: " + string.Join(", ", sel.Select(b => b.Name).ToArray()) + "\r\n", Encoding.UTF8); }
+                    if (!dry) { Directory.CreateDirectory(root); File.WriteAllText(Path.Combine(root, "Respaldo_info.txt"), "Equipo: " + Environment.MachineName + "\r\nUsuario: " + UserName() + "\r\nCarpeta de origen: " + p + "\r\nFecha: " + DateTime.Now + "\r\nElementos: " + string.Join(", ", sel.Select(b => b.Name).ToArray()) + "\r\n", Encoding.UTF8); }
                     int bad = 0, hecho = 0; Brand.Percent(this, 0);
                     foreach (var b in sel)
                     {
                         Brand.Percent(this, hecho++ * 100 / sel.Count);
                         L(""); L("▶ " + b.Name);
                         string dst = Path.Combine(root, b.Name.Replace(" (perfil)", "").Replace(" (perfiles)", ""));
-                        int rc = Sys.Run("robocopy.exe", RoboArgs(Path.Combine(p, b.Rel), dst, b, dry), delegate (string s) { L("   " + s.Trim()); }, 6 * 3600000, false);
+                        int rc = Sys.Run("robocopy.exe", RoboArgs(Src(p, b), dst, b, dry), delegate (string s) { L("   " + s.Trim()); }, 6 * 3600000, false);
                         if (rc >= 8) { bad++; L("   ✖ errores al copiar (código " + rc + ")"); }
                     }
                     L(""); L(bad == 0 ? "✔ Terminado sin errores." : "⚠ Terminado con " + bad + " elementos con errores.");
@@ -719,7 +806,7 @@ namespace CajaGigaTech
             string src; using (var d = new FolderBrowserDialog { Description = "Carpeta del respaldo (la que contiene Escritorio, Documentos…)" }) { if (d.ShowDialog(this) != DialogResult.OK) return; src = d.SelectedPath; }
             var plan = Items.Select(b => new { b, dir = Path.Combine(src, b.Name.Replace(" (perfil)", "").Replace(" (perfiles)", "")) }).Where(x => Directory.Exists(x.dir)).ToList();
             if (plan.Count == 0) { MessageBox.Show(this, "Esa carpeta no parece un respaldo de GigaTech.", "Restaurar"); return; }
-            if (MessageBox.Show(this, "Se copiará hacia el perfil de " + cUser.SelectedItem + ":\n\n" + string.Join("\n", plan.Select(x => "  • " + x.b.Name).ToArray()) + "\n\nLos archivos existentes más antiguos se reemplazan. Cierra Chrome/Edge/Firefox antes. ¿Continuar?", "Restaurar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (MessageBox.Show(this, "Se copiará hacia el perfil de " + UserName() + " (" + p + "):\n\n" + string.Join("\n", plan.Select(x => "  • " + x.b.Name).ToArray()) + "\n\nLos archivos existentes más antiguos se reemplazan. Cierra Chrome/Edge/Firefox antes. ¿Continuar?", "Restaurar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             busy = true; bRun.Enabled = bSim.Enabled = bRes.Enabled = bSize.Enabled = false; log.Clear(); st.Text = "Restaurando…";
             var th = Brand.Work(this, delegate ()
             {
@@ -728,7 +815,7 @@ namespace CajaGigaTech
                 {
                     Brand.Percent(this, hecho++ * 100 / plan.Count);
                     L("▶ " + x.b.Name);
-                    string dst = Path.Combine(p, x.b.Rel);
+                    string dst = Src(p, x.b);
                     int rc = Sys.Run("robocopy.exe", Q(x.dir) + " " + Q(dst) + " /E /XJ /COPY:DAT /DCOPY:DAT /R:1 /W:1 /NP /NDL /NJH /MT:8", delegate (string s) { L("   " + s.Trim()); }, 6 * 3600000, false);
                     if (rc >= 8) L("   ✖ errores (código " + rc + ")");
                 }

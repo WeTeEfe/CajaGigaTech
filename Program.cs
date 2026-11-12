@@ -28,7 +28,21 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.0.1";
+        public const string Version = "1.0.2";
+
+        public static void About(IWin32Window owner)
+        {
+            string exe = Application.ExecutablePath; string fecha = "";
+            try { fecha = File.GetLastWriteTime(exe).ToString("dd/MM/yyyy HH:mm"); } catch { }
+            MessageBox.Show(owner,
+                "Caja de Herramientas · GigaTech\n\n" +
+                "Versión:  " + Version + "\n" +
+                "Compilada:  " + fecha + "\n" +
+                "Ejecutándose desde:  " + exe + "\n" +
+                "Windows:  " + Environment.OSVersion.Version + (Environment.Is64BitOperatingSystem ? " (64 bits)" : " (32 bits)") + "\n\n" +
+                "Programa portable de soporte técnico.\n© GigaTech",
+                "Acerca de · v" + Version, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
     }
 
     static class Catalog
