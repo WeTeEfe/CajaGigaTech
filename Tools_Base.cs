@@ -170,37 +170,72 @@ namespace CajaGigaTech
     // ------------------------------------------------------------ ventana "botones de accion + estado + registro"
     class ActionForm : ToolBase
     {
-        protected RichTextBox log, state; Panel stHost; FlowLayoutPanel btns; List<Button> all = new List<Button>(); volatile bool busy; Label status;
+        // Disposición: columna de acciones a la izquierda (agrupadas, a todo el ancho); a la derecha el ESTADO en tarjetas
+        // ocupa casi todo, y el REGISTRO de lo que se hizo va abajo, plegado hasta que se ejecuta una acción.
+        protected RichTextBox log; protected ItemsView state; Panel logHost, logHead; Label logTitle; FlowLayoutPanel btns; List<Button> all = new List<Button>(); volatile bool busy; Label status;
+        bool logOpen; ToolTip tips = new ToolTip();
         public Func<List<Item>> StateProvider;
-        public string StateTitle = "Estado actual";
+        public string StateTitle { get { return state.DefaultTitle; } set { state.DefaultTitle = value; } }
 
         public ActionForm(string title, string subtitle, int w, int h, int stateHeight) : base(title, subtitle, w, h)
         {
-            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Brand.Panel, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
-            var logHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(4), Sc(12), Sc(8)) }; logHost.Controls.Add(log);
-            state = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Brand.Panel, BorderStyle = BorderStyle.None };
-            stHost = new Panel { Dock = DockStyle.Top, Height = Sc(stateHeight), Padding = new Padding(Sc(12), Sc(8), Sc(12), Sc(2)), Visible = stateHeight > 0 }; stHost.Controls.Add(state);
-            // columna de acciones a la izquierda; a la derecha el estado (arriba) y el registro (abajo)
-            btns = new FlowLayoutPanel { Dock = DockStyle.Left, Width = Sc(300), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(Sc(8), Sc(8), Sc(4), Sc(8)) };
+            state = new ItemsView(Sc) { Dock = DockStyle.Fill, Visible = stateHeight > 0 };
+            // registro plegable
+            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
+            var logBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), 0, Sc(12), Sc(8)), BackColor = Brand.Bg }; var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log); logBody.Controls.Add(logFrame);
+            logHead = new Panel { Dock = DockStyle.Top, Height = Sc(26), Cursor = Cursors.Hand, BackColor = Brand.Bg };
+            logTitle = new Label { Dock = DockStyle.Fill, Text = "▸  Registro de lo que se hizo", Font = Brand.Body(8.5f), ForeColor = Brand.Primary, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Sc(12), 0, 0, 0), Cursor = Cursors.Hand };
+            var logCopy = new LinkLabel { Dock = DockStyle.Right, Width = Sc(60), Text = "Copiar", Font = Brand.Body(8.5f), LinkColor = Brand.Muted, ActiveLinkColor = Brand.Primary, TextAlign = ContentAlignment.MiddleLeft, LinkBehavior = LinkBehavior.HoverUnderline };
+            logCopy.Click += delegate { try { if (log.Text.Trim().Length > 0) { Clipboard.SetText(log.Text); status.Text = "Registro copiado"; } } catch { } };
+            logHead.Controls.Add(logTitle); logHead.Controls.Add(logCopy);
+            logHost = new Panel { Dock = DockStyle.Bottom, BackColor = Brand.Bg }; logHost.Controls.Add(logBody); logHost.Controls.Add(logHead);
+            EventHandler toggle = delegate { SetLog(!logOpen); }; logHead.Click += toggle; logTitle.Click += toggle;
+            SetLog(false);
+            // columna de acciones
+            btns = new FlowLayoutPanel { Dock = DockStyle.Left, Width = Sc(316), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(Sc(12), Sc(10), Sc(4), Sc(8)), BackColor = Brand.Bg };
+            btns.ClientSizeChanged += delegate { FitButtons(); };
             status = new Label { Dock = DockStyle.Bottom, Height = Sc(22), ForeColor = Brand.Muted, Font = Brand.Body(8f), Padding = new Padding(Sc(12), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft };
-            Compose(logHost, stHost, btns, status);
-            Shown += delegate { RefreshState(); };
+            var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, Sc(2), 0, 0) }; right.Controls.Add(state); right.Controls.Add(logHost);
+            Compose(right, btns, status);
+            Shown += delegate { RefreshState(); FitButtons(); };
+        }
+
+        void SetLog(bool open)
+        {
+            logOpen = open; logHost.Height = open ? Sc(190) : Sc(26);
+            logTitle.Text = (open ? "▾" : "▸") + "  Registro de lo que se hizo";
         }
 
         protected void Log(string s)
         {
-            UI(delegate { log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); });
+            UI(delegate { if (!logOpen) SetLog(true); log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); });
+        }
+
+        // Los botones ocupan todo el ancho de la columna; la altura se ajusta al texto (dos líneas si hace falta)
+        int BtnW() { return Math.Max(Sc(120), btns.ClientSize.Width - btns.Padding.Horizontal - Sc(8)); }
+        void FitButtons()
+        {
+            int w = BtnW(); btns.SuspendLayout();
+            foreach (Control c in btns.Controls)
+            {
+                c.Width = w;
+                var b = c as Button; if (b == null) continue;
+                int lines = TextRenderer.MeasureText(b.Text, b.Font, new Size(w - Sc(26), 1000), TextFormatFlags.WordBreak).Height;
+                b.Height = Math.Max(Sc(36), lines + Sc(16));
+            }
+            btns.ResumeLayout();
         }
 
         public void AddAction(string text, Action<Action<string>> run, string confirm, bool primary, int width)
         {
             var b = Btn(text, primary, 256); b.Margin = new Padding(Sc(4), Sc(3), Sc(4), Sc(3)); all.Add(b);
-            b.Height = Sc(text.Length > 30 ? 48 : 34); b.TextAlign = ContentAlignment.MiddleLeft; b.Padding = new Padding(Sc(8), 0, Sc(4), 0);
+            b.TextAlign = ContentAlignment.MiddleLeft; b.Padding = new Padding(Sc(8), 0, Sc(4), 0);
+            if (confirm != null) tips.SetToolTip(b, "Pide confirmación antes de hacerlo.");
             b.Click += delegate
             {
                 if (busy) return;
                 if (confirm != null && MessageBox.Show(this, confirm, text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-                busy = true; foreach (var x in all) x.Enabled = false; status.Text = "Trabajando…"; log.AppendText("\n▶ " + text + "\n");
+                busy = true; foreach (var x in all) x.Enabled = false; status.Text = "Trabajando…"; SetLog(true); log.AppendText((log.TextLength > 0 ? "\n" : "") + "▶ " + text + "\n");
                 var th = Brand.Work(this, delegate ()
                 {
                     try { run(Log); } catch (Exception ex) { Log("ERROR: " + ex.Message); }
@@ -208,12 +243,14 @@ namespace CajaGigaTech
                 });
                 th.IsBackground = true; th.Start();
             };
-            btns.Controls.Add(b);
+            btns.Controls.Add(b); if (IsHandleCreated) FitButtons();
         }
         // Titulo de grupo en la columna de acciones (ordena los botones por tema)
         public void AddGroup(string title)
         {
-            btns.Controls.Add(new Label { Text = title, AutoSize = false, Size = new Size(Sc(256), Sc(24)), Margin = new Padding(Sc(4), Sc(btns.Controls.Count == 0 ? 0 : 10), Sc(4), 0), Font = Brand.Sub(9.5f), ForeColor = Brand.Green, TextAlign = ContentAlignment.BottomLeft });
+            var l = new Label { Text = title, AutoSize = false, Size = new Size(Sc(256), Sc(26)), Margin = new Padding(Sc(4), Sc(btns.Controls.Count == 0 ? 0 : 12), Sc(4), Sc(2)), Font = Brand.Sub(9.5f), ForeColor = Brand.Green, TextAlign = ContentAlignment.BottomLeft };
+            l.Paint += delegate (object s, PaintEventArgs e) { using (var p = new Pen(Color.FromArgb(201, 209, 203))) e.Graphics.DrawLine(p, 0, l.Height - 1, l.Width, l.Height - 1); };
+            btns.Controls.Add(l);
         }
         public void AddAction(string text, Action<Action<string>> run) { AddAction(text, run, null, false, 170); }
         public void AddAction(string text, Action<Action<string>> run, string confirm) { AddAction(text, run, confirm, false, 170); }
@@ -224,38 +261,23 @@ namespace CajaGigaTech
             var th = Brand.Work(this, delegate ()
             {
                 List<Item> items; try { items = StateProvider(); } catch (Exception ex) { items = new List<Item> { new Item("", "No se pudo leer el estado", ex.Message) }; }
-                UI(delegate { ReportRender.Render(state, items, Sc(220)); FitState(); });
+                UI(delegate { state.Set(items); });
             });
             th.IsBackground = true; th.Start();
-        }
-
-        // El panel de estado crece hasta mostrar todo su contenido (sin scroll), con tope del 70 % de la ventana
-        int minState = -1;
-        void FitState()
-        {
-            if (!stHost.Visible) return;
-            if (minState < 0) minState = stHost.Height;
-            try
-            {
-                int need = state.GetPositionFromCharIndex(Math.Max(0, state.TextLength - 1)).Y + state.Font.Height * 2 + Sc(26);
-                int max = (int)((ClientSize.Height - Sc(110)) * 0.7);
-                stHost.Height = Math.Max(minState, Math.Min(need, Math.Max(minState, max)));
-            }
-            catch { }
         }
     }
 
     // ------------------------------------------------------------ ventana de informe (se recalcula con "Actualizar")
     class ReportForm : ToolBase
     {
-        RichTextBox box; List<Item> items = new List<Item>(); Label st; Func<List<Item>> collect; string title;
+        ItemsView box; List<Item> items = new List<Item>(); Label st; Func<List<Item>> collect; string title;
 
         public ReportForm(string title, string subtitle, Func<List<Item>> collect) : this(title, subtitle, collect, 700, 560) { }
         public ReportForm(string title, string subtitle, Func<List<Item>> collect, int w, int h) : base(title, subtitle, w, h)
         {
             this.collect = collect; this.title = title;
-            box = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Brand.Panel, DetectUrls = false };
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), Sc(10), Sc(12), Sc(6)) }; host.Controls.Add(box);
+            box = new ItemsView(Sc) { Dock = DockStyle.Fill, DefaultTitle = title };
+            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, Sc(2), 0, 0) }; host.Controls.Add(box);
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
             var bRef = Btn("Actualizar", true, 104); var bCopy = Btn("Copiar", false, 104); var bSave = Btn("Guardar .txt", false, 110);
             st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
@@ -279,7 +301,7 @@ namespace CajaGigaTech
             var th = Brand.Work(this, delegate ()
             {
                 List<Item> r; try { r = collect(); } catch (Exception ex) { r = new List<Item> { new Item("Error", "No se pudo leer", ex.Message) }; }
-                UI(delegate { items = r; ReportRender.Render(box, items, Sc(250)); st.Text = "Listo"; });
+                UI(delegate { items = r; box.Set(items); st.Text = "Listo"; });
             });
             th.IsBackground = true; th.Start();
         }

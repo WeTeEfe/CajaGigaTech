@@ -189,6 +189,7 @@ namespace CajaGigaTech
         public TweaksForm() : base("Ajustes rápidos", "Energía, hibernación, núcleos y efectos visuales", 800, 620, 170)
         {
             StateProvider = State;
+            AddGroup("Plan de energía");
             AddAction("Plan: Alto rendimiento", delegate (Action<string> l)
             {
                 string o = Sys.Out("powercfg.exe", "/setactive SCHEME_MIN");
@@ -202,10 +203,12 @@ namespace CajaGigaTech
                 Sys.Run("powercfg.exe", "-setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100", l); Sys.Run("powercfg.exe", "-setactive SCHEME_CURRENT", l);
                 l("Núcleos mínimos activos con corriente: 100 % (ningún núcleo se aparca).");
             }, null, false, 210);
+            AddGroup("Hibernación e inicio rápido");
             AddAction("Desactivar hibernación", delegate (Action<string> l) { Sys.Run("powercfg.exe", "/hibernate off", l); l("Se libera hiberfil.sys (≈ 40-75 % de la RAM)."); }, "Se desactiva la hibernación y el Inicio rápido, y se borra hiberfil.sys. ¿Continuar?");
             AddAction("Activar hibernación", delegate (Action<string> l) { Sys.Run("powercfg.exe", "/hibernate on", l); l("Hecho."); });
             AddAction("Inicio rápido: desactivar", delegate (Action<string> l) { SetFast(0, l); }, null, false, 190);
             AddAction("Inicio rápido: activar", delegate (Action<string> l) { SetFast(1, l); }, null, false, 190);
+            AddGroup("Suspensión y pantalla");
             AddAction("Nunca suspender (corriente)", delegate (Action<string> l)
             {
                 Sys.Run("powercfg.exe", "/change standby-timeout-ac 0", l); Sys.Run("powercfg.exe", "/change monitor-timeout-ac 0", l); Sys.Run("powercfg.exe", "/change disk-timeout-ac 0", l); l("Con corriente: no se suspende ni se apaga la pantalla.");
@@ -214,6 +217,7 @@ namespace CajaGigaTech
             {
                 Sys.Run("powercfg.exe", "/change standby-timeout-ac 30", l); Sys.Run("powercfg.exe", "/change monitor-timeout-ac 15", l); l("Restaurado.");
             }, null, false, 230);
+            AddGroup("Efectos visuales");
             AddAction("Desactivar transparencias", delegate (Action<string> l) { Transp(0, l); }, null, false, 190);
             AddAction("Activar transparencias", delegate (Action<string> l) { Transp(1, l); }, null, false, 190);
         }

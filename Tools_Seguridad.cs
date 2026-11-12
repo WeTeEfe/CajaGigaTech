@@ -206,7 +206,11 @@ namespace CajaGigaTech
             string fw = Ps.Out("Get-NetFirewallProfile | Select-Object Name,Enabled | ConvertTo-Csv -NoTypeInformation", 60000, out e);
             var f = Csv.Records(fw);
             if (f.Count == 0) r.Add(new Item("Firewall de Windows", "Estado", "no se pudo leer"));
-            foreach (var p in f) r.Add(new Item("Firewall de Windows", "Perfil " + p["Name"], p["Enabled"] == "True" ? "✔ encendido" : "⚠ apagado"));
+            foreach (var p in f)
+            {
+                string n = p["Name"] == "Domain" ? "Red de dominio (trabajo)" : p["Name"] == "Private" ? "Red privada (casa / oficina)" : p["Name"] == "Public" ? "Red pública" : "Perfil " + p["Name"];
+                r.Add(new Item("Firewall de Windows", n, p["Enabled"] == "True" ? "✔ encendido" : "⚠ apagado"));
+            }
             return r;
         }
     }
