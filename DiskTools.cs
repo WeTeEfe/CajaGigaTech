@@ -344,6 +344,7 @@ namespace CajaGigaTech
                 var res = SpaceScanner.Scan(p, exts, grouped, delegate { return cancel || my != gen; }, jb);
                 if (my != gen) return;
                 try { BeginInvoke(new Action(delegate { if (my == gen) Show(res); })); } catch { }
+                if (!cancel) Brand.Done(this, "Análisis de espacio terminado", "Ya puedes ver qué carpetas ocupan más en " + p + ".", true, 10);
             });
             th.IsBackground = true; th.Start();
         }

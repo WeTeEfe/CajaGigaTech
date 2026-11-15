@@ -502,6 +502,10 @@ namespace CajaGigaTech
                 int left = again.Threats.Count + again.Procs.Count + again.Startup.Count + again.BlankFolders.Count;
                 L(left == 0 && again.Hidden.Count == 0 ? "✔ Listo: la USB quedó limpia y con los archivos visibles."
                   : "⚠ Quedan " + left + " señales y " + again.Hidden.Count + " ocultos (ver arriba). Si persisten, analiza con Defender o con el antivirus del cliente.");
+                bool clean = left == 0 && again.Hidden.Count == 0;
+                Brand.Done(this, clean ? "USB recuperada" : "USB revisada, con avisos",
+                    clean ? "La USB quedó limpia y con los archivos visibles." + (q != null ? "\nLo quitado quedó en cuarentena: " + q : "")
+                          : "Quedan " + left + " señales del virus y " + again.Hidden.Count + " archivos ocultos. Analiza con Defender o con el antivirus del cliente.", clean);
                 UI(delegate
                 {
                     busy = false; bScan.Enabled = true; scan = again;

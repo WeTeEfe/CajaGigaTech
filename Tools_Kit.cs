@@ -326,6 +326,7 @@ namespace CajaGigaTech
                 }
                 Brand.Percent(this, 100);
                 L(""); L("Terminado: " + ok + " de " + sel.Count + " descargados.");
+                Brand.Done(this, ok == sel.Count ? "Caché del Kit actualizada" : "Caché actualizada, con avisos", ok + " de " + sel.Count + " instaladores descargados." + (ok < sel.Count ? "\nLos que fallaron salen con ✖ en el registro (se conserva la versión anterior)." : ""), ok == sel.Count);
                 UI(delegate { busy = false; bGo.Enabled = true; Fill(); });
             });
             th.IsBackground = true; th.Start();

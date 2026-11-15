@@ -514,6 +514,8 @@ namespace CajaGigaTech
                     if (Assoc.Apply(c, a, L) == c.Exts.Length) ok++;
                 }
                 L(""); L("Terminado: " + ok + " de " + sel.Count + " tipos de archivo cambiados por completo.");
+                Brand.Done(this, ok == sel.Count ? "Programas predeterminados aplicados" : "Programas predeterminados aplicados, con avisos",
+                    ok + " de " + sel.Count + " tipos de archivo quedaron con el programa elegido." + (ok < sel.Count ? "\nRevisa en el registro las extensiones que no se pudieron cambiar." : "") + "\nSi el Explorador sigue mostrando el icono anterior, se corrige al reiniciar sesión.", ok == sel.Count);
                 UI(delegate { busy = false; bGo.Enabled = true; st.Text = "Terminado. Si el Explorador sigue mostrando el icono anterior, se corrige solo al reiniciar sesión."; Fill(); });
             });
             th.IsBackground = true; th.Start();

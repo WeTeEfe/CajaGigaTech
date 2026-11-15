@@ -209,19 +209,44 @@ namespace CajaGigaTech
         public WinRepairForm() : base("Reparar Windows", "SFC, DISM, comprobación de disco y componentes de Windows Update", 820, 620, 150)
         {
             StateProvider = State;
-            AddAction("SFC /scannow", delegate (Action<string> l) { l("Puede tardar 10-20 minutos…"); Sys.Run("sfc.exe", "/scannow", l, 3600000, true); }, null, false, 150);
-            AddAction("DISM: comprobar estado", delegate (Action<string> l) { Sys.Run("dism.exe", "/Online /Cleanup-Image /CheckHealth", l); Sys.Run("dism.exe", "/Online /Cleanup-Image /ScanHealth", l, 3600000, false); }, null, false, 190);
-            AddAction("DISM: reparar imagen", delegate (Action<string> l) { l("Necesita internet o Windows Update. Puede tardar bastante…"); Sys.Run("dism.exe", "/Online /Cleanup-Image /RestoreHealth", l, 5400000, false); }, null, false, 170);
+            AddAction("SFC /scannow", delegate (Action<string> l)
+            {
+                l("Puede tardar 10-20 minutos…"); int rc = Sys.Run("sfc.exe", "/scannow", l, 3600000, true);
+                var r = Sfc(RunLines, rc); Result(r[0], r[1], r[2] == "ok");
+            }, null, false, 150);
+            AddAction("DISM: comprobar estado", delegate (Action<string> l)
+            {
+                Sys.Run("dism.exe", "/Online /Cleanup-Image /CheckHealth", l); int rc = Sys.Run("dism.exe", "/Online /Cleanup-Image /ScanHealth", l, 3600000, false);
+                var r = DismCheck(RunLines, rc); Result(r[0], r[1], r[2] == "ok");
+            }, null, false, 190);
+            AddAction("DISM: reparar imagen", delegate (Action<string> l)
+            {
+                l("Necesita internet o Windows Update. Puede tardar bastante…"); int rc = Sys.Run("dism.exe", "/Online /Cleanup-Image /RestoreHealth", l, 5400000, false);
+                var r = DismRestore(RunLines, rc); Result(r[0], r[1], r[2] == "ok");
+            }, null, false, 170);
             AddAction("Reparación completa (DISM + SFC)", delegate (Action<string> l)
             {
-                Sys.Run("dism.exe", "/Online /Cleanup-Image /RestoreHealth", l, 5400000, false); l("— ahora SFC —"); Sys.Run("sfc.exe", "/scannow", l, 3600000, true);
-                l("Terminado. Reinicia el equipo.");
+                int rc1 = Sys.Run("dism.exe", "/Online /Cleanup-Image /RestoreHealth", l, 5400000, false);
+                var dism = DismRestore(RunLines, rc1); int from = RunLines.Count;
+                l("— ahora SFC —"); int rc2 = Sys.Run("sfc.exe", "/scannow", l, 3600000, true);
+                var sfc = Sfc(RunLines.Skip(from).ToList(), rc2);
+                bool ok = dism[2] == "ok" && sfc[2] == "ok";
+                Result(ok ? "Reparación completa terminada" : "Reparación completa terminada con avisos",
+                       "DISM: " + dism[0] + "\n" + dism[1] + "\n\nSFC: " + sfc[0] + "\n" + sfc[1] + "\n\nReinicia el equipo para terminar de aplicar los cambios.", ok);
             }, "Ejecuta DISM /RestoreHealth y luego SFC /scannow. Puede tardar una hora. ¿Continuar?", true, 240);
-            AddAction("Comprobar disco C: (solo lectura)", delegate (Action<string> l) { Sys.Run("chkdsk.exe", "C:", l, 3600000, false); }, null, false, 230);
+            AddAction("Comprobar disco C: (solo lectura)", delegate (Action<string> l)
+            {
+                int rc = Sys.Run("chkdsk.exe", "C:", l, 3600000, false);
+                var r = ChkRead(RunLines, rc); Result(r[0], r[1], r[2] == "ok");
+            }, null, false, 230);
             AddAction("Programar chkdsk /f al reiniciar", delegate (Action<string> l)
             {
                 Sys.Run("cmd.exe", "/c echo S| chkdsk C: /f", l); Sys.Run("cmd.exe", "/c echo Y| chkdsk C: /f", l);
-                l("Se revisará C: en el próximo arranque.");
+                string boot = ""; try { using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager")) { var v = k == null ? null : k.GetValue("BootExecute") as string[]; if (v != null) boot = string.Join(" ", v); } } catch { }
+                bool sched = Has(RunLines, "próxima vez", "proxima vez", "next time the system restarts", "se comprobará", "will be checked") || boot.IndexOf(@"\??\C:", StringComparison.OrdinalIgnoreCase) >= 0;
+                Result(sched ? "chkdsk quedó programado" : "No se pudo confirmar que chkdsk quedó programado",
+                       sched ? "La unidad C: se revisará y reparará en el próximo reinicio. El arranque tardará más de lo normal: no apagues el equipo mientras tanto."
+                             : "Revisa el registro. Puedes probar de nuevo o ejecutar «chkdsk C: /f» en un CMD como administrador.", sched);
             }, "Se programará la reparación de C: en el próximo reinicio (el arranque tardará más). ¿Continuar?", false, 230);
             AddAction("Reiniciar Windows Update", delegate (Action<string> l)
             {
@@ -232,6 +257,63 @@ namespace CajaGigaTech
                 foreach (string s in new[] { "cryptsvc", "bits", "wuauserv", "msiserver" }) Sys.Run("net.exe", "start " + s, l);
                 l("Listo: Windows Update empezará de cero.");
             }, "Detiene los servicios de actualización y renombra sus carpetas de caché (se recrean solas). ¿Continuar?", false, 190);
+        }
+
+        // ---- Lectura de lo que respondieron SFC, DISM y chkdsk (en español o inglés): {título, detalle, "ok" | "warn"}
+        static bool Has(List<string> lines, params string[] keys)
+        {
+            foreach (var x in lines) foreach (var k in keys) if (x.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+        static string[] R(string t, string d, bool ok) { return new[] { t, d, ok ? "ok" : "warn" }; }
+
+        static string[] Sfc(List<string> L, int rc)
+        {
+            if (Has(L, "ninguna infracción", "ninguna infraccion", "did not find any integrity"))
+                return R("SFC no encontró archivos dañados", "Los archivos de sistema de Windows están bien. No hay que hacer nada más.", true);
+            if (Has(L, "reparó correctamente", "reparo correctamente", "los reparó", "successfully repaired"))
+                return R("SFC encontró archivos dañados y los reparó", "Reinicia el equipo para terminar de aplicar la reparación.", true);
+            if (Has(L, "no pudo corregir", "no pudo reparar", "unable to fix"))
+                return R("SFC encontró archivos dañados que no pudo reparar", "Ejecuta «DISM: reparar imagen» (necesita internet) y después SFC otra vez, o usa «Reparación completa».", false);
+            if (Has(L, "reparación del sistema pendiente", "reparacion del sistema pendiente", "repair pending"))
+                return R("SFC no se ejecutó: hay una reparación pendiente", "Reinicia el equipo y vuelve a ejecutar SFC.", false);
+            if (Has(L, "no pudo realizar", "could not perform"))
+                return R("SFC no pudo hacer la revisión", "Reinicia y vuelve a probar. Si sigue igual, ejecútalo en Modo seguro.", false);
+            if (Has(L, "administrador", "administrator"))
+                return R("SFC necesita permisos de administrador", "Abre la Caja como administrador y vuelve a probar.", false);
+            return R("SFC terminó sin un resultado claro", "Código de salida " + rc + ". Revisa el registro para ver qué respondió Windows.", false);
+        }
+
+        static string[] DismCheck(List<string> L, int rc)
+        {
+            if (Has(L, "no se puede reparar", "not repairable"))
+                return R("DISM: la imagen de Windows está dañada y NO se puede reparar", "Hace falta reparar con un medio de instalación (USB de Windows) o reinstalar.", false);
+            if (Has(L, "se puede reparar", "is repairable"))
+                return R("DISM encontró daños que se pueden reparar", "Pulsa «DISM: reparar imagen» (necesita internet) y después «SFC /scannow».", false);
+            if (Has(L, "no se detectó ningún daño", "no se detecto ningun daño", "no component store corruption"))
+                return R("DISM: la imagen de Windows está sana", "No se detectaron daños en el almacén de componentes.", true);
+            return R("DISM terminó sin un resultado claro", "Código de salida " + rc + ". Revisa el registro.", rc == 0);
+        }
+
+        static string[] DismRestore(List<string> L, int rc)
+        {
+            if (Has(L, "0x800f081f", "0x800f0906", "0x800f0907", "no se encontraron los archivos de origen", "source files could not be found"))
+                return R("DISM no pudo reparar: no encontró los archivos de reparación", "Revisa la conexión a internet y que Windows Update funcione (prueba «Reiniciar Windows Update»), o repara con una USB de Windows.", false);
+            if (Has(L, "restauración se completó correctamente", "restauracion se completo correctamente", "restore operation completed successfully"))
+                return R("DISM reparó la imagen de Windows", "Ahora conviene ejecutar «SFC /scannow» para reparar los archivos con la imagen ya sana.", true);
+            if (rc == 0 || Has(L, "operación se completó correctamente", "operacion se completo correctamente", "operation completed successfully"))
+                return R("DISM terminó correctamente", "La imagen de Windows quedó revisada y reparada.", true);
+            return R("DISM terminó con error (código " + rc + ")", "Revisa el registro. Suele arreglarse con «Reiniciar Windows Update» y volviendo a intentar.", false);
+        }
+
+        static string[] ChkRead(List<string> L, int rc)
+        {
+            if (Has(L, "no encontró problemas", "no encontro problemas", "sin encontrar problemas", "found no problems"))
+                return R("chkdsk: el disco C: está bien", "Windows revisó el sistema de archivos y no encontró problemas.", true);
+            if (Has(L, "encontró problemas", "encontro problemas", "found problems", "errores en el sistema de archivos", "errors in the file system"))
+                return R("chkdsk encontró errores en C:", "Pulsa «Programar chkdsk /f al reiniciar» para repararlos en el próximo arranque.", false);
+            if (rc == 0) return R("chkdsk: el disco C: está bien", "La revisión de solo lectura terminó sin errores.", true);
+            return R("chkdsk terminó con código " + rc, "Revisa el registro. Si hay errores, programa la reparación al reiniciar.", false);
         }
 
         static bool Pending(out string why)
@@ -636,6 +718,9 @@ namespace CajaGigaTech
                     strip.Set(Sys.Fmt(copiedBytes), dry ? "se copiarían (simulación)" : (badItems == 0 ? "copiados correctamente" : "copiados, con avisos"),
                         okItems + " de " + plan.Count + " carpetas sin problema  ·  " + Plural(copiedFiles, "archivo", "archivos") + "  ·  " + took + (dry ? "" : "  ·  " + root), badItems == 0 ? Brand.Green : Color.FromArgb(190, 110, 0));
                     st.Text = "Listo";
+                    Brand.Done(this, dry ? "Simulación terminada" : badItems == 0 ? "Respaldo terminado" : "Respaldo terminado, con avisos",
+                        Sys.Fmt(copiedBytes) + (dry ? " se copiarían" : " copiados") + " (" + Plural(copiedFiles, "archivo", "archivos") + ").\n" + okItems + " de " + plan.Count + " carpetas sin problema." +
+                        (dry ? "" : "\nGuardado en: " + root) + (badItems > 0 ? "\nRevisa en el registro las carpetas con errores." : ""), badItems == 0);
                 });
             });
             th.IsBackground = true; th.Start();
@@ -680,6 +765,8 @@ namespace CajaGigaTech
                 {
                     SetBusy(false); pbar.Set(100, bad == 0 ? "Restauración terminada" : "Terminada con avisos", took); pbar.Active = false;
                     strip.Set(Sys.Fmt(bytes), bad == 0 ? "restaurados correctamente" : "restaurados, con avisos", plan.Count + " carpetas  ·  " + Plural(files, "archivo", "archivos") + "  ·  " + took, bad == 0 ? Brand.Green : Color.FromArgb(190, 110, 0)); st.Text = "Listo";
+                    Brand.Done(this, bad == 0 ? "Restauración terminada" : "Restauración terminada, con avisos",
+                        Sys.Fmt(bytes) + " restaurados (" + Plural(files, "archivo", "archivos") + ") en " + plan.Count + " carpetas." + (bad > 0 ? "\n" + bad + " carpetas tuvieron errores: revisa el registro." : ""), bad == 0);
                 });
             });
             th.IsBackground = true; th.Start();

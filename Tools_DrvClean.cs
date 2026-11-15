@@ -380,6 +380,10 @@ namespace CajaGigaTech
                 }
                 Brand.Percent(this, 100);
                 L(""); L("Terminado: " + okD + " drivers quitados, " + okG + " dispositivos fantasma quitados" + (bks.Count > 0 ? ", " + okB + " respaldos borrados" : "") + "  ·  " + Sys.Fmt(freed) + " liberados.");
+                bool allOk = okD == drv.Count && okG == gh.Count && okB == bks.Count;
+                Brand.Done(this, allOk ? "Limpieza de drivers terminada" : "Limpieza de drivers terminada, con avisos",
+                    okD + " de " + drv.Count + " drivers antiguos quitados, " + okG + " de " + gh.Count + " dispositivos fantasma" + (bks.Count > 0 ? ", " + okB + " de " + bks.Count + " respaldos borrados" : "") + ".\n" + Sys.Fmt(freed) + " liberados." +
+                    (allOk ? "" : "\nLos que Windows considera en uso no se tocaron (ver el registro)."), allOk);
                 UI(delegate { busy = false; string keep = log.Text; Analyze(); log.Text = keep; });
             });
             th.IsBackground = true; th.Start();

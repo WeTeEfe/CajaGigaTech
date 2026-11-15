@@ -266,6 +266,7 @@ namespace CajaGigaTech
                     var sorted = lv.Items.Cast<ListViewItem>().OrderBy(i => IpKey(i.Text)).ToList();
                     lv.BeginUpdate(); lv.Items.Clear(); foreach (var i in sorted) lv.Items.Add(i); lv.EndUpdate();
                     st.Text = (cancel ? "Detenido" : "Listo") + "  ·  " + lv.Items.Count + " equipos encontrados";
+                    if (!cancel) Brand.Done(this, "Escaneo de la red terminado", lv.Items.Count + (lv.Items.Count == 1 ? " equipo encontrado" : " equipos encontrados") + " en " + total + " direcciones.", true, 5);
                 });
             });
             th.IsBackground = true; th.Start();
@@ -357,6 +358,7 @@ namespace CajaGigaTech
                         c.SetBadge(r.Value >= 0 && r.Value == best ? "Más rápido" : "", 1);
                     }
                     bTest.Enabled = true; st.Text = "Listo: menor latencia = más rápido para ti";
+                    Brand.Done(this, "Medición terminada", best < 0 ? "Ningún DNS respondió: revisa la conexión a internet." : "El más rápido para esta conexión: " + Presets[res.First(x => x.Value == best).Key].Name + " (" + best + " ms).", best >= 0, 3);
                 });
             });
             th.IsBackground = true; th.Start();
@@ -381,6 +383,8 @@ namespace CajaGigaTech
                 }
                 Sys.Out("ipconfig.exe", "/flushdns");
                 Thread.Sleep(1200);
+                bool dnsOk = res.Trim().Length == 0;
+                Brand.Done(this, dnsOk ? "DNS aplicado" : "No se pudo aplicar el DNS", dnsOk ? "«" + name + "» ahora usa " + (idx == 0 ? "el DNS automático (DHCP)" : pr + (se != "" ? " y " + se : "")) + ". La caché DNS se vació." : res.Trim(), dnsOk);
                 UI(delegate { bApply.Enabled = true; int keep = cAd.SelectedIndex; ads = NetUtil.ActiveAdapters(); st.Text = res.Trim().Length == 0 ? "DNS aplicado y caché vaciada" : res.Trim(); ShowCurrent(); });
             });
             th.IsBackground = true; th.Start();

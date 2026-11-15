@@ -422,12 +422,16 @@ namespace CajaGigaTech
             bool keep = oLic, user = oUser, rest = oRest, exp = oExp;
             var th = Brand.Work(this, delegate ()
             {
+                string err = null;
                 try
                 {
                     if (real) OfficeCleaner.Clean(sel, keep, user, rest, exp, L);
                     else OfficeCleaner.Preview(sel, keep, user, L);
                 }
-                catch (Exception ex) { L("ERROR: " + ex.Message); }
+                catch (Exception ex) { L("ERROR: " + ex.Message); err = ex.Message; }
+                if (real) Brand.Done(this, err == null ? "Desinstalación de Office terminada" : "Desinstalación de Office con errores",
+                    err == null ? "Se quitó Office y sus restos. Reinicia el equipo antes de instalar otra versión." : err + "\nRevisa el registro.", err == null);
+                else Brand.Done(this, "Vista previa lista", "Revisa en el registro lo que se quitaría. No se borró nada.", err == null, 5);
                 BeginInvoke(new Action(delegate { busy = false; bGo.Enabled = bPrev.Enabled = bRef.Enabled = true; st.Text = "Listo"; if (real) Detectar(); }));
             });
             th.IsBackground = true; th.Start();

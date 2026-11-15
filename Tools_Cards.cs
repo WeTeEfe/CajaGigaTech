@@ -85,6 +85,7 @@ namespace CajaGigaTech
                 long freed = 0;
                 int hecho = 0; Brand.Percent(this, 0);
                 foreach (var c in sel) { UI(delegate { st.Text = "Limpiando: " + c.Name + "…"; }); Brand.Status(this, "Limpiando: " + c.Name); freed += CleanerCore.Clean(c, null); Brand.Percent(this, ++hecho * 100 / sel.Count); }
+                Brand.Done(this, "Limpieza terminada", "Se liberaron " + Sys.Fmt(freed) + " en " + sel.Count + (sel.Count == 1 ? " categoría." : " categorías.") + "\nLos archivos que estaban en uso se dejaron.", true);
                 UI(delegate { busy = false; bScan.Enabled = bClean.Enabled = true; st.Text = "Liberado: " + Sys.Fmt(freed); Scan(); });
             });
             th.IsBackground = true; th.Start();
@@ -215,7 +216,7 @@ namespace CajaGigaTech
                 UI(delegate
                 {
                     busy = false; bReco.Enabled = bNone.Enabled = true;
-                    MessageBox.Show(this, ok + " de " + names.Count + " apps quitadas." + (ok < names.Count ? "\nLas demás no se dejaron quitar (las protege Windows o están en uso)." : ""), "Quitar bloatware");
+                    Brand.Done(this, ok == names.Count ? "Bloatware quitado" : "Bloatware quitado, con avisos", ok + " de " + names.Count + " apps quitadas." + (ok < names.Count ? "\nLas demás no se dejaron quitar (las protege Windows o están en uso)." : ""), ok == names.Count);
                     LoadList();
                 });
             });
@@ -354,6 +355,8 @@ namespace CajaGigaTech
                     try { Invoke((MethodInvoker)delegate { r = MessageBox.Show(this, "¿Dejar como programas predeterminados lo que se acaba de instalar?\n\n" + string.Join("\n", useful.Select(a => "  • " + a.Name).ToArray()) + "\n\n(Así las fotos, videos, música y comprimidos abren con ellos y no con los de Windows.)", "Programas predeterminados", MessageBoxButtons.YesNo, MessageBoxIcon.Question); }); } catch { }
                     if (r == DialogResult.Yes) { L(""); L("▶ Programas predeterminados"); Assoc.ApplyDefaults(ids, L); }
                 }
+                Brand.Done(this, ok == sel.Count ? "Instalación terminada" : "Instalación terminada, con avisos",
+                    ok + " de " + sel.Count + " programas instalados." + (ok < sel.Count ? "\nLos que fallaron salen con ✖ en el registro." : ""), ok == sel.Count);
                 UI(delegate { busy = false; bGo.Enabled = true; st.Text = "Terminado"; Detect(); });
             });
             th.IsBackground = true; th.Start();

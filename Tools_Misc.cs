@@ -190,39 +190,72 @@ namespace CajaGigaTech
         {
             StateProvider = State;
             AddGroup("Plan de energía");
-            AddAction("Plan: Alto rendimiento", delegate (Action<string> l)
+            var bHigh = AddAction("Plan: Alto rendimiento", delegate (Action<string> l)
             {
                 string o = Sys.Out("powercfg.exe", "/setactive SCHEME_MIN");
                 if (o.Trim().Length > 0) { l("Creando el plan Alto rendimiento…"); string dup = Sys.Out("powercfg.exe", "-duplicatescheme 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"); var g = Regex.Match(dup, @"[0-9a-fA-F\-]{36}"); if (g.Success) Sys.Run("powercfg.exe", "/setactive " + g.Value, l); }
                 l("Hecho.");
             }, null, false, 190);
-            AddAction("Plan: Equilibrado", delegate (Action<string> l) { Sys.Run("powercfg.exe", "/setactive SCHEME_BALANCED", l); l("Hecho."); });
-            AddAction("Desbloquear núcleos (100 %)", delegate (Action<string> l)
+            var bBal = AddAction("Plan: Equilibrado", delegate (Action<string> l) { Sys.Run("powercfg.exe", "/setactive SCHEME_BALANCED", l); l("Hecho."); });
+            var bCores = AddAction("Desbloquear núcleos (100 %)", delegate (Action<string> l)
             {
                 Sys.Run("powercfg.exe", "-attributes SUB_PROCESSOR 0cc5b647-c1df-4637-891a-dec35c318583 -ATTRIB_HIDE", l);
                 Sys.Run("powercfg.exe", "-setacvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES 100", l); Sys.Run("powercfg.exe", "-setactive SCHEME_CURRENT", l);
                 l("Núcleos mínimos activos con corriente: 100 % (ningún núcleo se aparca).");
             }, null, false, 210);
             AddGroup("Hibernación e inicio rápido");
-            AddAction("Desactivar hibernación", delegate (Action<string> l) { Sys.Run("powercfg.exe", "/hibernate off", l); l("Se libera hiberfil.sys (≈ 40-75 % de la RAM)."); }, "Se desactiva la hibernación y el Inicio rápido, y se borra hiberfil.sys. ¿Continuar?");
-            AddAction("Activar hibernación", delegate (Action<string> l) { Sys.Run("powercfg.exe", "/hibernate on", l); l("Hecho."); });
-            AddAction("Inicio rápido: desactivar", delegate (Action<string> l) { SetFast(0, l); }, null, false, 190);
-            AddAction("Inicio rápido: activar", delegate (Action<string> l) { SetFast(1, l); }, null, false, 190);
+            var bHibOff = AddAction("Desactivar hibernación", delegate (Action<string> l) { Sys.Run("powercfg.exe", "/hibernate off", l); l("Se libera hiberfil.sys (≈ 40-75 % de la RAM)."); }, "Se desactiva la hibernación y el Inicio rápido, y se borra hiberfil.sys. ¿Continuar?");
+            var bHibOn = AddAction("Activar hibernación", delegate (Action<string> l) { Sys.Run("powercfg.exe", "/hibernate on", l); l("Hecho."); });
+            var bFastOff = AddAction("Inicio rápido: desactivar", delegate (Action<string> l) { SetFast(0, l); }, null, false, 190);
+            var bFastOn = AddAction("Inicio rápido: activar", delegate (Action<string> l) { SetFast(1, l); }, null, false, 190);
             AddGroup("Suspensión y pantalla");
-            AddAction("Nunca suspender (corriente)", delegate (Action<string> l)
+            var bNever = AddAction("Nunca suspender (corriente)", delegate (Action<string> l)
             {
                 Sys.Run("powercfg.exe", "/change standby-timeout-ac 0", l); Sys.Run("powercfg.exe", "/change monitor-timeout-ac 0", l); Sys.Run("powercfg.exe", "/change disk-timeout-ac 0", l); l("Con corriente: no se suspende ni se apaga la pantalla.");
             }, null, false, 210);
-            AddAction("Restaurar tiempos (30 / 15 min)", delegate (Action<string> l)
+            var bTimes = AddAction("Restaurar tiempos (30 / 15 min)", delegate (Action<string> l)
             {
                 Sys.Run("powercfg.exe", "/change standby-timeout-ac 30", l); Sys.Run("powercfg.exe", "/change monitor-timeout-ac 15", l); l("Restaurado.");
             }, null, false, 230);
             AddGroup("Efectos visuales");
-            AddAction("Desactivar transparencias", delegate (Action<string> l) { Transp(0, l); }, null, false, 190);
-            AddAction("Activar transparencias", delegate (Action<string> l) { Transp(1, l); }, null, false, 190);
+            var bTrOff = AddAction("Desactivar transparencias", delegate (Action<string> l) { Transp(0, l); }, null, false, 190);
+            var bTrOn = AddAction("Activar transparencias", delegate (Action<string> l) { Transp(1, l); }, null, false, 190);
             AddGroup("Archivos");
-            AddAction("Activar rutas largas", delegate (Action<string> l) { LongPaths(1, l); }, null, false, 190);
-            AddAction("Desactivar rutas largas", delegate (Action<string> l) { LongPaths(0, l); }, null, false, 190);
+            var bLpOn = AddAction("Activar rutas largas", delegate (Action<string> l) { LongPaths(1, l); }, null, false, 190);
+            var bLpOff = AddAction("Desactivar rutas largas", delegate (Action<string> l) { LongPaths(0, l); }, null, false, 190);
+
+            // la opción que está puesta ahora se marca (se revisa al abrir y después de cada acción)
+            Current(bHigh, delegate { return PlanNow() == "high"; }); Current(bBal, delegate { return PlanNow() == "balanced"; });
+            Current(bCores, delegate { return Sys.PowercfgAcPercent(Sys.Out("powercfg.exe", "/q SCHEME_CURRENT SUB_PROCESSOR CPMINCORES")) == 100; });
+            Current(bHibOn, delegate { return HibOn(); }); Current(bHibOff, delegate { return !HibOn(); });
+            Current(bFastOn, delegate { return RegInt(Registry.LocalMachine, PowerKey, "HiberbootEnabled", 1) == 1; }); Current(bFastOff, delegate { return RegInt(Registry.LocalMachine, PowerKey, "HiberbootEnabled", 1) == 0; });
+            Current(bNever, delegate { return AcSeconds("SUB_SLEEP STANDBYIDLE") == 0 && AcSeconds("SUB_VIDEO VIDEOIDLE") == 0; });
+            Current(bTimes, delegate { return AcSeconds("SUB_SLEEP STANDBYIDLE") == 1800 && AcSeconds("SUB_VIDEO VIDEOIDLE") == 900; });
+            Current(bTrOn, delegate { return RegInt(Registry.CurrentUser, ThemeKey, "EnableTransparency", 1) == 1; }); Current(bTrOff, delegate { return RegInt(Registry.CurrentUser, ThemeKey, "EnableTransparency", 1) == 0; });
+            Current(bLpOn, delegate { return RegInt(Registry.LocalMachine, FsKey, "LongPathsEnabled", 0) == 1; }); Current(bLpOff, delegate { return RegInt(Registry.LocalMachine, FsKey, "LongPathsEnabled", 0) == 0; });
+        }
+
+        const string ThemeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        static int RegInt(RegistryKey hive, string key, string name, int def)
+        {
+            try { using (var k = hive.OpenSubKey(key)) return k == null ? def : Convert.ToInt32(k.GetValue(name, def)); } catch { return def; }
+        }
+        static bool HibOn()
+        {
+            bool hib = File.Exists(@"C:\hiberfil.sys");
+            return RegInt(Registry.LocalMachine, PowerKey, "HibernateEnabled", hib ? 1 : 0) == 1;
+        }
+        // segundos con corriente (0 = nunca) de un ajuste de energía del plan actual; -1 si no se pudo leer
+        static int AcSeconds(string subAndSetting) { return Sys.PowercfgAcPercent(Sys.Out("powercfg.exe", "/q SCHEME_CURRENT " + subAndSetting)); }
+        // "high" (Alto o Máximo rendimiento), "balanced" u otro
+        static string PlanNow()
+        {
+            string o = Sys.Out("powercfg.exe", "/getactivescheme");
+            if (o.IndexOf("381b4222-f694-41f1-8a5d-c2a2b8436cf5", StringComparison.OrdinalIgnoreCase) >= 0) return "balanced";
+            if (o.IndexOf("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", StringComparison.OrdinalIgnoreCase) >= 0 || o.IndexOf("e9a42b02-d5df-448d-aa00-03f14749eb61", StringComparison.OrdinalIgnoreCase) >= 0) return "high";
+            if (Regex.IsMatch(o, @"alto rendimiento|máximo rendimiento|maximo rendimiento|high performance|ultimate performance", RegexOptions.IgnoreCase)) return "high";
+            if (Regex.IsMatch(o, @"equilibrado|balanced", RegexOptions.IgnoreCase)) return "balanced";
+            return "";
         }
 
         // Quita el límite de 260 caracteres para los programas que lo admiten (7-Zip, robocopy, PowerShell, programas
@@ -410,7 +443,7 @@ namespace CajaGigaTech
         public NoSleepForm() : base("Sin Suspensión", "Pensado para LDPlayer: evita que el equipo se duerma o apague la pantalla mientras esté abierto", 820, 560, 190)
         {
             StateProvider = State;
-            AddAction("Mantener despierto ahora", delegate (Action<string> l)
+            var bOn = AddAction("Mantener despierto ahora", delegate (Action<string> l)
             {
                 if (Manual) { l("Ya estaba activo."); return; }
                 release = new ManualResetEvent(false); var ev = release; var ready = new ManualResetEvent(false);
@@ -421,12 +454,12 @@ namespace CajaGigaTech
                 }); holder.IsBackground = true; holder.Start(); ready.WaitOne(3000);
                 l("✔ Activo: el equipo no se suspenderá y la pantalla no se apagará mientras esta ventana esté abierta.");
             }, null, true, 230);
-            AddAction("Dejar de mantener despierto", delegate (Action<string> l)
+            var bOff = AddAction("Dejar de mantener despierto", delegate (Action<string> l)
             {
                 if (!Manual) { l("No estaba activo."); return; }
                 release.Set(); holder.Join(2000); l("Desactivado: Windows vuelve a suspender según tu plan de energía.");
             }, null, false, 230);
-            AddAction("Iniciar vigilante de LDPlayer", delegate (Action<string> l)
+            var bWOn = AddAction("Iniciar vigilante de LDPlayer", delegate (Action<string> l)
             {
                 if (Vigilante().Length > 0) { l("El vigilante ya está corriendo."); return; }
                 string p = Catalog.Find("nosleep").FindExe();
@@ -434,12 +467,14 @@ namespace CajaGigaTech
                 try { Process.Start(new ProcessStartInfo(p) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(p) }); } catch (Exception ex) { l("No se pudo iniciar: " + ex.Message); return; }
                 Thread.Sleep(1200); l(Vigilante().Length > 0 ? "✔ Vigilante iniciado (corre oculto; mantiene despierto solo mientras LDPlayer esté abierto)." : "No se pudo confirmar que el vigilante arrancó.");
             }, "Inicia SinSuspension.exe en segundo plano. Solo mantiene el equipo despierto mientras LDPlayer esté abierto.", false, 230);
-            AddAction("Detener vigilante de LDPlayer", delegate (Action<string> l)
+            var bWOff = AddAction("Detener vigilante de LDPlayer", delegate (Action<string> l)
             {
                 var ps = Vigilante(); if (ps.Length == 0) { l("El vigilante no estaba corriendo."); return; }
                 foreach (var p in ps) { try { p.Kill(); } catch { } }
                 l("Vigilante detenido.");
             }, null, false, 230);
+            Current(bOn, delegate { return Manual; }); Current(bOff, delegate { return !Manual; });
+            Current(bWOn, delegate { return Vigilante().Length > 0; }); Current(bWOff, delegate { return Vigilante().Length == 0; });
         }
 
         static Process[] Vigilante() { try { return Process.GetProcessesByName("SinSuspension"); } catch { return new Process[0]; } }

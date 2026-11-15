@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.16.3";
+        public const string Version = "1.17.0";
 
         public static void About(IWin32Window owner)
         {
@@ -107,6 +107,7 @@ namespace CajaGigaTech
 
         public static void Open(Tool t, bool blocking)
         {
+            Recent.Add(t.Id);
             if (t.Make != null)
             {
                 var f = t.Make();
@@ -116,6 +117,31 @@ namespace CajaGigaTech
             string p = t.FindExe();
             if (p == null) { MessageBox.Show("No se encontró " + t.Exe + "\nColócalo junto a la Caja o en Release.", "GigaTech"); return; }
             try { Process.Start(new ProcessStartInfo(p) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(p) }); } catch (Exception ex) { MessageBox.Show(ex.Message); }
+        }
+    }
+
+    // Últimas herramientas abiertas (desde «Todas», las tarjetas o el clic derecho), la más reciente primero
+    static class Recent
+    {
+        const int Max = 8;
+        static string FilePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GigaTech", "recientes.txt"); } }
+
+        public static List<Tool> Load()
+        {
+            try { if (File.Exists(FilePath)) return File.ReadAllLines(FilePath).Select(Catalog.Find).Where(t => t != null).Distinct().Take(Max).ToList(); }
+            catch { }
+            return new List<Tool>();
+        }
+
+        public static void Add(string id)
+        {
+            try
+            {
+                var ids = new List<string> { id }; ids.AddRange(Load().Select(t => t.Id).Where(x => x != id));
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.WriteAllLines(FilePath, ids.Take(Max).ToArray());
+            }
+            catch { }   // sin permiso o disco lleno: no es motivo para no abrir la herramienta
         }
     }
 
@@ -146,14 +172,14 @@ namespace CajaGigaTech
             Text = "Caja de Herramientas · GigaTech";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Sc(980), Sc(600)); MinimumSize = new Size(Sc(560), Sc(540));
+            ClientSize = new Size(Sc(1160), Sc(640)); MinimumSize = new Size(Sc(560), Sc(540));
             BackColor = Brand.Bg; Font = Brand.Body(9f);
 
             var head = Brand.Header("Caja de Herramientas", "Soporte técnico · GigaTech", Sc);
             // categorias en una columna a la izquierda; la activa se ilumina y a la derecha salen sus herramientas
             var content = new Panel { Dock = DockStyle.Fill, BackColor = Brand.Panel, Padding = new Padding(Sc(4)) };
-            var side = new FlowLayoutPanel { Dock = DockStyle.Left, Width = Sc(190), FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(Sc(10), Sc(12), Sc(6), Sc(8)) };
-            var panels = new Dictionary<string, FlowLayoutPanel>(); var cats = new Dictionary<string, Label>();
+            var side = new FlowLayoutPanel { Dock = DockStyle.Left, Width = Sc(190), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(Sc(10), Sc(12), Sc(6), Sc(8)) };
+            var panels = new Dictionary<string, Control>(); var cats = new Dictionary<string, Label>();
             string current = null;
             Color idle = Brand.Bg, hover = Color.FromArgb(226, 240, 226);
             Action<string> show = delegate (string tn)
@@ -161,14 +187,20 @@ namespace CajaGigaTech
                 current = tn;
                 foreach (var kv in cats) { bool on = kv.Key == tn; kv.Value.BackColor = on ? Brand.Primary : idle; kv.Value.ForeColor = on ? Color.White : Brand.Dark; }
                 content.Controls.Clear(); content.Controls.Add(panels[tn]);
+                var all = panels[tn] as AllToolsView; if (all != null) all.FocusSearch();
             };
-            foreach (string tn in Catalog.Tabs)
+            // «Todas» (arriba): todas las herramientas en un árbol con buscador; después, una entrada por categoría
+            foreach (string tn in new[] { AllTab }.Concat(Catalog.Tabs))
             {
-                var fl = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(Sc(10)), AutoScroll = true, BackColor = Brand.Panel };
-                foreach (var t in Catalog.All.Where(x => x.Tab == tn)) fl.Controls.Add(Tile(t));
-                panels[tn] = fl;
+                if (tn == AllTab) panels[tn] = new AllToolsView(Sc);
+                else
+                {
+                    var fl = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(Sc(10)), AutoScroll = true, BackColor = Brand.Panel };
+                    foreach (var t in Catalog.All.Where(x => x.Tab == tn)) fl.Controls.Add(Tile(t));
+                    panels[tn] = fl;
+                }
                 string name = tn;
-                var b = new Label { Text = tn, AutoSize = false, Size = new Size(Sc(172), Sc(40)), Margin = new Padding(0, Sc(2), 0, Sc(2)), Font = Brand.Sub(10.5f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Sc(44), 0, 0, 0), BackColor = idle, ForeColor = Brand.Dark, Cursor = Cursors.Hand };
+                var b = new Label { Text = tn, AutoSize = false, Size = new Size(Sc(172), Sc(40)), Margin = new Padding(0, Sc(2), 0, tn == AllTab ? Sc(12) : Sc(2)), Font = Brand.Sub(10.5f), TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Sc(44), 0, 0, 0), BackColor = idle, ForeColor = Brand.Dark, Cursor = Cursors.Hand };
                 b.Paint += delegate (object s, PaintEventArgs e)
                 {
                     bool on = current == name;
@@ -179,7 +211,10 @@ namespace CajaGigaTech
                 b.MouseLeave += delegate { if (current != name) b.BackColor = idle; };
                 cats[tn] = b; side.Controls.Add(b);
             }
-            show(Catalog.Tabs[0]);
+            show(AllTab);     // abre en «Todas»: todo a la vista y el cursor ya en el buscador
+            Shown += delegate { var a = panels[AllTab] as AllToolsView; if (current == AllTab && a != null) a.FocusSearch(); };
+            KeyPreview = true;     // Ctrl+F: ir a «Todas» y escribir para buscar
+            KeyDown += delegate (object s, KeyEventArgs e) { if (e.Control && e.KeyCode == Keys.F) { show(AllTab); e.SuppressKeyPress = true; } };
 
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
             bMenu = new Button { Size = new Size(Sc(260), Sc(30)), Location = new Point(Sc(12), Sc(9)) }; Brand.StyleButton(bMenu, false);
@@ -216,11 +251,14 @@ namespace CajaGigaTech
             return p;
         }
 
+        public const string AllTab = "Todas";
         readonly Font tabFont = new Font("Segoe MDL2 Assets", 14f, GraphicsUnit.Point);
-        static string TabGlyph(string tab)
+        internal static string TabGlyph(string tab)
         {
             switch (tab)
             {
+                case AllTab: return "";
+
                 case "Sistema": return "";     case "Discos": return "";      case "Programas": return "";
                 case "Reparación": return "";  case "Respaldos": return "";   case "Seguridad": return "";
                 case "Red": return "";         case "Rendimiento": return ""; default: return "";
@@ -228,7 +266,7 @@ namespace CajaGigaTech
         }
 
         // Iconos de las tarjetas: glifos de la fuente Segoe MDL2 Assets (incluida en Windows 10/11, no pesa en el .exe)
-        static string Glyph(string id)
+        internal static string Glyph(string id)
         {
             string c;
             switch (id)

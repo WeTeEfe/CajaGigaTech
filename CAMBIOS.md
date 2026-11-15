@@ -2,6 +2,16 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.17.0
+- La Caja abre en la nueva vista **Todas**: las 44 herramientas a la vista a la vez, en columnas por categoría, sin plegar nada ni bajar. Un clic abre la herramienta; abajo se lee para qué sirve la que se señala.
+- **Buscador** con el cursor ya puesto: se escribe y lo que no coincide se apaga en su sitio (nada cambia de lugar). Sin tildes ni mayúsculas y con varias palabras («wifi clave»). Enter abre la marcada, flechas arriba/abajo y a los lados cambian de resultado, Esc borra. **Ctrl+F** vuelve a «Todas» desde cualquier categoría.
+- **Recientes**: junto al buscador, las últimas herramientas abiertas (desde «Todas», las tarjetas o el clic derecho), un clic y se abren. Se guardan en `%AppData%\GigaTech\recientes.txt`.
+- Las categorías de siempre siguen en el menú lateral. Ventana del lanzador de 1160×640 para que quepan las 4 columnas.
+- **Aviso de «Terminado»** en todas las tareas con progreso: ventana con el resultado (✔ verde o ⚠ ámbar si hubo problemas), cuánto tardó y a qué hora terminó; si la Caja estaba detrás de otra ventana, parpadea en la barra de tareas y suena. Está en todas las herramientas de botones (Reparar Windows, Red, Seguridad, Windows Update, Drivers, Store, Explorer, Impresión, Ajustes…) y en Limpiador, Bloatware, Kit post-formateo, caché del Kit, Limpiador de drivers, Respaldo y restauración, Desinstalar (y borrado de restos), Recuperar USB, Programas predeterminados, Desinstalador de Office, DNS y escáner de LAN. Las acciones instantáneas que salen bien solo lo indican abajo, sin ventana; los análisis solo avisan si tardaron.
+- **Reparar Windows dice el resultado** en palabras: SFC (sin daños / reparó / no pudo reparar / reparación pendiente), DISM comprobar (sana / reparable / no reparable), DISM reparar (reparada / faltan archivos de origen 0x800f081f), chkdsk (disco bien / encontró errores) y chkdsk programado (confirmado leyendo la respuesta y el arranque de Windows). Cada uno con el paso siguiente recomendado. La reparación completa resume DISM y SFC juntos.
+- **Opciones de encender/apagar marcadas**: el botón de la opción que está puesta ahora sale en verde con «✔ … · actual» (se revisa al abrir y después de cada acción). En Ajustes rápidos (plan, núcleos, hibernación, inicio rápido, suspensión, transparencias, rutas largas), Defender/UAC/Firewall, Control de Windows Update (qué plazo está puesto, sin postergación o bloqueo total) y Sin Suspensión.
+- Los valores de energía también se leen en Windows en inglés.
+
 ## 1.16.2
 - Limpiador de drivers: nueva sección **Respaldos de drivers quitados**, una tarjeta por limpieza anterior (fecha, cantidad de drivers y tamaño). Vienen marcados los de más de 30 días; el más reciente nunca viene marcado (sirve para deshacer la última limpieza). Se borran con «Limpiar lo marcado» y suman al espacio a liberar.
 

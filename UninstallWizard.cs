@@ -656,7 +656,7 @@ namespace CajaGigaTech
                     if (!skipAll)
                     {
                         var items = batch ? LeftoverScanner.Merge(found) : found;
-                        if (items.Count == 0) { if (skipped.Count < progs.Count) MessageBox.Show(this, batch ? "No se encontraron restos de los programas procesados." : "No se encontraron restos de «" + progs[0].Name + "».", "Buscar restos", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+                        if (items.Count == 0) { if (skipped.Count < progs.Count) Brand.Done(this, batch ? "Desinstalación terminada" : "«" + progs[0].Name + "» desinstalado", batch ? "No quedaron restos de los programas procesados." : "No quedaron restos del programa.", true); }
                         else using (var dlg = new LeftoversDialog(batch ? progs.Count + " programas" : progs[0].Name, items, batch)) dlg.ShowDialog(this);
                     }
                     Load();
@@ -778,6 +778,8 @@ namespace CajaGigaTech
                     foreach (ListViewItem it in lv.Items) { var l = (Leftover)it.Tag; if (chosen.Contains(l) && Gone(l)) gone.Add(it); }
                     foreach (var it in gone) lv.Items.Remove(it); updating = false; Refresh2();
                     L(""); L(lv.Items.Count == 0 ? "✔ Listo: no quedan restos." : "Terminado. Los que siguen en la lista no se pudieron borrar (míralos arriba).");
+                    Brand.Done(this, lv.Items.Count == 0 ? "Restos borrados" : "Restos borrados, con avisos",
+                        gone.Count + " de " + chosen.Count + " elementos borrados en " + swRemove.Elapsed.ToString(@"mm\:ss") + "." + (lv.Items.Count > 0 ? "\nLos que siguen en la lista no se pudieron borrar." : "") + (reboot ? "\nAlgunos archivos se borrarán al reiniciar." : ""), lv.Items.Count == 0);
                     if (reboot && MessageBox.Show(this, "Algunos archivos estaban en uso y se borrarán al reiniciar el equipo.\n\n¿Reiniciar ahora?", "Reiniciar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                         Sys.Run("shutdown.exe", "/r /t 10", null, 10000, false);
                 });

@@ -70,7 +70,9 @@ namespace CajaGigaTech
         {
             foreach (string linea in salidaQ.Split('\n'))
             {
-                if (linea.IndexOf("alterna", StringComparison.OrdinalIgnoreCase) < 0 || linea.IndexOf("actual", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                bool es = linea.IndexOf("alterna", StringComparison.OrdinalIgnoreCase) >= 0 && linea.IndexOf("actual", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool en = linea.IndexOf("Current AC Power", StringComparison.OrdinalIgnoreCase) >= 0;      // Windows en inglés
+                if (!es && !en) continue;
                 var m = System.Text.RegularExpressions.Regex.Match(linea, @"0x([0-9a-fA-F]+)");
                 if (m.Success) return Convert.ToInt32(m.Groups[1].Value, 16);
             }
@@ -143,6 +145,37 @@ namespace CajaGigaTech
         bool logOpen; ToolTip tips = new ToolTip();
         public Func<List<Item>> StateProvider;
 
+        // ---- Resultado de la acción en curso (lo muestra el aviso de «Terminado»)
+        List<string> runLines = new List<string>(); string resTitle, resDetail; bool resOk = true, resSet;
+        // La acción puede dar su propio resultado (si no, se usa la última línea del registro y se buscan errores)
+        protected void Result(string title, string detail, bool ok) { resTitle = title; resDetail = detail; resOk = ok; resSet = true; }
+        protected List<string> RunLines { get { lock (runLines) return new List<string>(runLines); } }
+
+        // ---- Opciones de encender/apagar: se marca la que está puesta ahora (se revisa con el estado)
+        class Mark { public Button B; public Func<bool> On; public string Text; public bool Primary; public bool Now; }
+        List<Mark> marks = new List<Mark>();
+        protected void Current(Button b, Func<bool> isOn) { if (b != null) marks.Add(new Mark { B = b, On = isOn, Text = b.Text, Primary = b.FlatAppearance.BorderSize == 0 }); }
+        void ApplyMarks()
+        {
+            foreach (var m in marks)
+            {
+                var b = m.B; if (b.IsDisposed) continue;
+                b.Text = m.Now ? "✔  " + m.Text + "   · actual" : m.Text;
+                if (m.Now && b.Enabled)
+                {
+                    b.BackColor = Color.FromArgb(214, 236, 210); b.ForeColor = Brand.Primary;
+                    b.FlatAppearance.BorderSize = 2; b.FlatAppearance.BorderColor = Brand.Green; b.FlatAppearance.MouseOverBackColor = Color.FromArgb(200, 228, 196);
+                }
+                else
+                {   // estilo normal (sin volver a llamar a StyleButton, que sumaría otro manejador)
+                    b.FlatAppearance.BorderSize = m.Primary ? 0 : 1; b.FlatAppearance.BorderColor = Color.FromArgb(190, 190, 190);
+                    b.FlatAppearance.MouseOverBackColor = m.Primary ? Brand.PrimaryHover : Color.FromArgb(228, 232, 229);
+                    if (b.Enabled) { b.BackColor = m.Primary ? Brand.Primary : Brand.Panel; b.ForeColor = m.Primary ? Color.White : Brand.Dark; }
+                }
+            }
+            if (marks.Count > 0) FitButtons();
+        }
+
         public ActionForm(string title, string subtitle, int w, int h, int stateHeight) : base(title, subtitle, w, h)
         {
             state = new ItemsView(Sc) { Dock = DockStyle.Fill, Visible = stateHeight > 0 };
@@ -181,6 +214,7 @@ namespace CajaGigaTech
                 var m = PctLine.Match(s); int v;
                 if (m.Success && int.TryParse(m.Groups[1].Value, out v) && v >= 0 && v <= 100) Brand.Percent(this, v);
             }
+            lock (runLines) runLines.Add(s ?? "");
             UI(delegate { if (!logOpen) SetLog(true); log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); });
         }
 
@@ -199,7 +233,26 @@ namespace CajaGigaTech
             btns.ResumeLayout();
         }
 
-        public void AddAction(string text, Action<Action<string>> run, string confirm, bool primary, int width)
+        // Sin resultado propio: se avisa con la última línea del registro; si alguna línea parece un error, el aviso sale en ámbar
+        static readonly string[] Bad = { "ERROR", "No se pudo", "no se pudo", "✖", "⚠", "Acceso denegado", "denegado", "falló", "Error " };
+        void Finish(string action, DateTime t0)
+        {
+            var lines = RunLines.Select(x => x.Trim()).Where(x => x.Length > 0 && !x.StartsWith("▶")).ToList();
+            string title = resTitle, detail = resDetail; bool ok = resOk;
+            if (!resSet)
+            {
+                var bad = lines.Where(x => Bad.Any(b => x.IndexOf(b, StringComparison.Ordinal) >= 0)).ToList();
+                ok = bad.Count == 0;
+                title = (ok ? "Listo: " : "Terminó con avisos: ") + action;
+                detail = ok ? (lines.Count > 0 ? lines[lines.Count - 1] : "") : string.Join("\n", bad.Take(3).ToArray()) + (bad.Count > 3 ? "\n… (ver el registro)" : "");
+            }
+            if (detail != null && detail.Length > 600) detail = detail.Substring(0, 600) + "…";
+            // las acciones rápidas que salen bien solo avisan abajo (sin ventana); las largas, las que dan resultado y las que fallan, con ventana
+            if (resSet || !ok || (DateTime.Now - t0).TotalSeconds >= 3) Brand.Done(this, title, detail, ok);
+            UI(delegate { status.Text = (ok ? "✔ " : "⚠ ") + title + "  ·  " + DateTime.Now.ToString("HH:mm"); status.ForeColor = ok ? Brand.Primary : Color.FromArgb(190, 110, 0); });
+        }
+
+        public Button AddAction(string text, Action<Action<string>> run, string confirm, bool primary, int width)
         {
             var b = Btn(text, primary, 256); b.Margin = new Padding(Sc(4), Sc(3), Sc(4), Sc(3)); all.Add(b);
             b.TextAlign = ContentAlignment.MiddleLeft; b.Padding = new Padding(Sc(8), 0, Sc(4), 0);
@@ -208,15 +261,18 @@ namespace CajaGigaTech
             {
                 if (busy) return;
                 if (confirm != null && MessageBox.Show(this, confirm, text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-                busy = true; foreach (var x in all) x.Enabled = false; status.Text = "Trabajando…"; SetLog(true); log.AppendText((log.TextLength > 0 ? "\n" : "") + "▶ " + text + "\n"); Brand.Status(this, text);
+                lock (runLines) runLines.Clear(); resSet = false; resOk = true; resTitle = resDetail = null; DateTime t0 = DateTime.Now;
+                busy = true; foreach (var x in all) x.Enabled = false; status.Text = "Trabajando…"; status.ForeColor = Brand.Muted; SetLog(true); log.AppendText((log.TextLength > 0 ? "\n" : "") + "▶ " + text + "\n"); Brand.Status(this, text);
                 var th = Brand.Work(this, delegate ()
                 {
                     try { run(Log); } catch (Exception ex) { Log("ERROR: " + ex.Message); }
-                    UI(delegate { busy = false; foreach (var x in all) x.Enabled = true; status.Text = "Listo"; RefreshState(); });
+                    Finish(text, t0);
+                    UI(delegate { busy = false; foreach (var x in all) x.Enabled = true; ApplyMarks(); RefreshState(); });
                 });
                 th.IsBackground = true; th.Start();
             };
             btns.Controls.Add(b); if (IsHandleCreated) FitButtons();
+            return b;
         }
         // Titulo de grupo en la columna de acciones (ordena los botones por tema)
         public void AddGroup(string title)
@@ -225,8 +281,8 @@ namespace CajaGigaTech
             l.Paint += delegate (object s, PaintEventArgs e) { using (var p = new Pen(Color.FromArgb(201, 209, 203))) e.Graphics.DrawLine(p, 0, l.Height - 1, l.Width, l.Height - 1); };
             btns.Controls.Add(l);
         }
-        public void AddAction(string text, Action<Action<string>> run) { AddAction(text, run, null, false, 170); }
-        public void AddAction(string text, Action<Action<string>> run, string confirm) { AddAction(text, run, confirm, false, 170); }
+        public Button AddAction(string text, Action<Action<string>> run) { return AddAction(text, run, null, false, 170); }
+        public Button AddAction(string text, Action<Action<string>> run, string confirm) { return AddAction(text, run, confirm, false, 170); }
 
         public void RefreshState()
         {
@@ -234,7 +290,8 @@ namespace CajaGigaTech
             var th = Brand.Work(this, delegate ()
             {
                 List<Item> items; try { items = StateProvider(); } catch (Exception ex) { items = new List<Item> { new Item("", "No se pudo leer el estado", ex.Message) }; }
-                UI(delegate { state.Set(items); });
+                foreach (var m in marks) { try { m.Now = m.On(); } catch { m.Now = false; } }   // después del estado: puede usar lo que este leyó
+                UI(delegate { state.Set(items); ApplyMarks(); });
             });
             th.IsBackground = true; th.Start();
         }

@@ -130,7 +130,7 @@ namespace CajaGigaTech
                 DefenderPolicy.LowImpact(paths, 3, l);
             }, "Esto NO apaga Defender (sin otro antivirus, apagarlo del todo deja la PC expuesta y Windows lo reactiva solo consumiendo recursos mientras tanto). En su lugar: excluye las carpetas que indiques y programa el análisis completo a las 3 de la madrugada con poca CPU. ¿Continuar?", false, 300);
             AddAction("Quitar exclusiones y horario", delegate (Action<string> l) { DefenderPolicy.ClearLowImpact(l); }, null, false, 200);
-            AddAction("Pausar Defender por completo", delegate (Action<string> l)
+            var bPause = AddAction("Pausar Defender por completo", delegate (Action<string> l)
             {
                 if (DefenderPolicy.TamperOn())
                 {
@@ -143,25 +143,48 @@ namespace CajaGigaTech
                 Ps.Log("Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableBlockAtFirstSeen $true -DisableIOAVProtection $true -DisableScriptScanning $true -ErrorAction SilentlyContinue; Start-Sleep 2; " +
                        "if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'NO se pudo pausar: Windows lo impide. Apaga primero la Proteccion contra alteraciones en Seguridad de Windows > Proteccion antivirus > Configuracion, y vuelve a intentar.' } else { 'Defender en pausa: proteccion en tiempo real APAGADA. Windows puede reactivarla solo tras reiniciar; usa Reanudar para volver a encenderla.' }", l);
             }, "Esto APAGA la protección en tiempo real de Defender (y la vigilancia de comportamiento, scripts y descargas). El equipo queda sin protección hasta que pulses «Reanudar Defender». ¿Continuar?", false, 300);
-            AddAction("Reanudar Defender", delegate (Action<string> l)
+            var bResume = AddAction("Reanudar Defender", delegate (Action<string> l)
             {
                 Ps.Log("Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableBlockAtFirstSeen $false -DisableIOAVProtection $false -DisableScriptScanning $false -ErrorAction SilentlyContinue; Start-Sleep 2; " +
                        "if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'Defender reanudado: proteccion en tiempo real ACTIVA.' } else { 'No se pudo confirmar: revisa Seguridad de Windows.' }", l);
             }, null, true, 200);
             AddAction("Abrir Seguridad de Windows", delegate (Action<string> l) { try { Process.Start("windowsdefender:"); } catch (Exception ex) { l(ex.Message); } }, null, false, 210);
             AddGroup("Control de cuentas (UAC)");
-            AddAction("UAC: nunca notificar", delegate (Action<string> l) { SetUac(0, 0, l); },
+            var bUacNever = AddAction("UAC: nunca notificar", delegate (Action<string> l) { SetUac(0, 0, l); },
                 "El control de cuentas (UAC) dejará de pedir confirmación al administrador. Es menos seguro. ¿Continuar?", false, 190);
-            AddAction("UAC: nivel predeterminado", delegate (Action<string> l) { SetUac(5, 1, l); }, null, false, 200);
+            var bUacDef = AddAction("UAC: nivel predeterminado", delegate (Action<string> l) { SetUac(5, 1, l); }, null, false, 200);
             AddGroup("Firewall de Windows");
-            AddAction("Firewall: apagar", delegate (Action<string> l)
+            var bFwOff = AddAction("Firewall: apagar", delegate (Action<string> l)
             {
                 Ps.Log("Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False -ErrorAction Stop; 'Firewall apagado en los tres perfiles.'", l);
             }, "Se apaga el Firewall de Windows en todos los perfiles (red de dominio, privada y pública). ¿Continuar?", false, 170);
-            AddAction("Firewall: encender", delegate (Action<string> l)
+            var bFwOn = AddAction("Firewall: encender", delegate (Action<string> l)
             {
                 Ps.Log("Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled True -ErrorAction Stop; 'Firewall encendido en los tres perfiles.'", l);
             }, null, true, 170);
+
+            // la opción puesta ahora se marca con lo que leyó el estado (Defender y Firewall) o con el registro (UAC)
+            Current(bPause, delegate { return rt == 0; }); Current(bResume, delegate { return rt == 1; });
+            Current(bUacNever, delegate { return UacLevel() == 0; }); Current(bUacDef, delegate { return UacLevel() == 5; });
+            Current(bFwOff, delegate { return fwOn == 0 && fwTotal > 0; }); Current(bFwOn, delegate { return fwTotal > 0 && fwOn == fwTotal; });
+        }
+
+        volatile int rt = -1;     // protección en tiempo real: 1 activa, 0 apagada, -1 no se sabe
+        volatile int fwOn, fwTotal;
+        // 0 = nunca notificar, 5 = predeterminado, -1 = otro
+        static int UacLevel()
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(SysPol))
+                {
+                    if (k == null) return -1;
+                    int c = Convert.ToInt32(k.GetValue("ConsentPromptBehaviorAdmin", 5)), s = Convert.ToInt32(k.GetValue("PromptOnSecureDesktop", 1));
+                    if (Convert.ToInt32(k.GetValue("EnableLUA", 1)) == 0 || c == 0) return 0;
+                    return c == 5 && s == 1 ? 5 : -1;
+                }
+            }
+            catch { return -1; }
         }
 
         static void SetUac(int consent, int secure, Action<string> l)
@@ -200,10 +223,12 @@ namespace CajaGigaTech
             var r = new List<Item>();
             string e; string def = Ps.Out("Get-MpComputerStatus | Select-Object AntivirusEnabled,RealTimeProtectionEnabled,IsTamperProtected,AntivirusSignatureLastUpdated | ConvertTo-Csv -NoTypeInformation", 60000, out e);
             var d = Csv.Records(def);
+            rt = -1;
             if (d.Count == 0) r.Add(new Item("Microsoft Defender", "Estado", "no disponible (apagado por Windows porque hay otro antivirus, o el servicio no responde)"));
             else
             {
                 var x = d[0]; Func<string, bool> t = delegate (string n) { string v; return x.TryGetValue(n, out v) && v == "True"; };
+                rt = t("RealTimeProtectionEnabled") ? 1 : 0;
                 r.Add(new Item("Microsoft Defender", "Antivirus", t("AntivirusEnabled") ? "✔ activo" : "apagado"));
                 r.Add(new Item("Microsoft Defender", "Protección en tiempo real", t("RealTimeProtectionEnabled") ? "✔ activa" : "apagada"));
                 string up; if (x.TryGetValue("AntivirusSignatureLastUpdated", out up) && up != "") r.Add(new Item("Microsoft Defender", "Firmas actualizadas", up));
@@ -213,6 +238,7 @@ namespace CajaGigaTech
             string fw = Ps.Out("Get-NetFirewallProfile | Select-Object Name,Enabled | ConvertTo-Csv -NoTypeInformation", 60000, out e);
             var f = Csv.Records(fw);
             if (f.Count == 0) r.Add(new Item("Firewall de Windows", "Estado", "no se pudo leer"));
+            fwTotal = f.Count; fwOn = f.Count(p => p.ContainsKey("Enabled") && p["Enabled"] == "True");
             foreach (var p in f)
             {
                 string n = p["Name"] == "Domain" ? "Red de dominio (trabajo)" : p["Name"] == "Private" ? "Red privada (casa / oficina)" : p["Name"] == "Public" ? "Red pública" : "Perfil " + p["Name"];

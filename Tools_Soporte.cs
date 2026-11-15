@@ -205,6 +205,16 @@ namespace CajaGigaTech
             try { using (var k = Hive.OpenSubKey(P(path))) return k == null ? null : k.GetValue(name); } catch { return null; }
         }
 
+        // Días de la postergación puesta ahora (según el máximo que se fijó al aplicarla), 0 si no hay pausa vigente
+        public static int ActiveDays()
+        {
+            string exp = Convert.ToString(Get(UX, "PauseUpdatesExpiryTime")); DateTime d;
+            if (exp == "" || !DateTime.TryParse(exp, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out d) || d <= DateTime.UtcNow) return 0;
+            object mx = Get(UX, "FlightSettingsMaxPauseDays"); int days = 0;
+            try { days = mx == null ? 0 : Convert.ToInt32(mx) - 7; } catch { }
+            return days > 0 ? days : 1;
+        }
+
         public static List<Item> Describe()
         {
             var r = new List<Item>();
@@ -242,16 +252,19 @@ namespace CajaGigaTech
                           "Conviene instalar las actualizaciones a mano de vez en cuando. ¿Continuar?";
             Action<string, int, bool> plazo = delegate (string txt, int dias, bool main)
             {
-                AddAction(txt, delegate (Action<string> l) { WuPolicy.Apply(dias, l); l("Listo. No hace falta reiniciar."); }, warn, main, 170);
+                var b = AddAction(txt, delegate (Action<string> l) { WuPolicy.Apply(dias, l); l("Listo. No hace falta reiniciar."); }, warn, main, 170);
+                Current(b, delegate { return WuPolicy.ActiveDays() == dias; });
             };
             plazo("Postergar 1 año", 365, true); plazo("Postergar 5 años", 1825, true); plazo("Postergar 10 años", 3650, true);
-            AddAction("Quitar la postergación", delegate (Action<string> l) { WuPolicy.Remove(l); l("Listo."); }, null, false, 200);
-            AddAction("Bloqueo total (apaga los servicios)", delegate (Action<string> l)
+            var bNone = AddAction("Quitar la postergación", delegate (Action<string> l) { WuPolicy.Remove(l); l("Listo."); }, null, false, 200);
+            Current(bNone, delegate { return WuPolicy.ActiveDays() == 0 && !Blocked(); });
+            var bBlock = AddAction("Bloqueo total (apaga los servicios)", delegate (Action<string> l)
             {
                 foreach (string s in Svcs.Take(2)) { Sys.Run("sc.exe", "config " + s + " start= disabled", l); Sys.Run("sc.exe", "stop " + s, l); }
                 try { using (var k = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU")) k.SetValue("NoAutoUpdate", 1, RegistryValueKind.DWord); l("Política NoAutoUpdate = 1"); } catch (Exception ex) { l(ex.Message); }
                 l("Servicios de Windows Update apagados. Ya no se podrá actualizar ni desde Configuración hasta reactivarlos.");
             }, "Se apagan los servicios de Windows Update. Es lo más fuerte, pero Microsoft Store y Defender tampoco se actualizarán. ¿Continuar?", false, 250);
+            Current(bBlock, Blocked);
             AddAction("Reactivar todo", delegate (Action<string> l)
             {
                 foreach (string s in Svcs) Sys.Run("sc.exe", "config " + s + " start= demand", l);
@@ -261,6 +274,13 @@ namespace CajaGigaTech
             }, null, false, 170);
             AddAction("Buscar actualizaciones ahora", delegate (Action<string> l) { Sys.Run("usoclient.exe", "StartScan", l); l("Búsqueda iniciada (mira Configuración > Windows Update)."); }, null, false, 210);
             AddAction("Abrir Windows Update", delegate (Action<string> l) { try { Process.Start("ms-settings:windowsupdate"); } catch { } });
+        }
+
+        // bloqueo total = el servicio de Windows Update está desactivado
+        static bool Blocked()
+        {
+            try { foreach (ManagementObject m in new ManagementObjectSearcher("SELECT StartMode FROM Win32_Service WHERE Name='wuauserv'").Get()) return Convert.ToString(m["StartMode"]) == "Disabled"; } catch { }
+            return false;
         }
 
         List<Item> State()

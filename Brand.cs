@@ -114,6 +114,71 @@ namespace CajaGigaTech
                 try { body(); } finally { Busy(owner, -1); }
             });
         }
+        // ---- Aviso de «Terminado»: ventana con el resultado, cuánto tardó y, si la Caja estaba detrás, parpadeo en la barra
+        // de tareas y sonido. Se puede llamar desde el hilo de trabajo.
+        public static void Done(Control owner, string title, string detail, bool ok) { Done(owner, title, detail, ok, 0); }
+        // minSeconds > 0: solo avisa si el trabajo tardó al menos eso (análisis y escaneos: si fue instantáneo, no hace falta)
+        public static void Done(Control owner, string title, string detail, bool ok, int minSeconds)
+        {
+            try
+            {
+                if (owner == null || owner.IsDisposed) return;
+                owner.BeginInvoke(new Action(delegate
+                {
+                    var f = owner.FindForm(); if (f == null || f.IsDisposed) return;
+                    var s = FindStrip(f); TimeSpan took = s != null && s.Started != DateTime.MinValue ? DateTime.Now - s.Started : TimeSpan.Zero;
+                    if (minSeconds > 0 && took.TotalSeconds < minSeconds) return;
+                    if (!f.ContainsFocus) Flash(f);
+                    try { if (ok) System.Media.SystemSounds.Asterisk.Play(); else System.Media.SystemSounds.Exclamation.Play(); } catch { }
+                    using (var d = new DoneDialog(f, title, detail, ok, took)) d.ShowDialog(f);
+                }));
+            }
+            catch { }
+        }
+        public static string Took(TimeSpan t)
+        {
+            if (t.TotalSeconds < 60) return Math.Max(1, (int)Math.Round(t.TotalSeconds)) + " s";
+            if (t.TotalMinutes < 60) return (int)t.TotalMinutes + " min " + t.Seconds + " s";
+            return (int)t.TotalHours + " h " + t.Minutes + " min";
+        }
+
+        [StructLayout(LayoutKind.Sequential)] struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags, uCount, dwTimeout; }
+        [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FLASHWINFO f);
+        // parpadea en la barra de tareas hasta que se vuelva a la ventana
+        static void Flash(Form f)
+        {
+            try { var fi = new FLASHWINFO { hwnd = f.Handle, dwFlags = 3 | 12, uCount = uint.MaxValue }; fi.cbSize = (uint)Marshal.SizeOf(fi); FlashWindowEx(ref fi); } catch { }
+        }
+
+        class DoneDialog : Form
+        {
+            public DoneDialog(Form owner, string title, string detail, bool ok, TimeSpan took)
+            {
+                float k = owner.DeviceDpi / 96f; Func<int, int> sc = v => (int)Math.Round(v * k);
+                Text = (ok ? "Terminado" : "Terminado con avisos") + " · GigaTech"; Icon = owner.Icon; ShowInTaskbar = false;
+                FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
+                BackColor = Color.White; Font = Body(9.5f);
+                Color accent = ok ? Green : Color.FromArgb(214, 140, 0);
+                int W = sc(480), x = sc(84), tw = W - x - sc(22);
+                var fT = Sub(12.5f); var fD = Body(9.5f);
+                int th = TextRenderer.MeasureText(title, fT, new Size(tw, 2000), TextFormatFlags.WordBreak).Height;
+                int dh = string.IsNullOrEmpty(detail) ? 0 : TextRenderer.MeasureText(detail, fD, new Size(tw, 2000), TextFormatFlags.WordBreak).Height;
+                var icon = new Label { Text = ok ? "" : "", Font = new Font("Segoe MDL2 Assets", 20f, GraphicsUnit.Point), ForeColor = Color.White, BackColor = accent, TextAlign = ContentAlignment.MiddleCenter, Location = new Point(sc(22), sc(22)), Size = new Size(sc(46), sc(46)) };
+                using (var gp = new System.Drawing.Drawing2D.GraphicsPath()) { gp.AddEllipse(0, 0, icon.Width, icon.Height); icon.Region = new Region(gp); }
+                var lt = new Label { Text = title, Font = fT, ForeColor = Dark, Location = new Point(x, sc(22)), Size = new Size(tw, th) };
+                int y = sc(22) + th + sc(6);
+                var ld = new Label { Text = detail ?? "", Font = fD, ForeColor = Color.FromArgb(70, 70, 70), Location = new Point(x, y), Size = new Size(tw, dh) };
+                y += dh + (dh > 0 ? sc(8) : 0);
+                var lw = new Label { Text = took.TotalSeconds >= 3 ? "Tardó " + Took(took) + "  ·  terminó a las " + DateTime.Now.ToString("HH:mm") : "Terminó a las " + DateTime.Now.ToString("HH:mm"), Font = Body(8.5f), ForeColor = Muted, AutoSize = true, Location = new Point(x, y) };
+                y = Math.Max(y + sc(30), sc(22) + sc(46) + sc(16));
+                var bar = new System.Windows.Forms.Panel { BackColor = Panel, Location = new Point(0, y), Size = new Size(W, sc(54)) };
+                var bOk = new Button { Text = "Aceptar", Size = new Size(sc(110), sc(32)), Location = new Point(W - sc(110) - sc(16), sc(11)) }; StyleButton(bOk, true);
+                bOk.Click += delegate { Close(); }; bar.Controls.Add(bOk);
+                Controls.AddRange(new Control[] { icon, lt, ld, lw, bar });
+                ClientSize = new Size(W, y + bar.Height); AcceptButton = bOk; CancelButton = bOk;
+            }
+        }
+
         public static void Busy(Control owner, int delta)
         {
             try
@@ -148,7 +213,7 @@ namespace CajaGigaTech
         // mientras hay trabajo se ve una barra con relleno y, si se conoce, el porcentaje y lo que se está haciendo.
         class ProgressStrip : Control
         {
-            int count; public int Pct = -1; float pos; System.Windows.Forms.Timer t; string text = "";
+            int count; public int Pct = -1; public DateTime Started = DateTime.MinValue; float pos; System.Windows.Forms.Timer t; string text = "";
             public override string Text { get { return text; } set { text = value ?? ""; Invalidate(); } }
             public ProgressStrip()
             {
@@ -159,7 +224,7 @@ namespace CajaGigaTech
             public void Add(int d)
             {
                 count = Math.Max(0, count + d);
-                if (count > 0) { if (!t.Enabled) { pos = -0.3f; t.Start(); } }
+                if (count > 0) { if (!t.Enabled) { pos = -0.3f; t.Start(); Started = DateTime.Now; } }
                 else { t.Stop(); Pct = -1; text = ""; }
                 Invalidate();
             }
