@@ -2,6 +2,10 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.9.1
+- Al abrir el .exe, la ventana de instalación compara la versión instalada con la del archivo: «Actualizar de vX a vY» solo si el archivo es más nuevo; si es la misma versión ofrece «Abrir la Caja instalada» (y reinstalar como opción); si la instalada es más nueva lo avisa. Sin Caja instalada solo ofrece Instalar o Portable.
+- Al terminar de actualizar se confirma de qué versión a cuál se pasó. La versión queda en «Aplicaciones y características» y en las propiedades del .exe.
+
 ## 1.9.0
 - Categorías reorganizadas en 9 (antes 7, con Mantenimiento sobrecargado): Sistema, Discos, Programas, Reparación, Respaldos, Seguridad, Red, Rendimiento y Utilidades. Cada una con su icono en el menú lateral.
 - Kit post-formateo y Actualizar caché: cada programa muestra su logo real (incrustado en la Caja); los ya instalados lo muestran apagado. La versión en caché va en la descripción.

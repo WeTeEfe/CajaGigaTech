@@ -1,10 +1,14 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 using Microsoft.Win32;
+
+// Versión dentro del propio .exe (Propiedades > Detalles), para poder leerla de la copia instalada
+[assembly: AssemblyFileVersion(CajaGigaTech.AppInfo.Version)]
+[assembly: AssemblyVersion(CajaGigaTech.AppInfo.Version)]
 
 namespace CajaGigaTech
 {
@@ -17,6 +21,22 @@ namespace CajaGigaTech
         public static string Exe { get { return System.IO.Path.Combine(Dir, "CajaGigaTech.exe"); } }
         public static bool RunningInstalled { get { return string.Equals(Application.ExecutablePath, Exe, StringComparison.OrdinalIgnoreCase); } }
         public static bool IsInstalled { get { return File.Exists(Exe); } }
+
+        // Versión de la copia instalada: la del registro y, si no está (instalaciones antiguas), la del .exe. null = desconocida (anterior a 1.9.1)
+        public static Version InstalledVersion
+        {
+            get
+            {
+                if (!IsInstalled) return null;
+                try { using (var k = Registry.LocalMachine.OpenSubKey(UKey)) { Version v; if (k != null && Version.TryParse(Convert.ToString(k.GetValue("DisplayVersion")), out v)) return v; } } catch { }
+                try { Version v; string f = FileVersionInfo.GetVersionInfo(Exe).FileVersion; if (Version.TryParse(f, out v) && v > new Version(0, 0)) return v; } catch { }
+                return null;
+            }
+        }
+        public static Version ThisVersion { get { return new Version(AppInfo.Version); } }
+        public static string Txt(Version v) { return v == null ? "versión anterior" : "v" + v.ToString(3); }
+        // >0: este .exe es más nuevo que el instalado; 0: misma versión; <0: el instalado es más nuevo
+        public static int Compare() { var i = InstalledVersion; return i == null ? 1 : ThisVersion.CompareTo(i); }
         static string DesktopLnk { get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "Caja GigaTech.lnk"); } }
         static string MenuLnk { get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Caja GigaTech.lnk"); } }
 
@@ -29,6 +49,7 @@ namespace CajaGigaTech
             {
                 k.SetValue("DisplayName", "Caja de Herramientas GigaTech");
                 k.SetValue("Publisher", "GigaTech");
+                k.SetValue("DisplayVersion", AppInfo.Version);
                 k.SetValue("DisplayIcon", Exe);
                 k.SetValue("InstallLocation", Dir);
                 k.SetValue("UninstallString", "\"" + Exe + "\" --uninstall");
@@ -67,8 +88,16 @@ namespace CajaGigaTech
         {
             try
             {
-                bool wasInstalled = IsInstalled;
+                bool wasInstalled = IsInstalled; Version before = InstalledVersion;
                 Install();
+                if (wasInstalled)
+                {
+                    int c = before == null ? 1 : ThisVersion.CompareTo(before);
+                    string m = c > 0 ? "La Caja instalada se actualizó de " + Txt(before) + " a " + Txt(ThisVersion) + "."
+                             : c == 0 ? "La Caja instalada se reinstaló (" + Txt(ThisVersion) + ", la misma versión que ya tenías)."
+                             : "La Caja instalada se cambió de " + Txt(before) + " a " + Txt(ThisVersion) + " (versión anterior).";
+                    MessageBox.Show(owner, m + "\n\nSe abrirá la copia instalada.", "Actualización completa", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
 
                 // Si es primera instalación, pregunta si descargar caché
                 if (!wasInstalled && MessageBox.Show(owner, "¿Descargar caché de instaladores del Kit post-formateo?\n\n(Se descargará con internet y permitirá instalar sin conexión después)", "Descargar caché", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
@@ -99,28 +128,33 @@ namespace CajaGigaTech
     // Ventana que sale al abrir la Caja cuando no esta corriendo desde su carpeta instalada
     class InstallPromptForm : Form
     {
-        public enum Choice { Portable, Install, Uninstall }
+        public enum Choice { Portable, Install, Uninstall, OpenInstalled }
         public Choice Result = Choice.Portable;
         float k; int Sc(int v) { return (int)Math.Round(v * k); }
 
         public InstallPromptForm()
         {
-            k = DeviceDpi / 96f; bool inst = Installer.IsInstalled;
+            k = DeviceDpi / 96f; bool inst = Installer.IsInstalled; int cmp = inst ? Installer.Compare() : 1;
+            string iv = Installer.Txt(Installer.InstalledVersion), tv = Installer.Txt(Installer.ThisVersion);
             Text = "Caja de Herramientas · GigaTech"; StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
-            ClientSize = new Size(Sc(460), Sc(inst ? 250 : 200)); BackColor = Brand.Bg; Font = Brand.Body(9.5f);
+            BackColor = Brand.Bg; Font = Brand.Body(9.5f);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             var title = new Label { Text = "¿Cómo quieres usar la Caja?", Font = Brand.Sub(12f), ForeColor = Brand.Dark, AutoSize = false, Location = new Point(Sc(18), Sc(14)), Size = new Size(Sc(424), Sc(28)) };
-            var msg = new Label
-            {
-                Text = inst ? "Ya hay una copia instalada en este equipo. Puedes actualizarla con esta versión, quitarla o seguir sin instalar."
-                            : "Instalar la deja fija en este equipo (accesos directos y menú del clic derecho). Portable no cambia nada: la abres y listo.",
-                ForeColor = Brand.Muted, AutoSize = false, Location = new Point(Sc(18), Sc(46)), Size = new Size(Sc(424), Sc(50))
-            };
+            string head = "Instalada en este equipo: " + iv + "   ·   Este archivo: " + tv + "\n", text;
+            if (!inst) text = "No hay ninguna Caja instalada en este equipo. Instalar la deja fija (accesos directos y menú del clic derecho). Portable no cambia nada: la abres y listo.";
+            else if (cmp > 0) text = head + "Este archivo es más nuevo: puedes actualizar la instalación.";
+            else if (cmp == 0) text = head + "Ya tienes esta misma versión instalada, no hace falta actualizar.";
+            else text = head + "La versión instalada es MÁS NUEVA que este archivo.";
+            var msg = new Label { Text = text, ForeColor = Brand.Muted, AutoSize = false, Location = new Point(Sc(18), Sc(46)), Size = new Size(Sc(424), Sc(50)) };
             Controls.Add(title); Controls.Add(msg);
             int y = Sc(104);
-            var bInst = Add(inst ? "Actualizar la instalación" : "Instalar en este equipo", true, ref y, Choice.Install);
+            if (!inst) Add("Instalar en este equipo", true, ref y, Choice.Install);
+            else if (cmp > 0) { Add("Actualizar de " + iv + " a " + tv, true, ref y, Choice.Install); Add("Abrir la instalada sin actualizar", false, ref y, Choice.OpenInstalled); }
+            else if (cmp == 0) { Add("Abrir la Caja instalada", true, ref y, Choice.OpenInstalled); Add("Reinstalar la misma versión", false, ref y, Choice.Install); }
+            else { Add("Abrir la Caja instalada (" + iv + ")", true, ref y, Choice.OpenInstalled); Add("Reemplazar por esta versión anterior (" + tv + ")", false, ref y, Choice.Install); }
             Add("Usar portable (sin instalar)", false, ref y, Choice.Portable);
             if (inst) Add("Desinstalar de este equipo", false, ref y, Choice.Uninstall);
+            ClientSize = new Size(Sc(460), y + Sc(6));
         }
 
         Button Add(string text, bool primary, ref int y, Choice c)

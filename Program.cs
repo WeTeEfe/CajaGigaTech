@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.9.0";
+        public const string Version = "1.9.1";
 
         public static void About(IWin32Window owner)
         {
@@ -184,7 +184,7 @@ namespace CajaGigaTech
             bar.Controls.Add(bMenu); bar.Controls.Add(st);
             var bInst = new Button { Size = new Size(Sc(190), Sc(30)) }; Brand.StyleButton(bInst, false);
             bar.Resize += delegate { bInst.Location = new Point(bar.ClientSize.Width - bInst.Width - Sc(12), Sc(9)); };
-            bInst.Text = Installer.RunningInstalled ? "Desinstalar de este equipo" : (Installer.IsInstalled ? "Actualizar instalación" : "Instalar en este equipo");
+            bInst.Text = Installer.RunningInstalled ? "Desinstalar de este equipo" : (!Installer.IsInstalled ? "Instalar en este equipo" : Installer.Compare() > 0 ? "Actualizar instalación (" + Installer.Txt(Installer.InstalledVersion) + ")" : "Reinstalar en este equipo");
             bInst.Click += delegate
             {
                 bool close = Installer.RunningInstalled ? Installer.DoUninstall(this) : Installer.DoInstall(this);
@@ -296,6 +296,11 @@ namespace CajaGigaTech
                     d.ShowDialog();
                     if (d.Result == InstallPromptForm.Choice.Install && Installer.DoInstall(null)) return;
                     if (d.Result == InstallPromptForm.Choice.Uninstall && Installer.DoUninstall(null)) return;
+                    if (d.Result == InstallPromptForm.Choice.OpenInstalled)
+                    {
+                        try { Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true, WorkingDirectory = Installer.Dir }); return; }
+                        catch (Exception ex) { MessageBox.Show("No se pudo abrir la Caja instalada:\n" + ex.Message, "GigaTech"); }
+                    }
                 }
             }
             Application.Run(new Launcher());
