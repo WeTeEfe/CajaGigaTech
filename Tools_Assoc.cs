@@ -105,14 +105,18 @@ namespace CajaGigaTech
                             foreach (string n in ra.GetValueNames())
                             {
                                 if (n.IndexOf("Internet Explorer", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                                string cap = Convert.ToString(ra.GetValue(n));
-                                using (var u = hive.OpenSubKey(cap + @"\URLAssociations"))
+                                try
                                 {
-                                    string pid = u == null ? null : Convert.ToString(u.GetValue("https"));
-                                    if (string.IsNullOrEmpty(pid) || r.Any(b => b.Name == n)) continue;
-                                    string kit = n.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0 ? "Google.Chrome" : n.IndexOf("Brave", StringComparison.OrdinalIgnoreCase) >= 0 ? "Brave.Brave" : null;
-                                    r.Add(new Browser { Name = n, ProgId = pid, KitId = kit, User = hive == Registry.CurrentUser });
+                                    string cap = Convert.ToString(ra.GetValue(n)).TrimEnd('\\');
+                                    using (var u = hive.OpenSubKey(cap + @"\URLAssociations"))
+                                    {
+                                        string pid = u == null ? null : Convert.ToString(u.GetValue("https"));
+                                        if (string.IsNullOrEmpty(pid) || r.Any(b => b.Name == n)) continue;
+                                        string kit = n.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0 ? "Google.Chrome" : n.IndexOf("Brave", StringComparison.OrdinalIgnoreCase) >= 0 ? "Brave.Brave" : null;
+                                        r.Add(new Browser { Name = n, ProgId = pid, KitId = kit, User = hive == Registry.CurrentUser });
+                                    }
                                 }
+                                catch { }
                             }
                 }
                 catch { }
@@ -196,10 +200,12 @@ namespace CajaGigaTech
                     using (var ra = hive.OpenSubKey(@"SOFTWARE\RegisteredApplications"))
                         if (ra != null)
                             foreach (string n in ra.GetValueNames())
-                            {
-                                string cap = Convert.ToString(ra.GetValue(n));
-                                using (var fa = hive.OpenSubKey(cap + @"\FileAssociations")) if (fa != null && fa.GetValue(ext) != null) cands.Add(Convert.ToString(fa.GetValue(ext)));
-                            }
+                                try       // uno mal registrado (p. ej. AIMP deja una \ al final) no debe cortar la búsqueda
+                                {
+                                    string cap = Convert.ToString(ra.GetValue(n)).TrimEnd('\\');
+                                    using (var fa = hive.OpenSubKey(cap + @"\FileAssociations")) if (fa != null && fa.GetValue(ext) != null) cands.Add(Convert.ToString(fa.GetValue(ext)));
+                                }
+                                catch { }
                 }
                 catch { }
             string exe = Path.GetFileName(a.Exe);
