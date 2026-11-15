@@ -187,6 +187,35 @@ namespace CajaGigaTech
         // ---------------------------------------------------------------- acciones
         public static string NewBackup() { string d = Path.Combine(BackupRoot, DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss")); Directory.CreateDirectory(d); return d; }
 
+        // Respaldos de limpiezas anteriores (una carpeta por limpieza, con un paquete por driver quitado)
+        public class Backup { public string Folder; public DateTime When; public long Size; public int Drivers; }
+        public static List<Backup> Backups()
+        {
+            var r = new List<Backup>();
+            try
+            {
+                if (!Directory.Exists(BackupRoot)) return r;
+                foreach (var d in Directory.GetDirectories(BackupRoot))
+                {
+                    var b = new Backup { Folder = d };
+                    DateTime w; b.When = DateTime.TryParseExact(Path.GetFileName(d), "yyyy-MM-dd HH.mm.ss", null, System.Globalization.DateTimeStyles.None, out w) ? w : Directory.GetCreationTime(d);
+                    try { b.Drivers = Directory.GetDirectories(d).Length; b.Size = Directory.GetFiles(d, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length); } catch { }
+                    r.Add(b);
+                }
+            }
+            catch { }
+            return r.OrderByDescending(b => b.When).ToList();
+        }
+        public static bool DeleteBackup(Backup b)
+        {
+            try
+            {
+                foreach (var f in Directory.GetFiles(b.Folder, "*", SearchOption.AllDirectories)) try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
+                Directory.Delete(b.Folder, true); return true;
+            }
+            catch { return false; }
+        }
+
         public static bool RemoveDriver(Pkg p, string backup, Action<string> log)
         {
             string dst = Path.Combine(backup, Path.GetFileNameWithoutExtension(p.Inf) + " - " + p.Original);
@@ -208,7 +237,7 @@ namespace CajaGigaTech
     class DrvCleanForm : ToolBase
     {
         CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Label st; Button bGo, bBk; volatile bool busy;
-        List<DrvClean.Pkg> old = new List<DrvClean.Pkg>(); List<DrvClean.Ghost> ghosts = new List<DrvClean.Ghost>(); int total;
+        List<DrvClean.Pkg> old = new List<DrvClean.Pkg>(); List<DrvClean.Ghost> ghosts = new List<DrvClean.Ghost>(); List<DrvClean.Backup> backups = new List<DrvClean.Backup>(); int total;
 
         public DrvCleanForm() : base("Limpiador de drivers", "Quita versiones antiguas de drivers que ya no se usan y dispositivos desconectados que Windows sigue recordando", 1180, 780)
         {
@@ -242,7 +271,8 @@ namespace CajaGigaTech
                 int t; var o = DrvClean.OldDrivers(out t);
                 Brand.Status(this, "Buscando dispositivos desconectados…");
                 var g = DrvClean.Ghosts();
-                UI(delegate { old = o; ghosts = g; total = t; Render(); busy = false; });
+                var b = DrvClean.Backups();
+                UI(delegate { old = o; ghosts = g; backups = b; total = t; Render(); busy = false; });
             });
             th.IsBackground = true; th.Start();
         }
@@ -273,18 +303,32 @@ namespace CajaGigaTech
                     c.SetBadge(safe ? "Recomendado" : "Con cuidado", safe ? 1 : 2);
                     c.CheckedChanged += delegate { Count(); };
                 }
+            if (backups.Count > 0)
+            {
+                list.Header("Respaldos de drivers quitados   ·   " + Sys.Fmt(backups.Sum(b => b.Size)) + " en ProgramData\\GigaTech");
+                for (int i = 0; i < backups.Count; i++)
+                {
+                    var b = backups[i]; int days = (int)(DateTime.Now - b.When).TotalDays; bool latest = i == 0;
+                    var c = list.Add("Respaldo del " + b.When.ToString("dd/MM/yyyy HH:mm"), b.Drivers + (b.Drivers == 1 ? " driver" : " drivers") + "  ·  hace " + (days == 0 ? "menos de un día" : days == 1 ? "1 día" : days + " días") +
+                                     (latest ? "  ·  el más reciente: sirve para deshacer la última limpieza" : ""), "", b, !latest && days > 30);
+                    c.SetRight(Sys.Fmt(b.Size), 0);
+                    if (latest) c.SetBadge("Último", 0); else if (days > 30) c.SetBadge("Antiguo", 1);
+                    c.CheckedChanged += delegate { Count(); };
+                }
+            }
             list.ResumeLayout(); list.Fit(); Count();
             st.Text = "Se respalda cada driver antes de quitarlo (botón «Abrir respaldos»). Los que están en uso no se tocan.";
-            bGo.Enabled = old.Any(p => !p.InUse) || ghosts.Count > 0;
+            bGo.Enabled = old.Any(p => !p.InUse) || ghosts.Count > 0 || backups.Count > 0;
         }
 
         void Count()
         {
             var sel = list.Checked.Select(c => c.Data).ToList();
-            long bytes = sel.OfType<DrvClean.Pkg>().Sum(p => p.Size); int nd = sel.OfType<DrvClean.Pkg>().Count();
+            int nb = sel.OfType<DrvClean.Backup>().Count();
+            long bytes = sel.OfType<DrvClean.Pkg>().Sum(p => p.Size) + sel.OfType<DrvClean.Backup>().Sum(b => b.Size); int nd = sel.OfType<DrvClean.Pkg>().Count();
             int ng = sel.OfType<List<DrvClean.Ghost>>().Sum(g => g.Count);
-            strip.Set(Sys.Fmt(bytes), "a liberar en " + nd + (nd == 1 ? " driver antiguo" : " drivers antiguos") + "  ·  " + ng + " dispositivos fantasma",
-                      total + " paquetes de drivers de terceros  ·  " + old.Count(p => !p.InUse) + " versiones antiguas sin uso  ·  " + ghosts.Count + " dispositivos desconectados", nd + ng > 0 ? Brand.Green : Brand.Muted);
+            strip.Set(Sys.Fmt(bytes), "a liberar  ·  " + nd + (nd == 1 ? " driver antiguo" : " drivers antiguos") + "  ·  " + ng + " dispositivos fantasma" + (nb > 0 ? "  ·  " + nb + (nb == 1 ? " respaldo" : " respaldos") : ""),
+                      total + " paquetes de drivers de terceros  ·  " + old.Count(p => !p.InUse) + " versiones antiguas sin uso  ·  " + ghosts.Count + " dispositivos desconectados  ·  " + backups.Count + " respaldos guardados", nd + ng + nb > 0 ? Brand.Green : Brand.Muted);
         }
 
         void Go()
@@ -292,8 +336,13 @@ namespace CajaGigaTech
             if (busy) return;
             var drv = list.Checked.Select(c => c.Data).OfType<DrvClean.Pkg>().ToList();
             var gh = list.Checked.Select(c => c.Data).OfType<List<DrvClean.Ghost>>().SelectMany(x => x).ToList();
-            if (drv.Count + gh.Count == 0) { st.Text = "Marca al menos algo."; return; }
-            if (MessageBox.Show(this, "Se quitarán:\n\n  • " + drv.Count + " versiones antiguas de drivers (" + Sys.Fmt(drv.Sum(p => p.Size)) + "), con respaldo previo\n  • " + gh.Count + " dispositivos desconectados\n\n¿Continuar?", "Limpiador de drivers", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            var bks = list.Checked.Select(c => c.Data).OfType<DrvClean.Backup>().ToList();
+            if (drv.Count + gh.Count + bks.Count == 0) { st.Text = "Marca al menos algo."; return; }
+            var what = new List<string>();
+            if (drv.Count > 0) what.Add("  • " + drv.Count + " versiones antiguas de drivers (" + Sys.Fmt(drv.Sum(p => p.Size)) + "), con respaldo previo");
+            if (gh.Count > 0) what.Add("  • " + gh.Count + " dispositivos desconectados");
+            if (bks.Count > 0) what.Add("  • " + bks.Count + (bks.Count == 1 ? " respaldo" : " respaldos") + " de drivers quitados (" + Sys.Fmt(bks.Sum(b => b.Size)) + "): ya no se podrán reinstalar esos drivers");
+            if (MessageBox.Show(this, "Se quitarán:\n\n" + string.Join("\n", what.ToArray()) + "\n\n¿Continuar?", "Limpiador de drivers", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true;
             var th = Brand.Work(this, delegate ()
             {
@@ -318,8 +367,19 @@ namespace CajaGigaTech
                         okG += ok; L("   " + (ok == g.Count() ? "✔ " : "⚠ ") + DrvClean.ClassName(g.Key) + ": " + ok + " de " + g.Count());
                     }
                 }
+                int okB = 0;
+                if (bks.Count > 0)
+                {
+                    L("▶ Respaldos de drivers quitados");
+                    foreach (var b in bks)
+                    {
+                        Brand.Status(this, "Borrando el respaldo del " + b.When.ToString("dd/MM/yyyy"));
+                        if (DrvClean.DeleteBackup(b)) { okB++; freed += b.Size; L("   ✔ borrado el respaldo del " + b.When.ToString("dd/MM/yyyy HH:mm") + " (" + Sys.Fmt(b.Size) + ")"); }
+                        else L("   ✖ no se pudo borrar " + b.Folder);
+                    }
+                }
                 Brand.Percent(this, 100);
-                L(""); L("Terminado: " + okD + " drivers quitados (" + Sys.Fmt(freed) + " liberados) y " + okG + " dispositivos fantasma quitados.");
+                L(""); L("Terminado: " + okD + " drivers quitados, " + okG + " dispositivos fantasma quitados" + (bks.Count > 0 ? ", " + okB + " respaldos borrados" : "") + "  ·  " + Sys.Fmt(freed) + " liberados.");
                 UI(delegate { busy = false; string keep = log.Text; Analyze(); log.Text = keep; });
             });
             th.IsBackground = true; th.Start();

@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.16.2
+- Limpiador de drivers: nueva sección **Respaldos de drivers quitados**, una tarjeta por limpieza anterior (fecha, cantidad de drivers y tamaño). Vienen marcados los de más de 30 días; el más reciente nunca viene marcado (sirve para deshacer la última limpieza). Se borran con «Limpiar lo marcado» y suman al espacio a liberar.
+
 ## 1.16.1
 - Limpiador de drivers, más seguro con impresoras y aparatos desconectados:
   - Un driver cuenta como «en uso» si lo tiene asignado cualquier dispositivo que Windows recuerde (conectado o no: impresora apagada, disco externo guardado…) o si lo usa una impresora instalada. Antes solo se miraban los conectados.
