@@ -2,6 +2,10 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.13.1
+- Programas predeterminados: la sección Navegador dice cuál está puesto y muestra una tarjeta por cada navegador instalado; al pulsarla, Configuración se abre en la página de ese navegador (Windows 11) y al volver a la Caja se revisa otra vez.
+- PDF protegido: en lugar de mandar a Configuración, abre la ventana de Windows «¿Cómo quieres abrir este archivo?» con un PDF de prueba; se elige el programa, se marca «Usar siempre» y la tarjeta se actualiza al cerrarla. Antes de abrirla se anotan los lectores instalados en la lista de Windows (Sumatra PDF no salía porque no se anota solo).
+
 ## 1.13.0
 - Nueva herramienta **Programas predeterminados** (Programas): elige con qué se abren las imágenes, el video, la música, los comprimidos, los textos y los PDF (ImageGlass, VLC, PotPlayer, AIMP, 7-Zip, WinRAR, Notepad++, Sumatra PDF). Hace lo que los instaladores no pueden: escribe la elección del usuario con la firma que exige Windows, y después comprueba extensión por extensión que quedó bien.
 - En Windows con la protección UCPD (Windows 11 y Windows 10 actualizados), PDF y navegador solo se cambian desde Configuración: la herramienta lo indica y abre esa pantalla.

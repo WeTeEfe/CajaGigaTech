@@ -92,6 +92,85 @@ namespace CajaGigaTech
             catch { return false; }
         }
 
+        // ---------------------------------------------------------------- navegadores
+        public class Browser { public string Name, ProgId, KitId; public bool User; }
+        public static List<Browser> Browsers()
+        {
+            var r = new List<Browser>();
+            foreach (var hive in new[] { Registry.LocalMachine, Registry.CurrentUser })
+                try
+                {
+                    using (var ra = hive.OpenSubKey(@"SOFTWARE\RegisteredApplications"))
+                        if (ra != null)
+                            foreach (string n in ra.GetValueNames())
+                            {
+                                if (n.IndexOf("Internet Explorer", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                                string cap = Convert.ToString(ra.GetValue(n));
+                                using (var u = hive.OpenSubKey(cap + @"\URLAssociations"))
+                                {
+                                    string pid = u == null ? null : Convert.ToString(u.GetValue("https"));
+                                    if (string.IsNullOrEmpty(pid) || r.Any(b => b.Name == n)) continue;
+                                    string kit = n.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0 ? "Google.Chrome" : n.IndexOf("Brave", StringComparison.OrdinalIgnoreCase) >= 0 ? "Brave.Brave" : null;
+                                    r.Add(new Browser { Name = n, ProgId = pid, KitId = kit, User = hive == Registry.CurrentUser });
+                                }
+                            }
+                }
+                catch { }
+            return r;
+        }
+        public static string CurrentBrowserProgId()
+        {
+            try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice")) return k == null ? "" : Convert.ToString(k.GetValue("ProgId")); }
+            catch { return ""; }
+        }
+        public static bool IsWin11()
+        {
+            try { using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion")) return Convert.ToInt32(k.GetValue("CurrentBuildNumber")) >= 22000; }
+            catch { return false; }
+        }
+        // Configuración en la página del navegador (Windows 11); en Windows 10 abre la principal, donde está «Explorador web»
+        public static void OpenBrowserSettings(Browser b)
+        {
+            string url = "ms-settings:defaultapps" + (b == null ? "" : "?" + (b.User ? "registeredAppUser=" : "registeredAppMachine=") + Uri.EscapeDataString(b.Name));
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        }
+
+        // Ventana «¿Cómo quieres abrir este archivo?» de Windows con un archivo de prueba: es el camino que Windows sí deja
+        // para los tipos protegidos (la abre OpenWith.exe, no la Caja). Espera a que se cierre.
+        public static void ChooseWithWindows(string ext)
+        {
+            // la ventana solo ofrece los programas de «OpenWithProgids»: se agregan los compatibles instalados (p. ej. Sumatra no se anota solo)
+            foreach (var a in Installed().Where(x => x.Cats.Any(cid => Categories.First(c => c.Id == cid).Exts.Contains(ext))))
+                try
+                {
+                    string pid = ProgIdFor(a, ext);
+                    if (pid != null) using (var o = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext + @"\OpenWithProgids")) o.SetValue(pid, new byte[0], RegistryValueKind.None);
+                }
+                catch { }
+            Notify();
+            string f = Path.Combine(Path.GetTempPath(), "GigaTech - prueba" + ext);
+            try { if (ext == ".pdf") File.WriteAllBytes(f, SamplePdf()); else File.WriteAllText(f, "GigaTech"); } catch { }
+            try { using (var pr = Process.Start(Path.Combine(Environment.SystemDirectory, "OpenWith.exe"), "\"" + f + "\"")) pr.WaitForExit(); } catch { }
+        }
+        // PDF mínimo válido, para que el programa elegido lo abra sin error
+        static byte[] SamplePdf()
+        {
+            string text = "BT /F1 18 Tf 40 130 Td (Listo: el PDF ya abre con este programa.) Tj 0 -30 Td /F1 12 Tf (Caja de Herramientas GigaTech - puedes cerrar esta ventana.) Tj ET";
+            var objs = new[] {
+                "<</Type/Catalog/Pages 2 0 R>>",
+                "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 560 220]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+                "<</Length " + text.Length + ">>stream\n" + text + "\nendstream",
+                "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>" };
+            var sb = new StringBuilder("%PDF-1.4\n"); var offs = new List<int>();
+            for (int i = 0; i < objs.Length; i++) { offs.Add(sb.Length); sb.Append(i + 1).Append(" 0 obj\n").Append(objs[i]).Append("\nendobj\n"); }
+            int x = sb.Length;
+            sb.Append("xref\n0 ").Append(objs.Length + 1).Append("\n0000000000 65535 f \n");
+            foreach (int o in offs) sb.Append(o.ToString("D10")).Append(" 00000 n \n");
+            sb.Append("trailer\n<</Size ").Append(objs.Length + 1).Append("/Root 1 0 R>>\nstartxref\n").Append(x).Append("\n%%EOF\n");
+            return Encoding.ASCII.GetBytes(sb.ToString());
+        }
+
         // ---------------------------------------------------------------- qué abre hoy cada extensión
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
         static extern int AssocQueryString(int flags, int str, string assoc, string extra, StringBuilder outStr, ref int outLen);
@@ -124,7 +203,8 @@ namespace CajaGigaTech
                 }
                 catch { }
             string exe = Path.GetFileName(a.Exe);
-            foreach (string p in cands.Where(x => !string.IsNullOrEmpty(x)).Distinct(StringComparer.OrdinalIgnoreCase))
+            // algunos declaran «Programa» y registran «Programa.ext» (Sumatra): se prueban las dos formas
+            foreach (string p in cands.Where(x => !string.IsNullOrEmpty(x)).SelectMany(x => new[] { x, x + ext }).Distinct(StringComparer.OrdinalIgnoreCase))
                 if (Command(p).IndexOf(exe, StringComparison.OrdinalIgnoreCase) >= 0) return p;
             // app de la Tienda (MSIX): su ruta cambia con cada actualización, así que solo se usan los tipos que ella registró
             if (a.Exe.IndexOf(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) >= 0) return null;
@@ -310,7 +390,7 @@ namespace CajaGigaTech
     class AssocForm : ToolBase
     {
         CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Label st; Button bGo; volatile bool busy;
-        List<Assoc.App> inst = new List<Assoc.App>();
+        List<Assoc.App> inst = new List<Assoc.App>(); bool recheck;
 
         public AssocForm() : base("Programas predeterminados", "Que las fotos, videos, música, comprimidos y textos abran con el programa correcto. Se aplica al usuario actual", 1180, 760)
         {
@@ -329,6 +409,14 @@ namespace CajaGigaTech
             bGo.Click += delegate { Go(); };
             bSet.Click += delegate { OpenSettings(); };
             Shown += delegate { Fill(); };
+            Activated += delegate { if (recheck && !busy) { recheck = false; Fill(); } };      // al volver de Configuración se revisa otra vez
+        }
+
+        void ChoosePdf()
+        {
+            if (busy) return; busy = true; st.Text = "Elige el programa en la ventana de Windows y marca «Usar siempre esta aplicación»…";
+            var th = Brand.Work(this, delegate () { Assoc.ChooseWithWindows(".pdf"); UI(delegate { busy = false; Fill(); }); });
+            th.IsBackground = true; th.Start();
         }
 
         static void OpenSettings() { try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); } catch { } }
@@ -338,7 +426,8 @@ namespace CajaGigaTech
         {
             var th = Brand.Work(this, delegate ()
             {
-                inst = Assoc.Installed(); bool ucpd = Assoc.UcpdActive();
+                inst = Assoc.Installed(); bool ucpd = Assoc.UcpdActive(), win11 = Assoc.IsWin11();
+                var browsers = Assoc.Browsers(); string curBrowser = Assoc.CurrentBrowserProgId();
                 // con qué abre hoy cada categoría y cuántas extensiones ya están con cada programa
                 var now = Assoc.Categories.ToDictionary(c => c.Id, c => Assoc.CurrentName(c.Exts[0]));
                 var have = new Dictionary<string, int>();
@@ -353,7 +442,9 @@ namespace CajaGigaTech
                         list.Header(c.Name + "   ·   ahora abre con: " + (string.IsNullOrEmpty(now[c.Id]) ? "nada" : now[c.Id]));
                         if (c.Protected && ucpd)
                         {
-                            list.AddAction("Elegir en Configuración", "Windows protege los " + c.Name + " y el navegador: solo se cambian desde Configuración > Aplicaciones predeterminadas", c.Glyph, OpenSettings);
+                            var pc = list.AddAction("Elegir el lector de PDF", "Abre la ventana «¿Cómo quieres abrir?» de Windows con un PDF de prueba: elige el programa y marca «Usar siempre»", c.Glyph, ChoosePdf);
+                            var sp = opts.FirstOrDefault(); if (sp != null) pc.Pic = Assoc.Logo(sp);
+                            pc.SetRight(opts.Any(a => have[c.Id + "|" + a.Id] == c.Exts.Length) ? "✔ " + now[c.Id] : "ahora: " + (string.IsNullOrEmpty(now[c.Id]) ? "nada" : now[c.Id]), opts.Any(a => have[c.Id + "|" + a.Id] == c.Exts.Length) ? 1 : 2);
                             continue;
                         }
                         if (opts.Count == 0) { list.Note("Ningún programa compatible instalado (" + Assoc.Names(c) + "). Se instala con el Kit post-formateo."); continue; }
@@ -373,10 +464,21 @@ namespace CajaGigaTech
                             if (card.Checked) pend++;
                         }
                     }
-                    list.Header("Navegador");
-                    list.AddAction("Elegir el navegador predeterminado", "Windows solo permite cambiarlo desde Configuración (Chrome, Brave, Edge…)", "", OpenSettings);
+                    // navegador: cuál está ahora y una tarjeta por cada uno instalado
+                    var cur = browsers.FirstOrDefault(b => string.Equals(b.ProgId, curBrowser, StringComparison.OrdinalIgnoreCase));
+                    list.Header("Navegador   ·   ahora: " + (cur != null ? cur.Name : string.IsNullOrEmpty(curBrowser) ? "el de Windows (Edge)" : curBrowser));
+                    foreach (var b in browsers)
+                    {
+                        var bb = b; bool isCur = bb == cur;
+                        var card = list.AddAction(bb.Name, isCur ? "Es el navegador predeterminado"
+                                                               : win11 ? "Abre Configuración en su página: pulsa «Establecer como predeterminado»"
+                                                                       : "Abre Configuración: en «Explorador web» elige " + bb.Name, "\uE774",
+                                                  delegate { recheck = true; Assoc.OpenBrowserSettings(bb); });
+                        if (bb.KitId != null) { var ka = Kit.Apps.FirstOrDefault(x => x.Id == bb.KitId); if (ka != null) card.Pic = Kit.Logo(ka); }
+                        if (isCur) card.SetRight("✔ predeterminado", 1);
+                    }
                     list.ResumeLayout(); list.Fit();
-                    st.Text = ucpd ? "Este Windows protege PDF y navegador: esos se eligen en Configuración." : "Marca un programa por tipo de archivo y pulsa «Aplicar».";
+                    st.Text = ucpd ? "Este Windows protege PDF y navegador: el PDF se elige con la ventana de Windows y el navegador en Configuración." : "Marca un programa por tipo de archivo y pulsa «Aplicar».";
                     Count();
                 });
             });
