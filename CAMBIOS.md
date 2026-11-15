@@ -2,6 +2,10 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.11.0
+- Kit post-formateo: nuevos **Visual C++ 2005, 2008, 2010, 2012 y 2013** (x86 y x64), los que piden programas y juegos antiguos (errores tipo «falta MSVCR100.dll»), y **.NET Desktop Runtime 6, 9 y 10**. Todos recomendados y con caché.
+- Caché del Kit: se lee bien el tipo de instalador aunque el manifiesto describa lo instalado con otro tipo (antes un .exe se intentaba abrir con msiexec), y los parámetros silenciosos se pasan en el orden de winget sin perder comillas (Visual C++ 2005).
+
 ## 1.10.0
 - Kit post-formateo: nuevo **DirectX (junio 2010)**, el paquete completo oficial de Microsoft (d3dx9/10/11, XInput, XAudio, XACT) que piden juegos y programas antiguos. Se descarga directo de download.microsoft.com, se guarda en la caché y se instala en silencio sin internet. DirectX 12 viene con Windows y se actualiza solo con Windows Update.
 - Kit post-formateo: nuevo **.NET Framework 3.5** (incluye 2.0 y 3.0), que se activa como característica de Windows con DISM. Necesita internet y no se guarda en la caché.

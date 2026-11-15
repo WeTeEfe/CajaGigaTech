@@ -43,10 +43,23 @@ namespace CajaGigaTech
             new KitApp("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", true, "CrystalDiskInfo", "Estado de los discos"),
             new KitApp("Java (Runtime)", "Oracle.JavaRuntimeEnvironment", true, "Java", "Necesario para algunos programas antiguos"),
             new KitApp("K-Lite Codec Pack Full", "CodecGuide.K-LiteCodecPack.Full", false, "K-Lite Codec Pack", "Codecs para video y audio"),
-            new KitApp(".NET Desktop Runtime 8", "Microsoft.DotNet.DesktopRuntime.8", true, "Desktop Runtime - 8", "Necesario para programas modernos de Windows"),
+            new KitApp(".NET Desktop Runtime 6", "Microsoft.DotNet.DesktopRuntime.6", true, "Desktop Runtime - 6.", "Lo piden programas hechos entre 2021 y 2023") { LogoId = "Microsoft.DotNet.DesktopRuntime.8" },
+            new KitApp(".NET Desktop Runtime 8", "Microsoft.DotNet.DesktopRuntime.8", true, "Desktop Runtime - 8.", "Necesario para programas modernos de Windows"),
+            new KitApp(".NET Desktop Runtime 9", "Microsoft.DotNet.DesktopRuntime.9", true, "Desktop Runtime - 9.", "Lo piden programas recientes") { LogoId = "Microsoft.DotNet.DesktopRuntime.8" },
+            new KitApp(".NET Desktop Runtime 10", "Microsoft.DotNet.DesktopRuntime.10", true, "Desktop Runtime - 10.", "La versión más nueva, para programas recién salidos") { LogoId = "Microsoft.DotNet.DesktopRuntime.8" },
             new KitApp("Microsoft Edge WebView2", "Microsoft.EdgeWebView2Runtime", true, "WebView2", "Componente que piden muchas apps modernas"),
             new KitApp("Visual C++ 2015-2022 (x64)", "Microsoft.VCRedist.2015+.x64", true, "Visual C++ 2015-2022 Redistributable (x64)", "Librería que piden muchos programas y juegos"),
             new KitApp("Visual C++ 2015-2022 (x86)", "Microsoft.VCRedist.2015+.x86", true, "Visual C++ 2015-2022 Redistributable (x86)", "Librería que piden muchos programas de 32 bits"),
+            new KitApp("Visual C++ 2005 (x64)", "Microsoft.VCRedist.2005.x64", true, @"re:Visual C\+\+ 2005 Redistributable \(x64\)", "Librería para programas y juegos antiguos") { LogoId = "Microsoft.VCRedist.2015+.x64" },
+            new KitApp("Visual C++ 2005 (x86)", "Microsoft.VCRedist.2005.x86", true, @"re:Visual C\+\+ 2005 Redistributable$", "Librería para programas y juegos antiguos de 32 bits") { LogoId = "Microsoft.VCRedist.2015+.x64" },
+            new KitApp("Visual C++ 2008 (x64)", "Microsoft.VCRedist.2008.x64", true, @"re:Visual C\+\+ 2008 Redistributable - x64", "Librería para programas y juegos antiguos") { LogoId = "Microsoft.VCRedist.2015+.x64" },
+            new KitApp("Visual C++ 2008 (x86)", "Microsoft.VCRedist.2008.x86", true, @"re:Visual C\+\+ 2008 Redistributable - x86", "Librería para programas y juegos antiguos de 32 bits") { LogoId = "Microsoft.VCRedist.2015+.x64" },
+            new KitApp("Visual C++ 2010 (x64)", "Microsoft.VCRedist.2010.x64", true, @"re:Visual C\+\+ 2010\s+x64 Redistributable", "Librería para programas y juegos antiguos") { LogoId = "Microsoft.VCRedist.2015+.x64" },
+            new KitApp("Visual C++ 2010 (x86)", "Microsoft.VCRedist.2010.x86", true, @"re:Visual C\+\+ 2010\s+x86 Redistributable", "Librería para programas y juegos antiguos de 32 bits") { LogoId = "Microsoft.VCRedist.2015+.x64" },
+            new KitApp("Visual C++ 2012 (x64)", "Microsoft.VCRedist.2012.x64", true, @"re:Visual C\+\+ 2012 Redistributable \(x64\)", "Librería para programas y juegos antiguos") { LogoId = "Microsoft.VCRedist.2015+.x64" },
+            new KitApp("Visual C++ 2012 (x86)", "Microsoft.VCRedist.2012.x86", true, @"re:Visual C\+\+ 2012 Redistributable \(x86\)", "Librería para programas y juegos antiguos de 32 bits") { LogoId = "Microsoft.VCRedist.2015+.x64" },
+            new KitApp("Visual C++ 2013 (x64)", "Microsoft.VCRedist.2013.x64", true, @"re:Visual C\+\+ 2013 Redistributable \(x64\)", "Librería para programas y juegos antiguos") { LogoId = "Microsoft.VCRedist.2015+.x64" },
+            new KitApp("Visual C++ 2013 (x86)", "Microsoft.VCRedist.2013.x86", true, @"re:Visual C\+\+ 2013 Redistributable \(x86\)", "Librería para programas y juegos antiguos de 32 bits") { LogoId = "Microsoft.VCRedist.2015+.x64" },
             new KitApp("DirectX (junio 2010)", "Microsoft.DirectX.Jun2010", true, null, "d3dx9/10/11, XInput, XAudio: lo piden juegos y programas antiguos")
             {
                 Url = "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe", UrlVersion = "9.29.1974", UrlType = "dxredist",
@@ -67,6 +80,7 @@ namespace CajaGigaTech
         public static bool IsInstalled(KitApp a, List<string> progs)
         {
             if (a.Check != null) { try { return a.Check(); } catch { return false; } }
+            if (a.Hint.StartsWith("re:")) { var rx = new System.Text.RegularExpressions.Regex(a.Hint.Substring(3), System.Text.RegularExpressions.RegexOptions.IgnoreCase); return progs.Any(p => rx.IsMatch(p.Trim())); }
             return progs.Any(p => p.IndexOf(a.Hint, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
@@ -111,8 +125,14 @@ namespace CajaGigaTech
             var c = new CachedInstaller { File = file, Size = new FileInfo(file).Length };
             var yaml = Directory.GetFiles(d, "*.yaml").FirstOrDefault();
             if (yaml != null)
+            {
+                int skip = -1;      // sangría de «AppsAndFeaturesEntries:»: lo que cuelga de ahí describe lo instalado, no el instalador
                 foreach (string raw in File.ReadAllLines(yaml))
                 {
+                    if (raw.Trim().Length == 0) continue;
+                    int ind = raw.Length - raw.TrimStart().Length; bool dash = raw.TrimStart().StartsWith("-");
+                    if (skip >= 0) { if (ind > skip || (ind == skip && dash)) continue; skip = -1; }
+                    if (raw.TrimStart().TrimStart('-').Trim().StartsWith("AppsAndFeaturesEntries:")) { skip = ind; continue; }
                     string l = raw.Trim().TrimStart('-').Trim();
                     // la última aparición gana: los valores del instalador concreto pisan a los generales
                     if (l.StartsWith("InstallerType:")) c.Type = Val(l);
@@ -120,10 +140,16 @@ namespace CajaGigaTech
                     else if (l.StartsWith("Custom:")) c.Custom = Val(l);
                     else if (l.StartsWith("PackageVersion:")) c.Version = Val(l);
                 }
+            }
             if (c.Type == null) c.Type = Path.GetExtension(file).TrimStart('.').ToLower();
             return c;
         }
-        static string Val(string l) { return l.Substring(l.IndexOf(':') + 1).Trim().Trim('\'', '"'); }
+        static string Val(string l)
+        {
+            string v = l.Substring(l.IndexOf(':') + 1).Trim();
+            if (v.Length >= 2 && (v[0] == '\'' || v[0] == '"') && v[v.Length - 1] == v[0]) v = v.Substring(1, v.Length - 2);
+            return v;
+        }
 
         // Descarga la última versión a una carpeta temporal y solo reemplaza la caché si salió bien
         public static bool Download(KitApp a, Action<string> log)
@@ -215,7 +241,7 @@ namespace CajaGigaTech
                 case "burn": return Sys.Run(c.File, custom + (c.Silent ?? "/quiet /norestart"), log, 1800000, false);
                 default:
                     if (string.IsNullOrEmpty(c.Silent)) { if (log != null) log("   No se sabe instalarlo en silencio (tipo «" + t + "»)."); return -3; }
-                    return Sys.Run(c.File, custom + c.Silent, log, 1800000, false);
+                    return Sys.Run(c.File, c.Silent + (string.IsNullOrEmpty(c.Custom) ? "" : " " + c.Custom), log, 1800000, false);
             }
         }
         public static bool InstallOk(int rc) { return rc == 0 || rc == 3010 || rc == 1641; }
