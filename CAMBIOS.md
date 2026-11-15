@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.16.0
+- Nueva herramienta **Limpiador de drivers** (Reparación):
+  - Versiones antiguas del almacén de drivers: de cada driver (mismo .inf, fabricante y clase) conserva la más nueva y nunca toca las que usa un dispositivo conectado (aunque haya otras más nuevas). Muestra el espacio que libera cada una. Antes de quitar cada driver lo exporta a `C:\ProgramData\GigaTech\Drivers quitados\<fecha>` (se reinstala con «Restaurar drivers desde carpeta» de la herramienta Drivers) y lo quita sin forzar: si Windows lo considera en uso, no lo quita.
+  - Dispositivos fantasma (desconectados que Windows sigue recordando: USB, letras de unidad, discos, HID, celulares, impresoras…), agrupados por tipo: los seguros vienen marcados y los delicados (sistema, procesadores, red…) sin marcar. Si se vuelven a conectar, Windows los reinstala. Requiere Windows 10 2004 o más nuevo.
+
 ## 1.15.0
 - Clic derecho con **rutas largas** (más de 260 caracteres, el error «el nombre es demasiado largo»), en cualquier PC y sin depender del ajuste de Windows:
   - «Copiar a carpeta…» y «Mover a carpeta…»: si algo pasa del límite (en el origen o como quedaría en el destino) lo hace la Caja con ventana de progreso y Cancelar; si todo es corto siguen los cuadros de Windows. Al mover dentro del mismo disco es instantáneo; entre discos copia y solo borra el origen si todo salió bien. Si ya existe, pregunta: reemplazar, guardar con otro nombre o saltar.

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -89,7 +89,7 @@ namespace CajaGigaTech
             { "search", "imageres.dll,168" }, { "space", "imageres.dll,187" }, { "diskhealth", "imageres.dll,23" }, { "backup", "imageres.dll,277" },
             // Mantenimiento
             { "office", "imageres.dll,106" }, { "uninstall", "imageres.dll,84" }, { "startup", "imageres.dll,111" }, { "cleaner", "imageres.dll,49" }, { "printfix", "imageres.dll,71" },
-            { "winrepair", "imageres.dll,109" }, { "wupdate", "imageres.dll,228" }, { "drivers", "imageres.dll,29" }, { "restore", "imageres.dll,292" }, { "explorer", "imageres.dll,264" },
+            { "winrepair", "imageres.dll,109" }, { "drvclean", "imageres.dll,29" }, { "wupdate", "imageres.dll,228" }, { "drivers", "imageres.dll,29" }, { "restore", "imageres.dll,292" }, { "explorer", "imageres.dll,264" },
             { "bloat", "imageres.dll,245" }, { "store", "imageres.dll,124" }, { "postformat", "imageres.dll,175" }, { "printers", "imageres.dll,44" }, { "autodesk", "imageres.dll,162" },
             // Seguridad
             { "security", "imageres.dll,99" }, { "accounts", "imageres.dll,83" }, { "hosts", "imageres.dll,242" }, { "identity", "imageres.dll,104" },

@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.15.0";
+        public const string Version = "1.16.0";
 
         public static void About(IWin32Window owner)
         {
@@ -74,6 +74,7 @@ namespace CajaGigaTech
             new Tool("autodesk", "Programas", "Limpiador de Autodesk", "Quita restos de Autodesk", null, "AutodeskCleanup.exe"),
             // ---- Reparación
             new Tool("winrepair", "Reparación", "Reparar Windows", "SFC, DISM, chkdsk y Windows Update", delegate { return new WinRepairForm(); }),
+            new Tool("drvclean", "Reparación", "Limpiador de drivers", "Quita versiones antiguas de drivers y dispositivos fantasma", delegate { return new DrvCleanForm(); }),
             new Tool("wupdate", "Reparación", "Control de Windows Update", "Pospone las actualizaciones meses o años", delegate { return new UpdateControlForm(); }),
             new Tool("explorer", "Reparación", "Reparar Explorer e íconos", "Reinicia el escritorio y limpia cachés", delegate { return new ExplorerFixForm(); }),
             new Tool("printfix", "Reparación", "Reparador de impresión", "Cola atascada, spooler y errores comunes", delegate { return new PrinterFixForm(); }),
@@ -250,6 +251,7 @@ namespace CajaGigaTech
             {
                 case "assoc": c = "\uE7AC"; break;
                 case "usbfix": c = "\uE88E"; break;
+                case "drvclean": c = "\uE74D"; break;
                 case "cacheupd": c = ""; break;
                 case "identity": c = ""; break;
                 case "bsod": c = ""; break;       case "drivers": c = ""; break;      case "restore": c = ""; break;
