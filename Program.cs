@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.14.0";
+        public const string Version = "1.14.1";
 
         public static void About(IWin32Window owner)
         {
@@ -94,7 +94,7 @@ namespace CajaGigaTech
             new Tool("netfix", "Red", "Reparar red", "Diagnóstico y restablecimiento de la red", delegate { return new NetRepairForm(); }),
             new Tool("mac", "Red", "Cambiador de MAC", "Cambia la dirección MAC de un adaptador y verifica el cambio", delegate { return new MacForm(); }),
             // ---- Rendimiento
-            new Tool("tweaks", "Rendimiento", "Ajustes rápidos", "Energía, hibernación, núcleos y efectos", delegate { return new TweaksForm(); }),
+            new Tool("tweaks", "Rendimiento", "Ajustes rápidos", "Energía, hibernación, núcleos, efectos y rutas largas", delegate { return new TweaksForm(); }),
             new Tool("cpulimit", "Rendimiento", "Límite de CPU", "Mide si un cargador débil limita la velocidad", delegate { return new CpuLimitForm(); }),
             new Tool("nosleep", "Rendimiento", "Sin Suspensión", "Para LDPlayer: evita que el equipo se duerma mientras esté abierto", delegate { return new NoSleepForm(); }, "SinSuspension.exe"),
             // ---- Utilidades

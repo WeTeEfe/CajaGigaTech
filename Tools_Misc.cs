@@ -186,7 +186,7 @@ namespace CajaGigaTech
     {
         const string PowerKey = @"SYSTEM\CurrentControlSet\Control\Power";
 
-        public TweaksForm() : base("Ajustes rápidos", "Energía, hibernación, núcleos y efectos visuales", 800, 620, 170)
+        public TweaksForm() : base("Ajustes rápidos", "Energía, hibernación, núcleos, efectos visuales y rutas largas", 800, 680, 190)
         {
             StateProvider = State;
             AddGroup("Plan de energía");
@@ -220,6 +220,23 @@ namespace CajaGigaTech
             AddGroup("Efectos visuales");
             AddAction("Desactivar transparencias", delegate (Action<string> l) { Transp(0, l); }, null, false, 190);
             AddAction("Activar transparencias", delegate (Action<string> l) { Transp(1, l); }, null, false, 190);
+            AddGroup("Archivos");
+            AddAction("Activar rutas largas", delegate (Action<string> l) { LongPaths(1, l); }, null, false, 190);
+            AddAction("Desactivar rutas largas", delegate (Action<string> l) { LongPaths(0, l); }, null, false, 190);
+        }
+
+        // Quita el límite de 260 caracteres para los programas que lo admiten (7-Zip, robocopy, PowerShell, programas
+        // modernos y la Caja). El Explorador de Windows y los programas antiguos siguen con el límite.
+        const string FsKey = @"SYSTEM\CurrentControlSet\Control\FileSystem";
+        static void LongPaths(int v, Action<string> l)
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.CreateSubKey(FsKey)) k.SetValue("LongPathsEnabled", v, RegistryValueKind.DWord);
+                l(v == 1 ? "Rutas largas activadas: los programas que lo admiten ya pueden usar rutas de más de 260 caracteres. El Explorador de Windows sigue con el límite. Los programas que ya estaban abiertos deben reiniciarse."
+                         : "Rutas largas desactivadas (límite clásico de 260 caracteres).");
+            }
+            catch (Exception ex) { l("No se pudo: " + ex.Message); }
         }
 
         static void SetFast(int v, Action<string> l)
@@ -245,6 +262,8 @@ namespace CajaGigaTech
             r.Add(new Item("", "Núcleos mínimos (corriente)", ac < 0 ? "oculto por Windows (se muestra tras «Desbloquear núcleos»)" : ac + " %"));
             int tr = 1; try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")) if (k != null) tr = Convert.ToInt32(k.GetValue("EnableTransparency", 1)); } catch { }
             r.Add(new Item("", "Transparencias", tr == 1 ? "activadas" : "✔ desactivadas"));
+            int lp = 0; try { using (var k = Registry.LocalMachine.OpenSubKey(FsKey)) if (k != null) lp = Convert.ToInt32(k.GetValue("LongPathsEnabled", 0)); } catch { }
+            r.Add(new Item("", "Rutas largas (más de 260 caracteres)", lp == 1 ? "✔ activadas" : "desactivadas (límite de 260)"));
             return r;
         }
     }

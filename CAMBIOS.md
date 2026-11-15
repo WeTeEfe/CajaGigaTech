@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.14.1
+- Ajustes rápidos: nuevo grupo **Archivos** con «Activar / Desactivar rutas largas» (LongPathsEnabled), para el error «el nombre es demasiado largo». Sirve para los programas que lo admiten (7-Zip, robocopy, PowerShell, programas modernos y la propia Caja); el Explorador de Windows sigue con el límite de 260 caracteres. El estado se ve arriba.
+
 ## 1.14.0
 - Nueva herramienta **Recuperar USB** (Seguridad), contra el virus de accesos directos, más completa que USB Show: detiene los procesos del virus (los que corren desde la USB y los scripts wscript/cscript/mshta), quita del arranque de Windows lo que lance scripts o apunte a la USB, mueve a **cuarentena** (no borra) los accesos directos falsos, scripts, autorun.inf y programas disfrazados de carpeta, saca los archivos de la carpeta sin nombre donde el virus los esconde (sin pisar nombres repetidos), muestra todo lo oculto, vacuna la USB (carpeta autorun.inf protegida), desactiva la reproducción automática y puede analizar la USB con Windows Defender. Al terminar vuelve a analizar y abre la USB. Detecta sola cuando se conecta o se quita una USB.
 - La cuarentena queda en `C:\ProgramData\GigaTech\Cuarentena USB\<fecha>` con un registro.txt de dónde estaba cada cosa (y las entradas de arranque quitadas, para restaurarlas a mano).
