@@ -2,6 +2,12 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.16.1
+- Limpiador de drivers, más seguro con impresoras y aparatos desconectados:
+  - Un driver cuenta como «en uso» si lo tiene asignado cualquier dispositivo que Windows recuerde (conectado o no: impresora apagada, disco externo guardado…) o si lo usa una impresora instalada. Antes solo se miraban los conectados.
+  - Todo lo que es de una impresora instalada (por modelo o marca, en cualquier tipo: cola, impresora, escáner, utilidad) va a un grupo aparte «Impresoras y escáneres», sin marcar y con aviso. Las impresoras por red o Wi-Fi tienen la cola activa: no salen como fantasma y no se tocan.
+  - Los tipos delicados (red, sistema, procesadores) muestran un aviso de cuándo conviene quitarlos.
+
 ## 1.16.0
 - Nueva herramienta **Limpiador de drivers** (Reparación):
   - Versiones antiguas del almacén de drivers: de cada driver (mismo .inf, fabricante y clase) conserva la más nueva y nunca toca las que usa un dispositivo conectado (aunque haya otras más nuevas). Muestra el espacio que libera cada una. Antes de quitar cada driver lo exporta a `C:\ProgramData\GigaTech\Drivers quitados\<fecha>` (se reinstala con «Restaurar drivers desde carpeta» de la herramienta Drivers) y lo quita sin forzar: si Windows lo considera en uso, no lo quita.

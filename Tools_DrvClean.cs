@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -20,7 +20,8 @@ namespace CajaGigaTech
     static class DrvClean
     {
         public class Pkg { public string Inf, Original, Folder, Provider, Cls, ClsDesc, Date, NewerVer; public Version Ver; public long Size; public bool InUse; }
-        public class Ghost { public string Id, Name, Cls; }
+        public class Ghost { public string Id, Name, Cls, Group; }     // Group: la clase, o «_printer» si es de una impresora instalada
+        public const string PrinterGroup = "_printer";
 
         public static string BackupRoot { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"GigaTech\Drivers quitados"); } }
         public static bool CanRemoveDevices { get { return Build() >= 19041; } }       // «pnputil /remove-device» llegó en Windows 10 2004
@@ -41,8 +42,8 @@ namespace CajaGigaTech
             { "HDC", "Controladoras de disco" }, { "SCSIAdapter", "Controladoras de almacenamiento" }, { "Battery", "Baterías" }, { "Biometric", "Lectores de huella" },
             { "SmartCardReader", "Lectores de tarjetas" }, { "Sensor", "Sensores" }, { "Firmware", "Firmware" }, { "Computer", "Equipo" } };
         static readonly HashSet<string> SafeClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-            "Volume", "USB", "HIDClass", "WPD", "DiskDrive", "Keyboard", "Mouse", "Image", "Camera", "PrintQueue", "Printer", "Monitor", "AudioEndpoint", "Bluetooth", "Ports" };
-        public static string ClassName(string c) { string n; return string.IsNullOrEmpty(c) ? "Sin tipo" : ClassNames.TryGetValue(c, out n) ? n : c; }
+            "Volume", "USB", "HIDClass", "WPD", "DiskDrive", "Keyboard", "Mouse", "Image", "Camera", "Monitor", "AudioEndpoint", "Bluetooth", "Ports" };     // impresoras: «con cuidado»
+        public static string ClassName(string c) { string n; return c == PrinterGroup ? "Impresoras y escáneres" : string.IsNullOrEmpty(c) ? "Sin tipo" : ClassNames.TryGetValue(c, out n) ? n : c; }
         public static bool Safe(string c) { return SafeClasses.Contains(c ?? ""); }
 
         // ---------------------------------------------------------------- lectura (PowerShell → CSV en UTF-8, sin depender del idioma)
@@ -77,9 +78,7 @@ namespace CajaGigaTech
                 all.Add(new Pkg { Inf = r[0], Original = Path.GetFileName(r[1]), Folder = Path.GetDirectoryName(r[1]), Provider = r[2], Cls = r[3], ClsDesc = r[4], Ver = v, Date = r[6] });
             }
             total = all.Count;
-            // drivers en uso por los dispositivos conectados
-            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            try { using (var q = new ManagementObjectSearcher("SELECT InfName FROM Win32_PnPSignedDriver")) foreach (ManagementObject m in q.Get()) { string i = Convert.ToString(m["InfName"]); if (i != "") used.Add(i); } } catch { }
+            var used = UsedInfs(); var printerFolders = PrinterDriverFolders();
             var old = new List<Pkg>();
             foreach (var g in all.GroupBy(p => (p.Original + "|" + p.Provider + "|" + p.Cls).ToLower()))
             {
@@ -87,7 +86,8 @@ namespace CajaGigaTech
                 if (list.Count < 2) continue;
                 foreach (var p in list.Skip(1))
                 {
-                    p.NewerVer = list[0].Ver.ToString(); p.InUse = used.Contains(p.Inf);
+                    p.NewerVer = list[0].Ver.ToString();
+                    p.InUse = used.Contains(p.Inf) || (p.Folder != null && printerFolders.Contains(p.Folder.TrimEnd('\\')));
                     try { if (Directory.Exists(p.Folder)) p.Size = Directory.GetFiles(p.Folder, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length); } catch { }
                     old.Add(p);
                 }
@@ -95,12 +95,93 @@ namespace CajaGigaTech
             return old.OrderBy(p => p.ClsDesc).ThenBy(p => p.Original).ThenByDescending(p => p.Ver).ToList();
         }
 
+        // Drivers asignados a CUALQUIER dispositivo que Windows recuerde, conectado o no (una impresora apagada, un disco
+        // externo guardado…): cada instancia de driver tiene su «InfPath» en Control\Class. Más los de los conectados por WMI.
+        static HashSet<string> UsedInfs()
+        {
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using (var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class"))
+                    foreach (string g in cls.GetSubKeyNames())
+                        try
+                        {
+                            using (var gk = cls.OpenSubKey(g))
+                                foreach (string n in gk.GetSubKeyNames())
+                                    try { using (var ik = gk.OpenSubKey(n)) { string inf = ik == null ? null : Convert.ToString(ik.GetValue("InfPath")); if (!string.IsNullOrEmpty(inf)) used.Add(inf); } } catch { }
+                        }
+                        catch { }
+            }
+            catch { }
+            try { using (var q = new ManagementObjectSearcher("SELECT InfName FROM Win32_PnPSignedDriver")) foreach (ManagementObject m in q.Get()) { string i = Convert.ToString(m["InfName"]); if (i != "") used.Add(i); } } catch { }
+            return used;
+        }
+        // Drivers que usan las impresoras instaladas (el administrador de impresión guarda la ruta de su .inf en el almacén)
+        static HashSet<string> PrinterDriverFolders()
+        {
+            var r = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var env in new[] { "Windows x64", "Windows NT x86" })
+                foreach (var ver in new[] { "Version-3", "Version-4" })
+                    try
+                    {
+                        using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print\Environments\" + env + @"\Drivers\" + ver))
+                            if (k != null)
+                                foreach (string d in k.GetSubKeyNames())
+                                    try { using (var dk = k.OpenSubKey(d)) { string inf = Convert.ToString(dk.GetValue("InfPath")); if (inf.Length > 0) r.Add(Path.GetDirectoryName(inf).TrimEnd('\\')); } } catch { }
+                    }
+                    catch { }
+            return r;
+        }
+
+        // Aviso para los tipos delicados
+        public static string Warning(string cls)
+        {
+            switch ((cls ?? "").ToLower())
+            {
+                case PrinterGroup: case "printer": case "printqueue": return "Restos de impresoras de este equipo (p. ej. de cuando estuvieron por USB). Las que se usan por red o Wi-Fi no salen aquí y no se tocan. Si quitas una que solo está desconectada, al volver a conectarla puede aparecer como «Copia 1»";
+                case "net": return "Adaptadores de red que no están: quitar los viejos arregla nombres como «Ethernet 2»";
+                case "system": case "processor": case "": return "Componentes del equipo; quítalos solo si cambiaste la placa o el procesador";
+                default: return null;
+            }
+        }
+
         public static List<Ghost> Ghosts()
         {
-            var r = new List<Ghost>();
+            var r = new List<Ghost>(); var models = PrinterModels();
             foreach (var x in Ps("Get-PnpDevice | ? { -not $_.Present } | Select-Object InstanceId, FriendlyName, Class", "gt_ghost.csv"))
-                if (x.Length >= 3 && x[0] != "") r.Add(new Ghost { Id = x[0], Name = x[1], Cls = x[2] });
+                if (x.Length >= 3 && x[0] != "")
+                {
+                    var g = new Ghost { Id = x[0], Name = x[1], Cls = x[2] };
+                    bool printer = string.Equals(g.Cls, "Printer", StringComparison.OrdinalIgnoreCase) || string.Equals(g.Cls, "PrintQueue", StringComparison.OrdinalIgnoreCase) ||
+                                   models.Any(m => (g.Name ?? "").IndexOf(m, StringComparison.OrdinalIgnoreCase) >= 0);
+                    g.Group = printer ? PrinterGroup : g.Cls;
+                    r.Add(g);
+                }
             return r;
+        }
+
+        static readonly HashSet<string> Generic = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "Microsoft", "Adobe", "Send", "Fax", "OneNote", "Nitro", "PDF", "PDF24", "PDFCreator", "Foxit", "CutePDF", "Universal", "Generic", "Generico", "Genérico", "Remote", "Root", "Bullzip", "doPDF", "Snagit", "Copia" };
+
+        // Modelos de las impresoras instaladas («L3250», «bizhub», «363»…): palabras con número o nombres de serie conocidos
+        static List<string> PrinterModels()
+        {
+            var r = new List<string>();
+            try
+            {
+                using (var q = new ManagementObjectSearcher("SELECT Name, DriverName FROM Win32_Printer"))
+                    foreach (ManagementObject m in q.Get())
+                        foreach (string s in new[] { Convert.ToString(m["Name"]), Convert.ToString(m["DriverName"]) })
+                        {
+                            var words = s.Split(new[] { ' ', '(', ')', '-', '_', ',' }, StringSplitOptions.RemoveEmptyEntries);
+                            foreach (string w in words)
+                                if (w.Length >= 3 && w.Any(char.IsDigit) && w.Any(char.IsLetter) || w.Equals("bizhub", StringComparison.OrdinalIgnoreCase)) r.Add(w);
+                            // la marca (primera palabra), salvo las de impresoras virtuales
+                            if (words.Length > 0 && words[0].Length >= 2 && words[0].All(char.IsLetter) && !Generic.Contains(words[0])) r.Add(words[0]);
+                        }
+            }
+            catch { }
+            return r.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         // ---------------------------------------------------------------- acciones
@@ -175,18 +256,19 @@ namespace CajaGigaTech
             {
                 var c = list.Add((p.ClsDesc != "" ? p.ClsDesc : p.Cls) + " · " + p.Provider, "v" + p.Ver + " (" + p.Date + ")  ·  " + p.Original + "  ·  " + p.Inf + "  ·  la más nueva: v" + p.NewerVer, "\uE7F8", p, !p.InUse);
                 c.SetRight(Sys.Fmt(p.Size), 0);
-                if (p.InUse) { c.SetBadge("En uso", 2); c.Enabled = false; c.Sub = "Lo usa un dispositivo conectado: no se toca  ·  " + p.Original + "  ·  " + p.Inf; }
+                if (p.InUse) { c.SetBadge("En uso", 2); c.Enabled = false; c.Sub = "Lo usa un dispositivo o impresora del equipo (aunque esté desconectado): no se toca  ·  " + p.Original + "  ·  " + p.Inf; }
                 c.CheckedChanged += delegate { Count(); };
             }
             list.Header("Dispositivos desconectados (fantasma)   ·   si se vuelven a conectar, Windows los reinstala");
             if (!DrvClean.CanRemoveDevices) list.Note("Esta versión de Windows no permite quitarlos desde aquí (hace falta Windows 10 2004 o más nuevo).");
             else if (ghosts.Count == 0) list.Note("No hay dispositivos desconectados.");
             else
-                foreach (var g in ghosts.GroupBy(x => x.Cls ?? "").OrderByDescending(x => DrvClean.Safe(x.Key)).ThenByDescending(x => x.Count()))
+                foreach (var g in ghosts.GroupBy(x => x.Group ?? "").OrderByDescending(x => DrvClean.Safe(x.Key)).ThenByDescending(x => x.Count()))
                 {
                     bool safe = DrvClean.Safe(g.Key);
                     var names = g.Select(x => x.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct().Take(3).ToArray();
-                    var c = list.Add(DrvClean.ClassName(g.Key), names.Length > 0 ? string.Join(" · ", names) + (g.Count() > names.Length ? " …" : "") : "dispositivos sin nombre", "\uE88E", g.ToList(), safe);
+                    string warn = DrvClean.Warning(g.Key), who = names.Length > 0 ? string.Join(" · ", names) + (g.Count() > names.Length ? " …" : "") : "dispositivos sin nombre";
+                    var c = list.Add(DrvClean.ClassName(g.Key), warn != null ? "⚠ " + warn + "  ·  " + who : who, "", g.ToList(), safe);
                     c.SetRight(g.Count().ToString(), 0);
                     c.SetBadge(safe ? "Recomendado" : "Con cuidado", safe ? 1 : 2);
                     c.CheckedChanged += delegate { Count(); };
