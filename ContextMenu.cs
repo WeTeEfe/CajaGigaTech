@@ -37,6 +37,8 @@ namespace CajaGigaTech
             new CtxVerb("hash", "Calcular hash (MD5, SHA-1, SHA-256)", "*"),
             new CtxVerb("copyto", "Copiar a carpeta…", "*", "Directory"),
             new CtxVerb("moveto", "Mover a carpeta…", "*", "Directory"),
+            new CtxVerb("rename", "Renombrar (admite rutas largas)…", "*", "Directory"),
+            new CtxVerb("delete", "Borrar (admite rutas largas)", "*", "Directory"),
             new CtxVerb("hidden", "Mostrar / ocultar archivos ocultos", Bg),
             new CtxVerb("fileext", "Mostrar / ocultar extensiones de archivo", Bg),
             new CtxVerb("explorer", "Reiniciar el Explorador de Windows", Bg) };
@@ -45,7 +47,7 @@ namespace CajaGigaTech
         static readonly Dictionary<string, string> Icons = new Dictionary<string, string> {
             { "cmd", "imageres.dll,263" }, { "ps", "powershell.exe,0" }, { "takeown", "imageres.dll,77" }, { "unblock", "imageres.dll,54" },
             { "hash", "imageres.dll,101" }, { "copyto", "imageres.dll,244" }, { "moveto", "imageres.dll,243" }, { "hidden", "imageres.dll,153" },
-            { "fileext", "imageres.dll,107" }, { "explorer", "imageres.dll,228" } };
+            { "fileext", "imageres.dll,107" }, { "explorer", "imageres.dll,228" }, { "rename", "imageres.dll,89" }, { "delete", "shell32.dll,131" } };
 
         static string Path(string target) { return Root + target + @"\shell\" + KeyName; }
 
@@ -182,6 +184,8 @@ namespace CajaGigaTech
                 case "hash": Application.Run(new ReportForm("Hash de archivos", "MD5, SHA-1 y SHA-256 de lo elegido", delegate { return HashItems(paths); }, 860, 560)); break;
                 case "copyto": CopyMove(paths, false); break;
                 case "moveto": CopyMove(paths, true); break;
+                case "rename": if (paths.Length > 0) LongOps.RenameUI(paths[0]); break;
+                case "delete": LongOps.DeleteUI(paths); break;
             }
         }
 
@@ -275,6 +279,8 @@ namespace CajaGigaTech
             {
                 if (d.ShowDialog() != DialogResult.OK) return; dest = d.SelectedPath;
             }
+            // si algo pasa de 260 caracteres (en el origen o como quedaría en el destino), los cuadros de Windows fallan: va el motor propio
+            if (LongOps.NeedsLong(paths, dest)) { LongOps.CopyMoveUI(paths, dest, move); return; }
             foreach (string p in paths)
             {
                 try

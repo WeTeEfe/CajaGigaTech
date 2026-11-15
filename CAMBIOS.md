@@ -2,6 +2,13 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.15.0
+- Clic derecho con **rutas largas** (más de 260 caracteres, el error «el nombre es demasiado largo»), en cualquier PC y sin depender del ajuste de Windows:
+  - «Copiar a carpeta…» y «Mover a carpeta…»: si algo pasa del límite (en el origen o como quedaría en el destino) lo hace la Caja con ventana de progreso y Cancelar; si todo es corto siguen los cuadros de Windows. Al mover dentro del mismo disco es instantáneo; entre discos copia y solo borra el origen si todo salió bien. Si ya existe, pregunta: reemplazar, guardar con otro nombre o saltar.
+  - Nuevo «Renombrar (admite rutas largas)…»: acortar el nombre de una carpeta arregla las rutas de todo lo que tiene dentro.
+  - Nuevo «Borrar (admite rutas largas)»: borra definitivamente (la Papelera tampoco admite rutas largas), con confirmación.
+- Para que aparezcan las dos acciones nuevas hay que marcarlas en «Menú del clic derecho» y pulsar Aplicar.
+
 ## 1.14.1
 - Ajustes rápidos: nuevo grupo **Archivos** con «Activar / Desactivar rutas largas» (LongPathsEnabled), para el error «el nombre es demasiado largo». Sirve para los programas que lo admiten (7-Zip, robocopy, PowerShell, programas modernos y la propia Caja); el Explorador de Windows sigue con el límite de 260 caracteres. El estado se ve arriba.
 
