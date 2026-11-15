@@ -132,7 +132,14 @@ namespace CajaGigaTech
             AddAction("Quitar exclusiones y horario", delegate (Action<string> l) { DefenderPolicy.ClearLowImpact(l); }, null, false, 200);
             AddAction("Pausar Defender por completo", delegate (Action<string> l)
             {
-                if (DefenderPolicy.TamperOn()) l("Aviso: la «Protección contra manipulaciones» está activa y puede impedir el cambio.");
+                if (DefenderPolicy.TamperOn())
+                {
+                    l("No se ejecutó nada: la «Protección contra manipulaciones» está ACTIVA. Con ella encendida, Windows ignora cualquier intento de apagar Defender (por script o registro), aunque no muestre error: Defender seguiría encendido.");
+                    l("Apágala tú a mano primero: Seguridad de Windows → Protección antivirus y contra amenazas → Administrar la configuración → Protección contra manipulaciones (Desactivar). Luego vuelve a pulsar este botón.");
+                    l("No se puede apagar por programa: Microsoft lo diseñó así justamente para que nada automático la toque.");
+                    try { Process.Start("windowsdefender://threatsettings"); } catch { try { Process.Start("windowsdefender:"); } catch { } }
+                    return;
+                }
                 Ps.Log("Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableBlockAtFirstSeen $true -DisableIOAVProtection $true -DisableScriptScanning $true -ErrorAction SilentlyContinue; Start-Sleep 2; " +
                        "if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'NO se pudo pausar: Windows lo impide. Apaga primero la Proteccion contra alteraciones en Seguridad de Windows > Proteccion antivirus > Configuracion, y vuelve a intentar.' } else { 'Defender en pausa: proteccion en tiempo real APAGADA. Windows puede reactivarla solo tras reiniciar; usa Reanudar para volver a encenderla.' }", l);
             }, "Esto APAGA la protección en tiempo real de Defender (y la vigilancia de comportamiento, scripts y descargas). El equipo queda sin protección hasta que pulses «Reanudar Defender». ¿Continuar?", false, 300);
