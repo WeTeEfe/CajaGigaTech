@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.13.1";
+        public const string Version = "1.14.0";
 
         public static void About(IWin32Window owner)
         {
@@ -85,6 +85,7 @@ namespace CajaGigaTech
             // ---- Seguridad
             new Tool("security", "Seguridad", "Defender, UAC y Firewall", "Ver y cambiar las protecciones de Windows", delegate { return new SecurityForm(); }),
             new Tool("accounts", "Seguridad", "Cuentas locales", "Activar, contraseñas, permisos y cuentas nuevas", delegate { return new AccountsForm(); }),
+            new Tool("usbfix", "Seguridad", "Recuperar USB", "Quita el virus de accesos directos y devuelve los archivos ocultos", delegate { return new UsbFixForm(); }),
             new Tool("hosts", "Seguridad", "Editor de hosts", "Redirige o bloquea nombres de sitios", delegate { return new HostsForm(); }),
             // ---- Red
             new Tool("lan", "Red", "Escáner de LAN", "Equipos de la red: IP, nombre, MAC y puertos", delegate { return new LanScanForm(); }),
@@ -248,6 +249,7 @@ namespace CajaGigaTech
             switch (id)     // herramientas nuevas (los glifos se escriben con \u para no depender de la codificación)
             {
                 case "assoc": c = "\uE7AC"; break;
+                case "usbfix": c = "\uE88E"; break;
                 case "cacheupd": c = ""; break;
                 case "identity": c = ""; break;
                 case "bsod": c = ""; break;       case "drivers": c = ""; break;      case "restore": c = ""; break;
@@ -278,6 +280,8 @@ namespace CajaGigaTech
         [STAThread]
         static void Main(string[] args)
         {
+            // rutas «\\?\» y largas: el compilador no marca la versión de .NET y por defecto quedaría el modo antiguo
+            try { AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (args.Length >= 2 && args[0] == "--run")

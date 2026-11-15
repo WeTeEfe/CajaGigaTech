@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.14.0
+- Nueva herramienta **Recuperar USB** (Seguridad), contra el virus de accesos directos, más completa que USB Show: detiene los procesos del virus (los que corren desde la USB y los scripts wscript/cscript/mshta), quita del arranque de Windows lo que lance scripts o apunte a la USB, mueve a **cuarentena** (no borra) los accesos directos falsos, scripts, autorun.inf y programas disfrazados de carpeta, saca los archivos de la carpeta sin nombre donde el virus los esconde (sin pisar nombres repetidos), muestra todo lo oculto, vacuna la USB (carpeta autorun.inf protegida), desactiva la reproducción automática y puede analizar la USB con Windows Defender. Al terminar vuelve a analizar y abre la USB. Detecta sola cuando se conecta o se quita una USB.
+- La cuarentena queda en `C:\ProgramData\GigaTech\Cuarentena USB\<fecha>` con un registro.txt de dónde estaba cada cosa (y las entradas de arranque quitadas, para restaurarlas a mano).
+- La Caja usa el manejo moderno de rutas de .NET (rutas `\\?\` y largas): sin esto, la carpeta del virus (nombre U+00A0) se confundía con su carpeta padre.
+
 ## 1.13.1
 - Programas predeterminados: la sección Navegador dice cuál está puesto y muestra una tarjeta por cada navegador instalado; al pulsarla, Configuración se abre en la página de ese navegador (Windows 11) y al volver a la Caja se revisa otra vez.
 - PDF protegido: en lugar de mandar a Configuración, abre la ventana de Windows «¿Cómo quieres abrir este archivo?» con un PDF de prueba; se elige el programa, se marca «Usar siempre» y la tarjeta se actualiza al cerrarla. Antes de abrirla se anotan los lectores instalados en la lista de Windows (Sumatra PDF no salía porque no se anota solo).
