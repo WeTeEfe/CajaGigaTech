@@ -24,6 +24,7 @@ namespace CajaGigaTech
     class CachedInstaller
     {
         public string File, Type, Silent, Custom, Version; public long Size;
+        public string NestedType, NestedFile;      // instalador dentro de un .zip
     }
 
     static class Kit
@@ -65,6 +66,9 @@ namespace CajaGigaTech
                 Url = "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe", UrlVersion = "9.29.1974", UrlType = "dxredist",
                 Check = delegate { return File.Exists(Path.Combine(Environment.SystemDirectory, "d3dx9_43.dll")) && File.Exists(Path.Combine(Environment.SystemDirectory, "d3dx11_43.dll")); }
             },
+            new KitApp("OpenAL", "CreativeTechnology.OpenAL", false, "OpenAL", "Audio 3D para juegos antiguos (error «falta OpenAL32.dll»)"),
+            new KitApp("XNA Framework 4.0", "Microsoft.XNARedist", false, "XNA Framework Redistributable 4.0", "Lo piden juegos indie antiguos"),
+            new KitApp("NVIDIA PhysX (antiguo)", "Nvidia.PhysXLegacy", false, "PhysX (Legacy)", "Física de juegos de 2008 a 2015, aunque la tarjeta no sea NVIDIA"),
             new KitApp("RustDesk", "RustDesk.RustDesk", false, "RustDesk", "Escritorio remoto gratis (alternativa a AnyDesk)") { Url = "github:rustdesk/rustdesk|x86_64.msi", UrlType = "msi" },
             new KitApp(".NET Framework 3.5", "Windows.NetFx3", true, null, "Incluye 2.0 y 3.0. Lo piden programas antiguos (contables, facturación). Necesita internet")
             {
@@ -139,6 +143,8 @@ namespace CajaGigaTech
                     else if (l.StartsWith("Silent:")) c.Silent = Val(l);
                     else if (l.StartsWith("Custom:")) c.Custom = Val(l);
                     else if (l.StartsWith("PackageVersion:")) c.Version = Val(l);
+                    else if (l.StartsWith("NestedInstallerType:")) c.NestedType = Val(l);
+                    else if (l.StartsWith("RelativeFilePath:") && c.NestedFile == null) c.NestedFile = Val(l);
                 }
             }
             if (c.Type == null) c.Type = Path.GetExtension(file).TrimStart('.').ToLower();
@@ -227,6 +233,18 @@ namespace CajaGigaTech
                     return Sys.Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"Add-AppxPackage -Path '" + c.File.Replace("'", "''") + "'\"", log, 1800000, false);
                 case "nullsoft": return Sys.Run(c.File, custom + (c.Silent ?? "/S"), log, 1800000, false);
                 case "inno": return Sys.Run(c.File, custom + (c.Silent ?? "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"), log, 1800000, false);
+                case "zip":             // se descomprime y se instala lo que trae dentro, con los mismos parámetros
+                    {
+                        if (string.IsNullOrEmpty(c.NestedFile) || string.IsNullOrEmpty(c.NestedType)) { if (log != null) log("   el .zip no dice qué instalador trae dentro"); return -3; }
+                        string x = Path.Combine(Path.GetTempPath(), "GigaTech_Kit_zip");
+                        try { if (Directory.Exists(x)) Directory.Delete(x, true); } catch { }
+                        int r = Sys.Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -LiteralPath '" + c.File.Replace("'", "''") + "' -DestinationPath '" + x.Replace("'", "''") + "' -Force\"", log, 600000, false);
+                        string inner = Path.Combine(x, c.NestedFile.Replace('/', '\\'));
+                        if (!File.Exists(inner)) return r != 0 ? r : -4;
+                        r = InstallCached(new CachedInstaller { File = inner, Type = c.NestedType, Silent = c.Silent, Custom = c.Custom, Version = c.Version }, log);
+                        try { Directory.Delete(x, true); } catch { }
+                        return r;
+                    }
                 case "dxredist":        // DirectX: se descomprime y se ejecuta DXSETUP en silencio
                     {
                         string x = Path.Combine(Path.GetTempPath(), "GigaTech_DirectX");
