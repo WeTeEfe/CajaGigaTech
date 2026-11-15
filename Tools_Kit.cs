@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -12,6 +12,11 @@ namespace CajaGigaTech
     class KitApp
     {
         public string Name, Id, Hint, Info; public bool Def;
+        public string Url, UrlVersion, UrlType;   // descarga directa (no está en winget): se guarda en la caché igual que los demás. Url «github:dueño/repo|final» = última versión publicada
+        public string Feature;              // característica de Windows (DISM): no usa caché
+        public string LogoId;               // logo de otro paquete del Kit
+        public Func<bool> Check;            // detección propia cuando no sale en «Programas y características»
+        public bool Winget { get { return Url == null && Feature == null; } }
         public KitApp(string n, string i, bool d, string hint, string info) { Name = n; Id = i; Def = d; Hint = hint; Info = info; }
     }
 
@@ -41,7 +46,35 @@ namespace CajaGigaTech
             new KitApp(".NET Desktop Runtime 8", "Microsoft.DotNet.DesktopRuntime.8", true, "Desktop Runtime - 8", "Necesario para programas modernos de Windows"),
             new KitApp("Microsoft Edge WebView2", "Microsoft.EdgeWebView2Runtime", true, "WebView2", "Componente que piden muchas apps modernas"),
             new KitApp("Visual C++ 2015-2022 (x64)", "Microsoft.VCRedist.2015+.x64", true, "Visual C++ 2015-2022 Redistributable (x64)", "Librería que piden muchos programas y juegos"),
-            new KitApp("Visual C++ 2015-2022 (x86)", "Microsoft.VCRedist.2015+.x86", true, "Visual C++ 2015-2022 Redistributable (x86)", "Librería que piden muchos programas de 32 bits") };
+            new KitApp("Visual C++ 2015-2022 (x86)", "Microsoft.VCRedist.2015+.x86", true, "Visual C++ 2015-2022 Redistributable (x86)", "Librería que piden muchos programas de 32 bits"),
+            new KitApp("DirectX (junio 2010)", "Microsoft.DirectX.Jun2010", true, null, "d3dx9/10/11, XInput, XAudio: lo piden juegos y programas antiguos")
+            {
+                Url = "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe", UrlVersion = "9.29.1974", UrlType = "dxredist",
+                Check = delegate { return File.Exists(Path.Combine(Environment.SystemDirectory, "d3dx9_43.dll")) && File.Exists(Path.Combine(Environment.SystemDirectory, "d3dx11_43.dll")); }
+            },
+            new KitApp("RustDesk", "RustDesk.RustDesk", false, "RustDesk", "Escritorio remoto gratis (alternativa a AnyDesk)") { Url = "github:rustdesk/rustdesk|x86_64.msi", UrlType = "msi" },
+            new KitApp(".NET Framework 3.5", "Windows.NetFx3", true, null, "Incluye 2.0 y 3.0. Lo piden programas antiguos (contables, facturación). Necesita internet")
+            {
+                Feature = "NetFx3", LogoId = "Microsoft.DotNet.DesktopRuntime.8",
+                Check = delegate
+                {
+                    try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5")) return k != null && Convert.ToInt32(k.GetValue("Install", 0)) == 1; }
+                    catch { return false; }
+                }
+            } };
+
+        // Detecta si ya está instalado (progs = nombres de «Programas y características»)
+        public static bool IsInstalled(KitApp a, List<string> progs)
+        {
+            if (a.Check != null) { try { return a.Check(); } catch { return false; } }
+            return progs.Any(p => p.IndexOf(a.Hint, StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        // Activa una característica de Windows con DISM (la baja de Windows Update)
+        public static int EnableFeature(KitApp a, Action<string> log)
+        {
+            return Sys.Run("dism.exe", "/Online /Enable-Feature /FeatureName:" + a.Feature + " /All /NoRestart /Quiet", log, 1800000, false);
+        }
 
         // Junto a la Caja: portable (USB, Release…) o instalada (Program Files\GigaTech)
         public static string CacheDir { get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "KitCache"); } }
@@ -52,14 +85,15 @@ namespace CajaGigaTech
         public static Image Logo(KitApp a)
         {
             Image img;
-            if (logos.TryGetValue(a.Id, out img)) return img;
+            string id = a.LogoId ?? a.Id;
+            if (logos.TryGetValue(id, out img)) return img;
             try
             {
-                using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("kit_" + a.Id + ".png"))
+                using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("kit_" + id + ".png"))
                     if (s != null) using (var b = new Bitmap(s)) img = new Bitmap(b);
             }
             catch { }
-            logos[a.Id] = img; return img;
+            logos[id] = img; return img;
         }
 
         public static bool HasWinget()
@@ -69,6 +103,7 @@ namespace CajaGigaTech
 
         public static CachedInstaller Find(KitApp a)
         {
+            if (a.Feature != null) return null;
             string d = AppDir(a);
             if (!Directory.Exists(d)) return null;
             var file = Directory.GetFiles(d).FirstOrDefault(f => !f.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase));
@@ -93,9 +128,11 @@ namespace CajaGigaTech
         // Descarga la última versión a una carpeta temporal y solo reemplaza la caché si salió bien
         public static bool Download(KitApp a, Action<string> log)
         {
+            if (a.Feature != null) return false;
             Directory.CreateDirectory(CacheDir);
             string tmp = AppDir(a) + ".nuevo";
             try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
+            if (a.Url != null) return DownloadUrl(a, tmp, log);
             string args = "download --id " + a.Id + " -e -s winget -d \"" + tmp + "\" --skip-dependencies --accept-package-agreements --accept-source-agreements --disable-interactivity";
             // winget escribe en UTF-8 y Sys.Run lee en OEM: se recodifica para que salgan bien las tildes
             var oem = System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
@@ -106,6 +143,50 @@ namespace CajaGigaTech
             if (!got) { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { } return false; }
             try { if (Directory.Exists(AppDir(a))) Directory.Delete(AppDir(a), true); Directory.Move(tmp, AppDir(a)); return true; }
             catch (Exception ex) { if (log != null) log("   No se pudo reemplazar la caché: " + ex.Message); return false; }
+        }
+
+        // Descarga directa: el instalador + un kit.yaml con la versión y el tipo, para que Find() lo lea como los de winget
+        static bool DownloadUrl(KitApp a, string tmp, Action<string> log)
+        {
+            try
+            {
+                System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072;     // TLS 1.2
+                string url = a.Url, ver = a.UrlVersion;
+                if (url.StartsWith("github:")) { if (!GitHubLatest(url.Substring(7), out url, out ver)) { if (log != null) log("   no se encontró la última versión en GitHub"); return false; } }
+                var have = Find(a);
+                if (have != null && have.Version == ver) { if (log != null) log("   ya está en la caché (es la última versión)"); return true; }
+                Directory.CreateDirectory(tmp);
+                string file = Path.Combine(tmp, Path.GetFileName(new Uri(url).LocalPath));
+                if (log != null) log("   descargando de " + new Uri(url).Host + "…");
+                using (var wc = new System.Net.WebClient()) wc.DownloadFile(url, file);
+                File.WriteAllLines(Path.Combine(tmp, "kit.yaml"), new[] { "PackageVersion: " + ver, "InstallerType: " + a.UrlType });
+                if (Directory.Exists(AppDir(a))) Directory.Delete(AppDir(a), true);
+                Directory.Move(tmp, AppDir(a)); return true;
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log("   " + ex.Message);
+                try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
+                return false;
+            }
+        }
+
+        // Última versión publicada en GitHub: «dueño/repo|final del nombre del archivo»
+        static bool GitHubLatest(string spec, out string url, out string ver)
+        {
+            url = ver = null;
+            string repo = spec.Split('|')[0], end = spec.Split('|')[1];
+            string json;
+            using (var wc = new System.Net.WebClient())
+            {
+                wc.Headers["User-Agent"] = "CajaGigaTech"; wc.Encoding = System.Text.Encoding.UTF8;
+                json = wc.DownloadString("https://api.github.com/repos/" + repo + "/releases/latest");
+            }
+            var t = System.Text.RegularExpressions.Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([^\"]+)\"");
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+                if (m.Groups[1].Value.EndsWith(end, StringComparison.OrdinalIgnoreCase)) { url = m.Groups[1].Value; break; }
+            if (t.Success) ver = t.Groups[1].Value;
+            return url != null && ver != null;
         }
 
         // Instala en silencio desde la caché según el tipo de instalador. Devuelve el código de salida (0/3010/1641 = bien).
@@ -120,6 +201,17 @@ namespace CajaGigaTech
                     return Sys.Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"Add-AppxPackage -Path '" + c.File.Replace("'", "''") + "'\"", log, 1800000, false);
                 case "nullsoft": return Sys.Run(c.File, custom + (c.Silent ?? "/S"), log, 1800000, false);
                 case "inno": return Sys.Run(c.File, custom + (c.Silent ?? "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"), log, 1800000, false);
+                case "dxredist":        // DirectX: se descomprime y se ejecuta DXSETUP en silencio
+                    {
+                        string x = Path.Combine(Path.GetTempPath(), "GigaTech_DirectX");
+                        try { if (Directory.Exists(x)) Directory.Delete(x, true); } catch { }
+                        int r = Sys.Run(c.File, "/Q /T:\"" + x + "\"", log, 600000, false);
+                        string setup = Path.Combine(x, "DXSETUP.exe");
+                        if (!File.Exists(setup)) return r != 0 ? r : -4;
+                        r = Sys.Run(setup, "/silent", log, 1800000, false);
+                        try { Directory.Delete(x, true); } catch { }
+                        return r;
+                    }
                 case "burn": return Sys.Run(c.File, custom + (c.Silent ?? "/quiet /norestart"), log, 1800000, false);
                 default:
                     if (string.IsNullOrEmpty(c.Silent)) { if (log != null) log("   No se sabe instalarlo en silencio (tipo «" + t + "»)."); return -3; }
@@ -158,13 +250,14 @@ namespace CajaGigaTech
         void Fill()
         {
             list.Clear(); int n = 0; long total = 0;
-            foreach (var a in Kit.Apps)
+            foreach (var a in Kit.Apps.Where(x => x.Feature == null))
             {
                 var c = Kit.Find(a); var card = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, true); card.Pic = Kit.Logo(a);
                 if (c != null) { n++; total += c.Size; card.SetRight("✔ " + Sys.Fmt(c.Size), 1); card.Sub = a.Info + "  ·  v" + (c.Version ?? "?"); }
                 else card.SetRight("Sin descargar", 2);
             }
-            strip.Set(n + " de " + Kit.Apps.Length, "programas en caché", Sys.Fmt(total) + "  ·  " + Kit.CacheDir, n == Kit.Apps.Length ? Brand.Green : Brand.Muted);
+            int all = Kit.Apps.Count(x => x.Feature == null);
+            strip.Set(n + " de " + all, "programas en caché", Sys.Fmt(total) + "  ·  " + Kit.CacheDir, n == all ? Brand.Green : Brand.Muted);
             st.Text = "Con internet, «Descargar / actualizar» baja la última versión de cada uno y reemplaza la anterior.";
         }
 
@@ -176,12 +269,14 @@ namespace CajaGigaTech
             busy = true; bGo.Enabled = false; logBox.Clear(); logHost.Visible = true;
             var th = Brand.Work(this, delegate ()
             {
-                if (!Kit.HasWinget()) { L("winget no está disponible en este equipo: no se puede descargar."); UI(delegate { busy = false; bGo.Enabled = true; }); return; }
+                bool wg = Kit.HasWinget();
+                if (!wg && sel.All(a => a.Winget)) { L("winget no está disponible en este equipo: no se puede descargar."); UI(delegate { busy = false; bGo.Enabled = true; }); return; }
                 int ok = 0, i = 0;
                 foreach (var a in sel)
                 {
                     i++; Brand.Percent(this, (i - 1) * 100 / sel.Count); Brand.Status(this, "Descargando " + a.Name + " (" + i + " de " + sel.Count + ")");
                     L("▶ " + a.Name);
+                    if (a.Winget && !wg) { L("   ✖ sin winget no se puede descargar"); continue; }
                     if (Kit.Download(a, L)) { ok++; var c = Kit.Find(a); L("   ✔ " + (c != null ? c.Version + "  ·  " + Sys.Fmt(c.Size) : "descargado")); }
                     else L("   ✖ no se pudo descargar (se conserva la versión anterior si había)");
                 }

@@ -2,6 +2,12 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.10.0
+- Kit post-formateo: nuevo **DirectX (junio 2010)**, el paquete completo oficial de Microsoft (d3dx9/10/11, XInput, XAudio, XACT) que piden juegos y programas antiguos. Se descarga directo de download.microsoft.com, se guarda en la caché y se instala en silencio sin internet. DirectX 12 viene con Windows y se actualiza solo con Windows Update.
+- Kit post-formateo: nuevo **.NET Framework 3.5** (incluye 2.0 y 3.0), que se activa como característica de Windows con DISM. Necesita internet y no se guarda en la caché.
+- Kit post-formateo: nuevo **RustDesk** (escritorio remoto). No está en winget: se baja la última versión publicada en GitHub (.msi), se guarda en la caché y se instala en silencio.
+- DirectX y .NET 3.5 se detectan aunque no salgan en «Programas y características» (DirectX por sus DLL y .NET 3.5 por el registro).
+
 ## 1.9.1
 - Al abrir el .exe, la ventana de instalación compara la versión instalada con la del archivo: «Actualizar de vX a vY» solo si el archivo es más nuevo; si es la misma versión ofrece «Abrir la Caja instalada» (y reinstalar como opción); si la instalada es más nueva lo avisa. Sin Caja instalada solo ofrece Instalar o Portable.
 - Al terminar de actualizar se confirma de qué versión a cuál se pasó. La versión queda en «Aplicaciones y características» y en las propiedades del .exe.

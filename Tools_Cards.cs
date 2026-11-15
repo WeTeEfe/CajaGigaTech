@@ -261,7 +261,7 @@ namespace CajaGigaTech
                     var available = new List<KitApp>(); var installed = new List<KitApp>();
                     foreach (var a in Kit.Apps)
                     {
-                        if (progs.Any(p => p.IndexOf(a.Hint, StringComparison.OrdinalIgnoreCase) >= 0)) installed.Add(a);
+                        if (Kit.IsInstalled(a, progs)) installed.Add(a);
                         else available.Add(a);
                     }
 
@@ -317,6 +317,14 @@ namespace CajaGigaTech
                     i++; UI(delegate { st.Text = "Instalando " + a.Name + " (" + i + "/" + sel.Count + ")…"; }); L("▶ " + a.Name);
                     Brand.Percent(this, (i - 1) * 100 / sel.Count); Brand.Status(this, "Instalando " + a.Name + " (" + i + " de " + sel.Count + ")");
 
+                    if (a.Feature != null)       // característica de Windows: se activa con DISM
+                    {
+                        L("   activando la característica de Windows (la baja Windows Update, puede tardar)…");
+                        int fr = Kit.EnableFeature(a, quiet);
+                        if (Kit.InstallOk(fr)) { ok++; L("   ✔ activado" + (fr != 0 ? " (pide reiniciar)" : "")); }
+                        else L("   ✖ no se pudo activar (código " + fr + "). Necesita internet o el DVD/USB de Windows.");
+                        continue;
+                    }
                     // con internet, primero se actualiza la caché; si no se puede, se usa lo que ya había
                     bool fresh = wg && Kit.Download(a, quiet);
                     var c = Kit.Find(a);
@@ -324,7 +332,7 @@ namespace CajaGigaTech
                     int rc = c != null ? Kit.InstallCached(c, quiet) : -1;
                     if (Kit.InstallOk(rc)) { ok++; L("   ✔ instalado" + (rc != 0 ? " (pide reiniciar)" : "")); continue; }
                     if (c != null) L("   instalador de la caché falló (código " + rc + ")");
-                    if (wg)
+                    if (wg && a.Winget)
                     {
                         L("   probando con winget install…");
                         rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e -s winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", quiet, 1800000, false);
@@ -332,6 +340,7 @@ namespace CajaGigaTech
                         L("   ✖ winget también falló (código " + rc + ")");
                     }
                     else if (c == null) L("   ✖ sin internet y sin copia en la caché");
+                    else if (!a.Winget) L("   ✖ no se pudo instalar");
                 }
                 Brand.Percent(this, 100);
                 L(""); L("Terminado: " + ok + " de " + sel.Count + " instalados.");
