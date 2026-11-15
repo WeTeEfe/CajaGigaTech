@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.13.0
+- Nueva herramienta **Programas predeterminados** (Programas): elige con qué se abren las imágenes, el video, la música, los comprimidos, los textos y los PDF (ImageGlass, VLC, PotPlayer, AIMP, 7-Zip, WinRAR, Notepad++, Sumatra PDF). Hace lo que los instaladores no pueden: escribe la elección del usuario con la firma que exige Windows, y después comprueba extensión por extensión que quedó bien.
+- En Windows con la protección UCPD (Windows 11 y Windows 10 actualizados), PDF y navegador solo se cambian desde Configuración: la herramienta lo indica y abre esa pantalla.
+- Kit post-formateo: al terminar ofrece dejar como predeterminados los programas que acaba de instalar.
+
 ## 1.12.0
 - Kit post-formateo, para juegos y equipos antiguos: **OpenAL**, **XNA Framework 4.0** y **NVIDIA PhysX (antiguo)**. No vienen marcados (solo hacen falta en equipos para juegos).
 - Caché del Kit: instala paquetes que vienen en .zip (los descomprime y ejecuta el instalador que traen dentro, en silencio).

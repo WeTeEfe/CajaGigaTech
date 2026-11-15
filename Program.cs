@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.12.0";
+        public const string Version = "1.13.0";
 
         public static void About(IWin32Window owner)
         {
@@ -64,6 +64,7 @@ namespace CajaGigaTech
             new Tool("cleaner", "Discos", "Limpiador de Windows", "Temporales, cachés, papelera y registros", delegate { return new CleanerForm(); }),
             // ---- Programas
             new Tool("postformat", "Programas", "Kit post-formateo", "Instala programas básicos en lote (internet o caché)", delegate { return new PostFormatForm(); }),
+            new Tool("assoc", "Programas", "Programas predeterminados", "Que fotos, videos, música y comprimidos abran con el programa correcto", delegate { return new AssocForm(); }),
             new Tool("cacheupd", "Programas", "Actualizar caché del Kit", "Descarga los instaladores del Kit para usar sin internet", delegate { return new CacheUpdaterForm(); }),
             new Tool("uninstall", "Programas", "Desinstalar programas", "Lista completa, normal o silenciosa", delegate { return new UninstallForm(); }),
             new Tool("office", "Programas", "Desinstalador de Office", "Quita Office y sus restos (C2R y MSI)", delegate { return new OfficeForm(); }),
@@ -246,6 +247,7 @@ namespace CajaGigaTech
             }
             switch (id)     // herramientas nuevas (los glifos se escriben con \u para no depender de la codificación)
             {
+                case "assoc": c = "\uE7AC"; break;
                 case "cacheupd": c = ""; break;
                 case "identity": c = ""; break;
                 case "bsod": c = ""; break;       case "drivers": c = ""; break;      case "restore": c = ""; break;

@@ -344,6 +344,16 @@ namespace CajaGigaTech
                 }
                 Brand.Percent(this, 100);
                 L(""); L("Terminado: " + ok + " de " + sel.Count + " instalados.");
+
+                // Los instaladores no pueden dejarse como predeterminados (Windows lo impide): se hace aquí, con permiso
+                var ids = sel.Select(a => a.Id).ToList();
+                var useful = Assoc.Installed().Where(a => ids.Contains(a.KitId)).ToList();
+                if (useful.Count > 0)
+                {
+                    var r = DialogResult.No;
+                    try { Invoke((MethodInvoker)delegate { r = MessageBox.Show(this, "¿Dejar como programas predeterminados lo que se acaba de instalar?\n\n" + string.Join("\n", useful.Select(a => "  • " + a.Name).ToArray()) + "\n\n(Así las fotos, videos, música y comprimidos abren con ellos y no con los de Windows.)", "Programas predeterminados", MessageBoxButtons.YesNo, MessageBoxIcon.Question); }); } catch { }
+                    if (r == DialogResult.Yes) { L(""); L("▶ Programas predeterminados"); Assoc.ApplyDefaults(ids, L); }
+                }
                 UI(delegate { busy = false; bGo.Enabled = true; st.Text = "Terminado"; Detect(); });
             });
             th.IsBackground = true; th.Start();
