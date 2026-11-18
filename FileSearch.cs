@@ -777,7 +777,7 @@ namespace CajaGigaTech
 
         public static string TestRoot;                       // solo para pruebas: indexar una carpeta
         FileIndex ix; volatile int gen;
-        TextBox q; CheckBox cRegex, cPath; ComboBox cType, cLoc, cDate, cSort, cSize; TextBox sizeMin, sizeMax; Label sizeLbl; DateTimePicker dFrom, dTo; Label st; ListView lv; ImageList il = new ImageList { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
+        TextBox q; CheckBox cRegex, cPath, cHideSys; ComboBox cType, cLoc, cDate, cSort, cSize; TextBox sizeMin, sizeMax; Label sizeLbl; DateTimePicker dFrom, dTo; Label st; ListView lv; ImageList il = new ImageList { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
         List<int> hits = new List<int>(); bool more;
         System.Windows.Forms.Timer deb = new System.Windows.Forms.Timer { Interval = 140 }, pvTimer = new System.Windows.Forms.Timer { Interval = 160 };
         Dictionary<int, string[]> stat = new Dictionary<int, string[]>();
@@ -818,7 +818,7 @@ namespace CajaGigaTech
             cSize = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
             cSize.Items.AddRange(new object[] { "Cualquier tamaño", "Vacío (0 bytes)", "Diminuto (< 10 KB)", "Pequeño (10 KB – 1 MB)", "Mediano (1 – 100 MB)", "Grande (100 MB – 1 GB)", "Enorme (> 1 GB)", "Rango (MB)…" }); cSize.SelectedIndex = 0;
             cSort = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-            cSort.Items.AddRange(new object[] { "Nombre (A → Z)", "Fecha: más reciente primero", "Fecha: más antiguo primero", "Tamaño: mayor primero", "Agrupar por carpeta" }); cSort.SelectedIndex = 4;      // por defecto: agrupado por carpeta
+            cSort.Items.AddRange(new object[] { "Nombre (A → Z)", "Fecha: más reciente primero", "Fecha: más antiguo primero", "Tamaño: mayor primero", "Agrupar por carpeta", "Agrupar por carpeta · más archivos primero" }); cSort.SelectedIndex = 4;      // por defecto: agrupado por carpeta
             var combos = new Control[] { cType, cLoc, cDate, cSize, cSort };
             dFrom = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yy", Visible = false, Value = DateTime.Today.AddMonths(-1) };
             dTo = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yy", Visible = false, Value = DateTime.Today };
@@ -827,17 +827,22 @@ namespace CajaGigaTech
             sizeLbl = new Label { Text = "–", AutoSize = true, ForeColor = Brand.Muted, Visible = false };
             cRegex = new CheckBox { Text = "Regex", AutoSize = true };
             cPath = new CheckBox { Text = "Buscar en la ruta", AutoSize = true };
-            cCollapse = new CheckBox { Text = "Contraer carpetas", AutoSize = true };
+            cCollapse = new CheckBox { Text = "Contraer", AutoSize = true };
+            cCollMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Sc(88), Enabled = false };
+            cCollMode.Items.AddRange(new object[] { "en lista", "en árbol" }); cCollMode.SelectedIndex = 1;      // por defecto: árbol
+            cHideSys = new CheckBox { Text = "Ocultar carpetas del sistema", AutoSize = true };
             bClear = new Button { Text = "Limpiar filtros", Size = new Size(Sc(112), Sc(28)) }; Brand.StyleButton(bClear, false);
             bReindex = new Button { Text = "↻  Reindexar", Size = new Size(Sc(104), Sc(28)) }; Brand.StyleButton(bReindex, false);
             var tt = new ToolTip(); tt.SetToolTip(q, "Ejemplos:  informe pdf  ·  *.docx  ·  ext:jpg;png  ·  size:>5mb  ·  folder: gigatech  ·  path: proyectos");
             tt.SetToolTip(sizeMin, "Mínimo en MB (vacío = sin mínimo)"); tt.SetToolTip(sizeMax, "Máximo en MB (vacío = sin máximo)");
             tt.SetToolTip(dFrom, "Desde"); tt.SetToolTip(dTo, "Hasta (incluido)");
-            tt.SetToolTip(bClear, "Quita categoría, ubicación, fecha, tamaño y orden"); tt.SetToolTip(bReindex, "Vuelve a leer los discos (para ver archivos creados después de abrir)");
+            tt.SetToolTip(bClear, "Quita categoría, ubicación, fecha, tamaño, orden y «Ocultar carpetas del sistema»"); tt.SetToolTip(bReindex, "Vuelve a leer los discos (para ver archivos creados después de abrir)");
             tt.SetToolTip(bList, "Lista con detalles"); tt.SetToolTip(bThumbs, "Cuadrícula de miniaturas");
             tt.SetToolTip(cThumb, "Tamaño de las miniaturas"); tt.SetToolTip(bPrev, "Mostrar u ocultar el panel de vista previa");
             tt.SetToolTip(cCollapse, "Muestra solo las carpetas que tienen lo que buscas, sin sus archivos.\nClic en una carpeta para abrirla o cerrarla (también ← y →).");
-            top.Controls.AddRange(new Control[] { q, bList, bThumbs, cThumb, bPrev, dFrom, dateLbl, dTo, sizeMin, sizeLbl, sizeMax, cRegex, cPath, cCollapse });
+            tt.SetToolTip(cCollMode, "En lista: todas las carpetas una debajo de otra, con su ruta completa.\nEn árbol: por niveles (discos, luego sus carpetas…), con el total de lo que hay dentro de cada una.");
+            tt.SetToolTip(cHideSys, "No muestra lo que está dentro de Windows, Program Files, ProgramData, AppData,\nnode_modules, .git, la Papelera y otras carpetas del sistema o de programas.");
+            top.Controls.AddRange(new Control[] { q, bList, bThumbs, cThumb, bPrev, dFrom, dateLbl, dTo, sizeMin, sizeLbl, sizeMax, cRegex, cPath, cHideSys, cCollapse, cCollMode });
             top.Controls.AddRange(labs); top.Controls.AddRange(combos);
 
             // ---- rejilla: 5 columnas proporcionales (etiqueta arriba, lista abajo); fila inferior con opciones y rangos
@@ -858,12 +863,12 @@ namespace CajaGigaTech
                     x += cw[i] + gap;
                 }
                 int ry = Sc(98);
-                cRegex.Location = new Point(pad, ry + 2); cPath.Location = new Point(cRegex.Right + Sc(14), ry + 2);
+                cRegex.Location = new Point(pad, ry + 2); cPath.Location = new Point(cRegex.Right + Sc(14), ry + 2); cHideSys.Location = new Point(cPath.Right + Sc(14), ry + 2);
                 int hw = (cw[2] - Sc(14)) / 2;
                 dFrom.Location = new Point(cx[2], ry); dFrom.Width = hw; dateLbl.Location = new Point(dFrom.Right + Sc(2), ry + 3); dTo.Location = new Point(dFrom.Right + Sc(14), ry); dTo.Width = hw;
                 int sw2 = (cw[3] - Sc(14)) / 2;
                 sizeMin.Location = new Point(cx[3], ry); sizeMin.Width = sw2; sizeLbl.Location = new Point(sizeMin.Right + Sc(2), ry + 3); sizeMax.Location = new Point(sizeMin.Right + Sc(14), ry); sizeMax.Width = sw2;
-                cCollapse.Location = new Point(cx[4], ry + 2);
+                cCollapse.Location = new Point(cx[4], ry + 2); cCollMode.Location = new Point(cCollapse.Right + Sc(2), ry);
             };
             top.Resize += delegate { layout(); };
 
@@ -871,6 +876,9 @@ namespace CajaGigaTech
             st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(12)) }; bar.Controls.Add(st);
             bClear.Size = new Size(Sc(112), Sc(26)); bReindex.Size = new Size(Sc(108), Sc(26));
             bar.Controls.Add(bClear); bar.Controls.Add(bReindex);
+            // chip «📁 Solo en: carpeta  ✕» cuando se busca solo en una ubicación (clic = volver a todas)
+            bScope = new Button { Visible = false, Height = Sc(26) }; Brand.StyleButton(bScope, false); bScope.BackColor = Color.FromArgb(226, 240, 226);
+            bScope.Click += delegate { cLoc.SelectedIndex = 0; }; bar.Controls.Add(bScope); scopeTip = tt;
             // acciones sobre lo seleccionado: aparecen solo cuando hay algo seleccionado
             // (fila propia encima de la barra inferior, visible solo con algo seleccionado)
             // Flota sobre la lista (abajo a la izquierda) y NO cambia su tamaño: si la lista cambiara de tamaño al seleccionar, se recalcularia y perderia la seleccion
@@ -880,7 +888,7 @@ namespace CajaGigaTech
             bCopyP = new Button { Text = "Copiar rutas", Size = new Size(Sc(104), Sc(28)) }; Brand.StyleButton(bCopyP, false);
             bNoSel = new Button { Text = "Deseleccionar", Size = new Size(Sc(110), Sc(28)) }; Brand.StyleButton(bNoSel, false);
             selBar.Controls.AddRange(new Control[] { selLbl, bDel, bCopyP, bNoSel });
-            Action barLayout = delegate { bReindex.Location = new Point(bar.ClientSize.Width - Sc(12) - bReindex.Width, Sc(6)); bClear.Location = new Point(bReindex.Left - Sc(8) - bClear.Width, Sc(6)); };
+            Action barLayout = delegate { bReindex.Location = new Point(bar.ClientSize.Width - Sc(12) - bReindex.Width, Sc(6)); bClear.Location = new Point(bReindex.Left - Sc(8) - bClear.Width, Sc(6)); bScope.Location = new Point(bClear.Left - Sc(8) - bScope.Width, Sc(6)); };
             bar.Resize += delegate { barLayout(); }; barLayout();
 
             lv = new BufListView { BackColor = Brand.Panel, View = View.Details, VirtualMode = true, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, SmallImageList = il, HideSelection = false };
@@ -925,7 +933,7 @@ namespace CajaGigaTech
             {
                 suspendSearch = true;
                 cType.SelectedIndex = 0; cLoc.SelectedIndex = 0; cDate.SelectedIndex = 0; cSize.SelectedIndex = 0; cSort.SelectedIndex = 4;
-                cRegex.Checked = false; cPath.Checked = false; sizeMin.Text = ""; sizeMax.Text = "";
+                cRegex.Checked = false; cPath.Checked = false; cHideSys.Checked = false; sizeMin.Text = ""; sizeMax.Text = "";
                 suspendSearch = false; RunSearch();
             };
             bReindex.Click += delegate { locKey = null; locMask = null; thumbMap.Clear(); provisional.Clear(); StartIndex(); };
@@ -937,8 +945,10 @@ namespace CajaGigaTech
             q.TextChanged += delegate { deb.Stop(); deb.Start(); };
             cType.SelectedIndexChanged += delegate { RunSearch(); };
             cLoc.SelectedIndexChanged += delegate { LocationChanged(); };
-            cSort.SelectedIndexChanged += delegate { cCollapse.Enabled = cSort.SelectedIndex == 4; RunSearch(); };
-            cCollapse.CheckedChanged += delegate { flipped.Clear(); if (groupedShown) { RebuildRows(); if (lv.VirtualListSize > 0) lv.EnsureVisible(0); } };
+            cSort.SelectedIndexChanged += delegate { cCollapse.Enabled = cSort.SelectedIndex >= 4; cCollMode.Enabled = cCollapse.Enabled && cCollapse.Checked; RunSearch(); };
+            EventHandler regroup = delegate { cCollMode.Enabled = cCollapse.Enabled && cCollapse.Checked; flipped.Clear(); if (groupedShown) { RebuildRows(); if (lv.VirtualListSize > 0) lv.EnsureVisible(0); } };
+            cCollapse.CheckedChanged += regroup; cCollMode.SelectedIndexChanged += regroup;
+            cHideSys.CheckedChanged += delegate { RunSearch(); };
             cSize.SelectedIndexChanged += delegate { bool r = cSize.SelectedIndex == 7; sizeMin.Visible = r; sizeMax.Visible = r; sizeLbl.Visible = r; RunSearch(); };
             sizeMin.TextChanged += delegate { deb.Stop(); deb.Start(); };
             sizeMax.TextChanged += delegate { deb.Stop(); deb.Start(); };
@@ -999,6 +1009,7 @@ namespace CajaGigaTech
             var m = new ContextMenuStrip();
             m.Items.Add("Abrir", null, delegate { OpenSel(false); });
             m.Items.Add("Mostrar en el Explorador", null, delegate { OpenSel(true); });
+            m.Items.Add("Buscar solo en esta carpeta", null, delegate { ScopeToSel(); });
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(new ToolStripMenuItem("Copiar", null, delegate { CopyCut(false); }) { ShortcutKeyDisplayString = "Ctrl+C" });
             m.Items.Add(new ToolStripMenuItem("Cortar", null, delegate { CopyCut(true); }) { ShortcutKeyDisplayString = "Ctrl+X" });
@@ -1085,7 +1096,66 @@ namespace CajaGigaTech
                     cLoc.SelectedIndex = locPrev; return;
                 }
             }
-            locPrev = i; RunSearch();
+            locPrev = i; UpdateScopeChip(); RunSearch();
+        }
+
+        // «Buscar solo en esta carpeta» (clic derecho): la carpeta del encabezado, la carpeta elegida o la que contiene el archivo
+        void ScopeToSel()
+        {
+            if (lv.SelectedIndices.Count == 0) return;
+            int h = hits[lv.SelectedIndices[0]]; if (h == Pad) return;
+            int folder = h < 0 ? -h - 2 : ix.IsDir[h] ? h : ix.Parent[h];
+            if (folder < 0) return;
+            string p = ix.PathOf(folder), key = p.TrimEnd('\\');
+            int at = locPaths.FindIndex(x => !string.IsNullOrEmpty(x) && string.Equals(x.TrimEnd('\\'), key, StringComparison.OrdinalIgnoreCase));
+            if (at < 0)
+            {
+                at = cLoc.Items.Count - 1; string nm = Path.GetFileName(key);
+                cLoc.Items.Insert(at, nm == "" ? p : "📁 " + nm); locPaths.Insert(at, p);
+            }
+            if (cLoc.SelectedIndex != at) cLoc.SelectedIndex = at;                       // dispara LocationChanged: busca de nuevo
+        }
+
+        Button bScope; ToolTip scopeTip;
+        void UpdateScopeChip()
+        {
+            int i = cLoc.SelectedIndex; string p = i > 0 && i < locPaths.Count ? locPaths[i] : null;
+            if (string.IsNullOrEmpty(p)) { bScope.Visible = false; return; }
+            string nm = Path.GetFileName(p.TrimEnd('\\')); if (nm == "") nm = p;
+            bScope.Text = "📁  Solo en: " + nm + "   ✕";
+            bScope.Width = TextRenderer.MeasureText(bScope.Text, bScope.Font).Width + Sc(28);
+            scopeTip.SetToolTip(bScope, "Se busca solo en " + p + "\nClic para buscar en todas las ubicaciones");
+            bScope.Location = new Point(bClear.Left - Sc(8) - bScope.Width, Sc(6)); bScope.Visible = true;
+        }
+
+        // ---- carpetas del sistema y de programas («Ocultar carpetas del sistema»)
+        static readonly HashSet<string> SysAny = new HashSet<string> { "appdata", "node_modules", ".git", ".svn", ".vs", "__pycache__", ".nuget", ".gradle",
+            "$recycle.bin", "system volume information", "$windows.~bt", "$windows.~ws", "$winreagent", "$sysreset", "$getcurrent", "windows.old", "config.msi" };
+        static readonly HashSet<string> SysRoot = new HashSet<string> { "windows", "program files", "program files (x86)", "programdata", "recovery", "perflogs", "msocache" };   // solo justo debajo de un disco
+        bool[] sysMask; FileIndex sysMaskIx;
+
+        static bool[] BuildSysMask(FileIndex index)
+        {
+            int n = index.Count; var state = new sbyte[n]; var chain = new List<int>();      // 0 desconocido, 1 dentro, 2 fuera
+            for (int i = 0; i < n; i++)
+            {
+                if (state[i] != 0) continue;
+                chain.Clear(); int c = i, guard = 0; sbyte res = 2;
+                while (c >= 0 && guard++ < 600)
+                {
+                    if (state[c] != 0) { res = state[c]; break; }
+                    chain.Add(c);
+                    if (index.IsDir[c])
+                    {
+                        string l = index.Lower[c]; int par = index.Parent[c];
+                        if (SysAny.Contains(l) || (par >= 0 && index.Parent[par] < 0 && SysRoot.Contains(l))) { res = 1; break; }
+                    }
+                    c = index.Parent[c];
+                }
+                foreach (int x in chain) state[x] = res;
+            }
+            var r = new bool[n]; for (int i = 0; i < n; i++) r[i] = state[i] == 1;
+            return r;
         }
 
         // Marca los elementos que cuelgan de la carpeta dada (recorriendo la cadena de padres con memoria)
@@ -1129,7 +1199,7 @@ namespace CajaGigaTech
             var query = SearchQuery.Parse(q.Text, cRegex.Checked, cPath.Checked);
             var cat = Categories[Math.Max(0, cType.SelectedIndex)];
             if (cat.Files) query.OnlyFiles = true; if (cat.Dirs) query.OnlyDirs = true;
-            string[] catExts = cat.Exts; string locFolder = cLoc.SelectedIndex > 0 ? locPaths[cLoc.SelectedIndex] : null;
+            string[] catExts = cat.Exts; string locFolder = cLoc.SelectedIndex > 0 ? locPaths[cLoc.SelectedIndex] : null; bool hideSys = cHideSys.Checked;
             if (catExts != null) query.OnlyFiles = true;
             // ---- rango de fechas de modificacion [dFromT, dToT)
             DateTime dFromT = DateTime.MinValue, dToT = DateTime.MaxValue; DateTime today = DateTime.Today;
@@ -1166,7 +1236,7 @@ namespace CajaGigaTech
             if (query.MaxSize >= 0) sMax = sMax < 0 ? query.MaxSize : Math.Min(sMax, query.MaxSize);
             bool hasSize = sMin >= 0 || sMax >= 0;
             if (hasSize) query.OnlyFiles = true;
-            int sortMode = cSort.SelectedIndex < 0 ? 0 : cSort.SelectedIndex;      // 0 nombre, 1 mas reciente, 2 mas antiguo, 3 mayor tamaño, 4 agrupar por carpeta
+            int sortMode = cSort.SelectedIndex < 0 ? 0 : cSort.SelectedIndex;      // 0 nombre, 1 mas reciente, 2 mas antiguo, 3 mayor tamaño, 4 agrupar por carpeta, 5 igual con las de mas archivos primero
             bool needTimes = hasDate || hasSize || (sortMode > 0 && sortMode < 4);
             int my = ++gen; var sw = Stopwatch.StartNew(); var index = ix;
             if (query.Empty && catExts == null && locFolder == null && !hasDate && !hasSize) { groupedShown = false; baseRes = new List<int>(); hits = new List<int>(); lv.VirtualListSize = 0; lv.Invalidate(); st.Text = index.Info; ClearPreview(); return; }
@@ -1180,6 +1250,12 @@ namespace CajaGigaTech
                     if (locKey == key && locMask != null && locMask.Length == index.Count) mask = locMask;
                     else { mask = BuildMask(index, locFolder); locMask = mask; locKey = key; }
                 }
+                bool[] smask = null;
+                if (hideSys)
+                {
+                    if (sysMaskIx == index && sysMask != null) smask = sysMask;
+                    else { smask = BuildSysMask(index); sysMask = smask; sysMaskIx = index; }
+                }
                 int n = index.Count;
                 var rem = removed.Count > 0 ? new HashSet<int>(removed) : null;            // lo eliminado desde aqui no vuelve a salir (el indice no se entera)
                 for (int i = 0; i < n; i++)
@@ -1188,6 +1264,7 @@ namespace CajaGigaTech
                     if (index.Name[i].Length == 0) continue;
                     if (rem != null && rem.Contains(i)) continue;
                     if (mask != null && !mask[i]) continue;
+                    if (smask != null && smask[i]) continue;
                     if (query.OnlyDirs && !index.IsDir[i]) continue;
                     if (query.OnlyFiles && index.IsDir[i]) continue;
                     string nm = index.Lower[i];
@@ -1246,11 +1323,11 @@ namespace CajaGigaTech
                     if (sortMode == 1) res.Sort(delegate (int a, int b) { return gt(b).CompareTo(gt(a)); });
                     else if (sortMode == 2) res.Sort(delegate (int a, int b) { return gt(a).CompareTo(gt(b)); });
                     else if (sortMode == 3) res.Sort(delegate (int a, int b) { return gs(b).CompareTo(gs(a)); });
-                    else if (sortMode == 4) SortByFolder(res, index);
+                    else if (sortMode >= 4) SortByFolder(res, index);
                     else res.Sort(delegate (int a, int b) { return string.Compare(index.Name[a], index.Name[b], StringComparison.OrdinalIgnoreCase); });
                     if (res.Count > Limit) { res = res.Take(Limit).ToList(); over = true; }
                 }
-                else if (sortMode == 4) SortByFolder(res, index);
+                else if (sortMode >= 4) SortByFolder(res, index);
                 else res.Sort(delegate (int a, int b) { return string.Compare(index.Name[a], index.Name[b], StringComparison.OrdinalIgnoreCase); });
                 if (my != gen) return;
                 try
@@ -1258,7 +1335,7 @@ namespace CajaGigaTech
                     BeginInvoke(new Action(delegate
                     {
                         if (my != gen) return;
-                        baseRes = res; groupedShown = sortMode == 4; more = over; flipped.Clear(); stat.Clear(); sizes = new System.Collections.Concurrent.ConcurrentDictionary<int, long>(); lock (tlock) { pending.Clear(); slowQ.Clear(); queued.Clear(); }
+                        baseRes = res; groupedShown = sortMode >= 4; more = over; flipped.Clear(); stat.Clear(); sizes = new System.Collections.Concurrent.ConcurrentDictionary<int, long>(); lock (tlock) { pending.Clear(); slowQ.Clear(); queued.Clear(); }
                         lv.SelectedIndices.Clear();
                         if (groupedShown) RebuildRows(); else { hits = res; lv.VirtualListSize = res.Count; lv.Invalidate(); }
                         resHead = res.Count.ToString("N0") + (over ? "+" : "") + " resultados" + (groupedShown ? " en " + grpCount.Count.ToString("N0") + " carpetas" : "");
@@ -1341,29 +1418,105 @@ namespace CajaGigaTech
 
         // Carpetas contraidas: con «Contraer carpetas» marcado van todas contraidas; clic en un encabezado invierte solo esa
         // (las excepciones se guardan en «flipped» y se borran al buscar de nuevo o al cambiar la casilla).
-        CheckBox cCollapse; HashSet<int> flipped = new HashSet<int>(); DateTime lastFlip;
-        bool IsCollapsed(int p) { return (cCollapse != null && cCollapse.Checked) != flipped.Contains(p); }
+        // En el arbol, las carpetas que se abren solas (la unica rama de arriba) estan en «autoOpen»: para ellas «flipped» las cierra.
+        CheckBox cCollapse; ComboBox cCollMode; HashSet<int> flipped = new HashSet<int>(); DateTime lastFlip;
+        HashSet<int> autoOpen = new HashSet<int>();
+        bool IsCollapsed(int p) { return (cCollapse != null && cCollapse.Checked && !autoOpen.Contains(p)) != flipped.Contains(p); }
+        bool TreeMode { get { return cCollapse != null && cCollapse.Checked && cCollMode.SelectedIndex == 1; } }
+        bool ByCount { get { return cSort.SelectedIndex == 5; } }
+
+        // Encabezados: cuantos resultados muestran (en el arbol, todo lo de dentro), su texto (en el arbol, la ruta desde la carpeta
+        // de arriba) y su nivel (sangria en la lista). Sin texto propio se usa la ruta completa.
+        Dictionary<int, int> hdrCount = new Dictionary<int, int>(), hdrDepth = new Dictionary<int, int>();
+        Dictionary<int, string> hdrLabel = new Dictionary<int, string>();
 
         List<int> BuildRows(List<int> res, int cols)
         {
-            var rows = new List<int>(res.Count + 64); grpCount.Clear();
-            foreach (int i in res) { int p = ix.Parent[i], c; grpCount.TryGetValue(p, out c); grpCount[p] = c + 1; }
-            int pos = 0, last = 0; bool have = false, lastColl = false, skip = false;
-            foreach (int i in res)
+            var rows = new List<int>(res.Count + 64); grpCount.Clear(); hdrCount.Clear(); hdrDepth.Clear(); hdrLabel.Clear(); autoOpen.Clear();
+            // resultados de cada carpeta, en el orden en que vienen
+            var groups = new Dictionary<int, List<int>>(); var order = new List<int>();
+            foreach (int i in res) { int p = ix.Parent[i]; List<int> g; if (!groups.TryGetValue(p, out g)) { g = new List<int>(); groups[p] = g; order.Add(p); } g.Add(i); }
+            foreach (var kv in groups) grpCount[kv.Key] = kv.Value.Count;
+
+            int pos = 0, lastDepth = -1; bool lastColl = false;
+            Action<int, int> header = delegate (int p, int depth)
             {
-                int p = ix.Parent[i];
-                if (!have || p != last)
+                bool coll = IsCollapsed(p);
+                // completa la fila anterior; varias carpetas contraidas seguidas del mismo nivel comparten fila (en miniaturas)
+                if (cols > 1 && pos != 0 && !(coll && lastColl && depth == lastDepth)) { for (int k = pos; k < cols; k++) rows.Add(Pad); pos = 0; }
+                rows.Add(-(p + 2));                                                                       // la carpeta sola en la primera columna; su contenido va a la derecha
+                pos = cols > 1 ? (pos + 1) % cols : 0; lastColl = coll; lastDepth = depth;
+            };
+            Action<List<int>> files = delegate (List<int> g)
+            {
+                foreach (int i in g)
                 {
-                    bool coll = IsCollapsed(p);
-                    // completa la fila anterior; varias carpetas contraidas seguidas comparten fila (en miniaturas)
-                    if (cols > 1 && pos != 0 && !(coll && lastColl)) { for (int k = pos; k < cols; k++) rows.Add(Pad); pos = 0; }
-                    rows.Add(-(p + 2));                                                                   // la carpeta sola en la primera columna; su contenido va a la derecha
-                    pos = cols > 1 ? (pos + 1) % cols : 0; last = p; have = true; lastColl = skip = coll;
+                    if (cols > 1 && pos == 0) { rows.Add(Pad); pos = 1; }                                // filas siguientes: la primera columna queda vacia
+                    rows.Add(i); if (cols > 1) pos = (pos + 1) % cols;
                 }
-                if (skip) continue;                                                                       // contraida: solo el encabezado
-                if (cols > 1 && pos == 0) { rows.Add(Pad); pos = 1; }                                     // filas siguientes: la primera columna queda vacia
-                rows.Add(i); if (cols > 1) pos = (pos + 1) % cols;
+                lastColl = false;
+            };
+
+            if (!TreeMode)
+            {
+                IEnumerable<int> ord = order;
+                if (ByCount) ord = order.OrderByDescending(p => groups[p].Count);                         // estable: a igual cantidad, por ruta
+                foreach (int p in ord) { hdrCount[p] = groups[p].Count; header(p, 0); if (!IsCollapsed(p)) files(groups[p]); }
+                return rows;
             }
+
+            // ---- arbol: las carpetas con resultados y todas sus carpetas madre, con el total de lo que hay dentro
+            var kids = new Dictionary<int, List<int>>(); var total = new Dictionary<int, int>();
+            foreach (int p in order)
+            {
+                int c = p, n = groups[p].Count, guard = 0;
+                while (c >= 0 && guard++ < 600)
+                {
+                    int t; bool seen = total.TryGetValue(c, out t); total[c] = t + n;
+                    int par = ix.Parent[c];
+                    if (!seen) { List<int> l; if (!kids.TryGetValue(par, out l)) kids[par] = l = new List<int>(); l.Add(c); }
+                    c = par;
+                }
+            }
+            // una carpeta sin resultados propios y con una sola subcarpeta se junta con ella en una fila (C:\Users\Win10\Pictures)
+            Func<int, int> chainEnd = delegate (int c)
+            {
+                List<int> l; int guard = 0;
+                while (!groups.ContainsKey(c) && kids.TryGetValue(c, out l) && l.Count == 1 && guard++ < 600) c = l[0];
+                return c;
+            };
+            Func<int, int, string> rel = delegate (int from, int e)
+            {
+                if (from < 0) return ix.PathOf(e);
+                var parts = new List<string>(); int c = e, guard = 0;
+                while (c >= 0 && c != from && guard++ < 600) { parts.Add(ix.Name[c]); c = ix.Parent[c]; }
+                parts.Reverse(); return string.Join("\\", parts.ToArray());
+            };
+            Comparison<int> cmp = delegate (int a, int b)
+            {
+                if (ByCount) { int d = total[b].CompareTo(total[a]); if (d != 0) return d; }
+                return string.Compare(ix.Name[a], ix.Name[b], StringComparison.OrdinalIgnoreCase);
+            };
+            Action<int, int, bool> emit = null;
+            emit = delegate (int from, int depth, bool auto)
+            {
+                List<int> l; if (!kids.TryGetValue(from, out l)) return;
+                var ch = new List<int>(l); ch.Sort(cmp);
+                bool single = auto && ch.Count == 1 && !groups.ContainsKey(from);
+                foreach (int c in ch)
+                {
+                    int e = chainEnd(c);
+                    hdrCount[e] = total[c]; hdrDepth[e] = depth; hdrLabel[e] = rel(from, e);
+                    if (single) autoOpen.Add(e);                                                          // unica rama de arriba: se abre sola
+                    header(e, depth);
+                    if (IsCollapsed(e)) continue;
+                    List<int> g; if (groups.TryGetValue(e, out g)) files(g);
+                    emit(e, depth + 1, single);
+                }
+            };
+            List<int> top;
+            if (groups.TryGetValue(-1, out top)) { hdrCount[-1] = top.Count; hdrDepth[-1] = 0; header(-1, 0); if (!IsCollapsed(-1)) files(top); }
+            emit(-1, 0, true);
             return rows;
         }
 
@@ -1494,12 +1647,12 @@ namespace CajaGigaTech
             }
             if (i < 0)
             {   // encabezado de carpeta
-                int p = -i - 2, cnt; grpCount.TryGetValue(p, out cnt);
-                string full = p >= 0 ? ix.PathOf(p) : "(raíz)";
+                int p = -i - 2, cnt, dep; if (!hdrCount.TryGetValue(p, out cnt)) grpCount.TryGetValue(p, out cnt); hdrDepth.TryGetValue(p, out dep);
+                string full; if (!hdrLabel.TryGetValue(p, out full)) full = p >= 0 ? ix.PathOf(p) : "(raíz)";       // en el árbol: la ruta desde la carpeta de arriba
                 if (hdrFont == null) hdrFont = new Font(Font, FontStyle.Bold);
                 string shortName = full;                                                      // en miniaturas: las dos últimas carpetas de la ruta
                 if (p >= 0) { string[] parts = full.TrimEnd('\\').Split('\\'); shortName = parts.Length >= 2 ? parts[parts.Length - 2] + "\\" + parts[parts.Length - 1] : full; }
-                var hi = new ListViewItem((IsCollapsed(p) ? "▸ " : "▾ ") + (thumbs ? shortName : full) + "  (" + cnt.ToString("N0") + ")")
+                var hi = new ListViewItem((thumbs ? "" : new string(' ', dep * 5)) + (IsCollapsed(p) ? "▸ " : "▾ ") + (thumbs ? shortName : full) + "  (" + cnt.ToString("N0") + ")")
                 { Font = hdrFont, BackColor = Color.FromArgb(232, 242, 232) };
                 if (thumbs) hi.ImageIndex = 1; else { string dk = IconKeyFor("<dir>", true); if (dk != null) hi.ImageKey = dk; }
                 hi.SubItems.Add(""); hi.SubItems.Add(""); hi.SubItems.Add(""); e.Item = hi; return;

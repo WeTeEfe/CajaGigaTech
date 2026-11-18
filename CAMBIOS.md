@@ -2,6 +2,12 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.19.0
+- Buscador de archivos: **«Contraer» en lista o en árbol**. En lista, como antes: todas las carpetas una debajo de otra con su ruta completa. En árbol, por niveles: primero los discos o las carpetas de arriba, cada una con el total de lo que hay dentro; clic para ir abriendo solo la que interesa. Las carpetas que solo llevan a otra se juntan en una fila (`C:\Users\Win10\Pictures`) y, si arriba hay una sola rama, se abre sola. Viene en árbol por defecto.
+- Nuevo orden **«Agrupar por carpeta · más archivos primero»**: las carpetas con más resultados salen arriba (en el árbol, dentro de cada nivel).
+- Casilla **«Ocultar carpetas del sistema»**: quita lo que está dentro de Windows, Program Files, ProgramData, AppData, node_modules, .git, la Papelera y otras carpetas del sistema o de programas. «Limpiar filtros» la desmarca.
+- Clic derecho › **«Buscar solo en esta carpeta»** (en una carpeta, en su encabezado o en un archivo: su carpeta). Abajo aparece el chip «📁 Solo en: … ✕»; clic en él para volver a buscar en todo. También sale con cualquier ubicación elegida en «Ubicación».
+
 ## 1.18.6
 - Buscador de archivos: nueva casilla **«Contraer carpetas»** (debajo de «Orden», con «Agrupar por carpeta»). Muestra solo las carpetas que tienen lo que buscas, con cuántos archivos tiene cada una, sin las miniaturas ni los archivos. En miniaturas, las carpetas contraídas se ponen una al lado de otra.
 - Miniaturas más rápidas: las que Windows ya tiene en su caché salen al instante (antes esperaban detrás de las que hay que leer del archivo); se usan tantos hilos como núcleos (de 3 a 6) y, al llenarse la memoria de miniaturas, se reutilizan las más antiguas en vez de borrar todas y volver a generar las que estaban a la vista.
