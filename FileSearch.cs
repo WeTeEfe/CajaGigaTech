@@ -303,8 +303,9 @@ namespace CajaGigaTech
             catch { return false; }
         }
 
-        // Devuelve una miniatura cuadrada s x s (centrada sobre blanco), o null si no se pudo
-        public static Bitmap Get(string path, int s, bool isDir)
+        // Devuelve una miniatura cuadrada s x s (centrada sobre blanco), o null si no se pudo.
+        // cacheOnly: solo la toma de la caché de miniaturas de Windows (instantáneo); si no está, devuelve null sin decodificar el archivo.
+        public static Bitmap Get(string path, int s, bool isDir, bool cacheOnly = false)
         {
             IShellItemImageFactory f = null; IntPtr hbm = IntPtr.Zero;
             try
@@ -312,16 +313,17 @@ namespace CajaGigaTech
                 SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out f);
                 Bitmap src = null;
                 // 1) miniatura real (foto, video, PDF, Office...). Si llega vacia (negra), se reintenta una vez.
-                for (int attempt = 0; attempt < 2 && src == null; attempt++)
+                for (int attempt = 0; attempt < (cacheOnly ? 1 : 2) && src == null; attempt++)
                 {
                     if (attempt > 0) Thread.Sleep(250);
-                    if (f.GetImage(new SIZE { cx = s, cy = s }, 8, out hbm) == 0 && hbm != IntPtr.Zero)
+                    if (f.GetImage(new SIZE { cx = s, cy = s }, cacheOnly ? 0x18 : 8, out hbm) == 0 && hbm != IntPtr.Zero)      // 0x08 solo miniatura, 0x10 solo de la caché
                     {
                         Bitmap t = ToArgb(hbm); if (t == null) using (var raw = Image.FromHbitmap(hbm)) t = new Bitmap(raw);
                         if (IsBlack(t)) t.Dispose(); else src = t;
                     }
                     if (hbm != IntPtr.Zero) { DeleteObject(hbm); hbm = IntPtr.Zero; }
                 }
+                if (src == null && cacheOnly) return null;
                 // 2) sin miniatura: icono del tipo de archivo
                 if (src == null && !isDir) { try { using (var ic = Icon.ExtractAssociatedIcon(path)) src = ic.ToBitmap(); } catch { } }
                 if (src == null)
@@ -330,20 +332,139 @@ namespace CajaGigaTech
                     using (var raw = Image.FromHbitmap(hbm)) src = new Bitmap(raw);
                     try { src.MakeTransparent(Color.Black); } catch { }
                 }
-                var canvas = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                using (var g = Graphics.FromImage(canvas))
-                {
-                    g.Clear(Color.White); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    double sc = Math.Min((s - 6.0) / src.Width, (s - 6.0) / src.Height); if (sc > 1) sc = Math.Min(sc, 1.0);
-                    int w = Math.Max(1, (int)(src.Width * sc)), h = Math.Max(1, (int)(src.Height * sc));
-                    var r = new Rectangle((s - w) / 2, (s - h) / 2, w, h);
-                    g.DrawImage(src, r);
-                    using (var pen = new Pen(Color.FromArgb(215, 215, 215))) g.DrawRectangle(pen, 0, 0, s - 1, s - 1);
-                }
+                var canvas = Compose(src, s, false);
                 src.Dispose(); return canvas;
             }
             catch { return null; }
             finally { if (hbm != IntPtr.Zero) DeleteObject(hbm); if (f != null) try { Marshal.ReleaseComObject(f); } catch { } }
+        }
+
+        // Centra la imagen en un cuadro blanco s x s con borde gris. upscale: agranda imágenes chicas (la miniatura EXIF de 160 px)
+        public static Bitmap Compose(Bitmap src, int s, bool upscale)
+        {
+            var canvas = new Bitmap(s, s, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(canvas))
+            {
+                g.Clear(Color.White); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                double sc = Math.Min((s - 6.0) / src.Width, (s - 6.0) / src.Height); if (sc > 1 && !upscale) sc = 1.0;
+                int w = Math.Max(1, (int)(src.Width * sc)), h = Math.Max(1, (int)(src.Height * sc));
+                g.DrawImage(src, new Rectangle((s - w) / 2, (s - h) / 2, w, h));
+                using (var pen = new Pen(Color.FromArgb(215, 215, 215))) g.DrawRectangle(pen, 0, 0, s - 1, s - 1);
+            }
+            return canvas;
+        }
+    }
+
+    // ============================================================ MINIATURA EXIF (la que guarda la cámara o el celular dentro del JPG)
+    // Está en el bloque EXIF, dentro de los primeros 64 KB: se lee sin abrir la foto entera (en un disco mecánico, la diferencia
+    // entre leer 64 KB y leer 5 MB). Es chica (normalmente 160 x 120), así que se muestra mientras se genera la buena.
+    static class ExifThumb
+    {
+        public static Bitmap Get(string path)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext != ".jpg" && ext != ".jpeg" && ext != ".jfif") return null;
+            byte[] b = new byte[72 * 1024]; int n = 0;
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096))
+                { int r; while (n < b.Length && (r = fs.Read(b, n, b.Length - n)) > 0) n += r; }
+            }
+            catch { return null; }
+            if (n < 4 || b[0] != 0xFF || b[1] != 0xD8) return null;
+            int p = 2;
+            while (p + 4 <= n && b[p] == 0xFF)
+            {
+                int m = b[p + 1], len = (b[p + 2] << 8) | b[p + 3];
+                if (m == 0xDA || m == 0xD9 || len < 2) break;                       // empieza la imagen en sí: no hay EXIF
+                if (m == 0xE1 && p + 10 <= n && b[p + 4] == 'E' && b[p + 5] == 'x' && b[p + 6] == 'i' && b[p + 7] == 'f')
+                    return Parse(b, p + 10, Math.Min(n, p + 2 + len));
+                p += 2 + len;
+            }
+            return null;
+        }
+
+        static Bitmap Parse(byte[] b, int t, int end)
+        {
+            try
+            {
+                if (t + 8 > end) return null;
+                bool le = b[t] == 'I';
+                Func<int, int> u16 = delegate (int o) { return le ? b[o] | (b[o + 1] << 8) : (b[o] << 8) | b[o + 1]; };
+                Func<int, long> u32 = delegate (int o) { return le ? (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) : (uint)((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]); };
+                long o0 = u32(t + 4); if (o0 <= 0 || t + o0 + 2 > end) return null;
+                int ifd0 = t + (int)o0, cnt = u16(ifd0), orient = 1;
+                for (int k = 0; k < cnt; k++) { int e = ifd0 + 2 + k * 12; if (e + 12 > end) return null; if (u16(e) == 0x0112) orient = u16(e + 8); }
+                int nx = ifd0 + 2 + cnt * 12; if (nx + 4 > end) return null;
+                long o1 = u32(nx); if (o1 <= 0 || t + o1 + 2 > end) return null;
+                int ifd1 = t + (int)o1, c1 = u16(ifd1); long jo = -1, jl = 0;
+                for (int k = 0; k < c1; k++)
+                {
+                    int e = ifd1 + 2 + k * 12; if (e + 12 > end) break;
+                    int tag = u16(e); if (tag == 0x0201) jo = u32(e + 8); else if (tag == 0x0202) jl = u32(e + 8);
+                }
+                if (jo <= 0 || jl <= 0 || t + jo + jl > end) return null;
+                using (var ms = new MemoryStream(b, t + (int)jo, (int)jl))
+                using (var img = Image.FromStream(ms, false, true))
+                {
+                    if (img.Width < 96 && img.Height < 96) return null;                // demasiado chica para servir
+                    var bmp = new Bitmap(img);
+                    RotateFlipType rf = orient == 3 ? RotateFlipType.Rotate180FlipNone : orient == 6 ? RotateFlipType.Rotate90FlipNone : orient == 8 ? RotateFlipType.Rotate270FlipNone
+                        : orient == 2 ? RotateFlipType.RotateNoneFlipX : orient == 4 ? RotateFlipType.Rotate180FlipX : orient == 5 ? RotateFlipType.Rotate90FlipX
+                        : orient == 7 ? RotateFlipType.Rotate270FlipX : RotateFlipType.RotateNoneFlipNone;
+                    if (rf != RotateFlipType.RotateNoneFlipNone) bmp.RotateFlip(rf);  // la foto girada (celular de lado) sale derecha
+                    return bmp;
+                }
+            }
+            catch { return null; }
+        }
+    }
+
+    // ============================================================ DISCOS MECÁNICOS: leer de a una foto completa
+    // En un disco mecánico, leer varias fotos a la vez hace saltar el cabezal de una a otra y todo va más lento que de a una.
+    // Se pregunta a Windows si la unidad "tiene penalización por búsqueda" (= disco con cabezal); en SSD no se limita.
+    static class DiskGate
+    {
+        [StructLayout(LayoutKind.Sequential)] struct STORAGE_PROPERTY_QUERY { public int PropertyId, QueryType; public byte Extra; }
+        [StructLayout(LayoutKind.Sequential)] struct DEVICE_SEEK_PENALTY_DESCRIPTOR { public int Version, Size; [MarshalAs(UnmanagedType.U1)] public bool IncursSeekPenalty; }
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr tmpl);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, ref STORAGE_PROPERTY_QUERY q, int inSize, out DEVICE_SEEK_PENALTY_DESCRIPTOR d, int outSize, out int ret, IntPtr ov);
+
+        static readonly Dictionary<char, SemaphoreSlim> gates = new Dictionary<char, SemaphoreSlim>();
+        static readonly SemaphoreSlim net = new SemaphoreSlim(2);
+
+        // Semáforo de la unidad del archivo: 1 a la vez en disco mecánico, 2 en red o si no se sabe, null (sin límite) en SSD
+        public static SemaphoreSlim For(string path)
+        {
+            if (path == null || path.Length < 2 || path[1] != ':') return net;
+            char d = char.ToUpperInvariant(path[0]);
+            lock (gates)
+            {
+                SemaphoreSlim g;
+                if (gates.TryGetValue(d, out g)) return g;
+                int kind = Kind(d);
+                g = kind == 0 ? null : new SemaphoreSlim(kind == 1 ? 1 : 2);
+                gates[d] = g; return g;
+            }
+        }
+
+        // 0 = SSD, 1 = mecánico, 2 = no se sabe (USB, red...)
+        static int Kind(char d)
+        {
+            try
+            {
+                using (var h = CreateFile(@"\\.\" + d + ":", 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) return 2;
+                    var q = new STORAGE_PROPERTY_QUERY { PropertyId = 7, QueryType = 0 };      // StorageDeviceSeekPenaltyProperty
+                    DEVICE_SEEK_PENALTY_DESCRIPTOR r; int got;
+                    if (!DeviceIoControl(h, 0x2D1400, ref q, Marshal.SizeOf(q), out r, Marshal.SizeOf(typeof(DEVICE_SEEK_PENALTY_DESCRIPTOR)), out got, IntPtr.Zero)) return 2;
+                    return r.IncursSeekPenalty ? 1 : 0;
+                }
+            }
+            catch { return 2; }
         }
     }
 
@@ -502,36 +623,84 @@ namespace CajaGigaTech
     {
         // ---- miniaturas
         ImageList ilBig; Dictionary<int, int> thumbMap = new Dictionary<int, int>();
-        Stack<int> pending = new Stack<int>(); HashSet<int> queued = new HashSet<int>(); readonly object tlock = new object();
+        // pending: por pedir (primero se mira la caché de Windows, instantáneo); slowQ: no estaban en caché, hay que decodificar el archivo.
+        // Así las que Windows ya tiene salen enseguida y no esperan detrás de las lentas.
+        Stack<int> pending = new Stack<int>(), slowQ = new Stack<int>(); HashSet<int> queued = new HashSet<int>(); readonly object tlock = new object();
+        // Huecos de la lista de imágenes: al llenarse se reutiliza el más antiguo (antes se borraba todo, incluso lo que estaba a la vista, y se volvía a generar)
+        Dictionary<int, int> slotOwner = new Dictionary<int, int>(); int nextSlot;
+        HashSet<int> provisional = new HashSet<int>();           // muestran la miniatura EXIF (chica) y les falta la de calidad
         AutoResetEvent tsignal = new AutoResetEvent(false); bool thumbs, dirty, tclosing; System.Windows.Forms.Timer redraw = new System.Windows.Forms.Timer { Interval = 220 };
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
 
         void StartThumbWorkers()
         {
-            for (int w = 0; w < 3; w++)
+            int workers = Math.Max(3, Math.Min(6, Environment.ProcessorCount));         // decodificar fotos usa CPU: un hilo por núcleo (de 3 a 6)
+            for (int w = 0; w < workers; w++)
             {
                 var th = new Thread(delegate ()
                 {
                     while (!tclosing)
                     {
-                        int i = -1;
-                        lock (tlock) { if (pending.Count > 0) i = pending.Pop(); }
+                        int i = -1; bool slow = false;
+                        lock (tlock) { if (pending.Count > 0) i = pending.Pop(); else if (slowQ.Count > 0) { i = slowQ.Pop(); slow = true; } }
                         if (i < 0) { tsignal.WaitOne(500); continue; }
                         var index = ix; if (index == null || i >= index.Count) continue;
-                        Bitmap bmp = ShellThumb.Get(index.PathOf(i), ilBig.ImageSize.Width, index.IsDir[i]);
-                        if (bmp != null && !index.IsDir[i])
+                        string path = index.PathOf(i); int s = ilBig.ImageSize.Width; bool isDir = index.IsDir[i];
+                        Bitmap bmp; bool final = true;
+                        if (!slow)
                         {
-                            long fl; if (!sizes.TryGetValue(i, out fl)) { try { fl = new FileInfo(index.PathOf(i)).Length; } catch { fl = -1; } }
+                            bmp = ShellThumb.Get(path, s, isDir, true);                                  // 1) caché de Windows: instantáneo
+                            if (bmp == null)
+                            {
+                                // 2) miniatura EXIF del JPG (solo los primeros 64 KB): se muestra ya y la buena se genera después
+                                //    Si ya es tan grande como la casilla (los celulares guardan 512 x 384), es la definitiva: la foto no se lee nunca.
+                                using (var ex = isDir ? null : ExifThumb.Get(path))
+                                    if (ex != null) { bmp = ShellThumb.Compose(ex, s, true); final = Math.Max(ex.Width, ex.Height) >= s - 6; }
+                                if (!final || bmp == null)
+                                {
+                                    lock (tlock) { if (queued.Contains(i)) slowQ.Push(i); }              // la de calidad, a la cola lenta
+                                    tsignal.Set();
+                                }
+                                if (bmp == null) continue;
+                            }
+                        }
+                        else
+                        {
+                            // 3) leer el archivo entero. En disco mecánico, de a uno; si mientras se espera llegan miniaturas rápidas, se atienden primero
+                            var gate = DiskGate.For(path); bool got = gate == null, back = false;
+                            while (!got && !tclosing)
+                            {
+                                got = gate.Wait(60); if (got) break;
+                                lock (tlock) { if (pending.Count > 0) { slowQ.Push(i); back = true; } }
+                                if (back) break;
+                            }
+                            if (!got) continue;
+                            try { bmp = ShellThumb.Get(path, s, isDir); } finally { if (gate != null) gate.Release(); }
+                        }
+                        if (bmp != null && !isDir)
+                        {
+                            long fl; if (!sizes.TryGetValue(i, out fl)) { try { fl = new FileInfo(path).Length; } catch { fl = -1; } }
                             if (fl >= 0) SizeUi.Badge(bmp, fl);
                         }
                         try
                         {
                             BeginInvoke(new Action(delegate
                             {
-                                lock (tlock) { queued.Remove(i); }
-                                if (bmp == null) { thumbMap[i] = 0; return; }
-                                if (ilBig.Images.Count > ThumbCap()) { ilBig.Images.Clear(); ilBig.Images.Add(Blank()); ilBig.Images.Add(HeaderImg()); thumbMap.Clear(); }
-                                ilBig.Images.Add(bmp); thumbMap[i] = ilBig.Images.Count - 1; bmp.Dispose(); dirty = true;
+                                if (final) { lock (tlock) { queued.Remove(i); } provisional.Remove(i); }
+                                else lock (tlock) { if (!queued.Contains(i)) { if (bmp != null) bmp.Dispose(); return; } }      // la búsqueda cambió
+                                int slot;
+                                if (bmp == null) { if (!thumbMap.ContainsKey(i)) thumbMap[i] = 0; return; }             // (si ya tenía la EXIF, se queda con ella)
+                                if (bmp.Width != ilBig.ImageSize.Width) { bmp.Dispose(); return; }        // se cambió el tamaño mientras se generaba
+                                if (thumbMap.TryGetValue(i, out slot) && slot >= 2 && slotOwner.ContainsKey(slot) && slotOwner[slot] == i) ilBig.Images[slot] = bmp;   // reemplaza la EXIF en su mismo hueco
+                                else if (ilBig.Images.Count < ThumbCap() + 2) { ilBig.Images.Add(bmp); slot = ilBig.Images.Count - 1; }
+                                else
+                                {   // lleno: se reutiliza el hueco más antiguo (0 y 1 son la miniatura pendiente y el encabezado)
+                                    slot = 2 + nextSlot; nextSlot = (nextSlot + 1) % ThumbCap();
+                                    int old, at; if (slotOwner.TryGetValue(slot, out old) && thumbMap.TryGetValue(old, out at) && at == slot) { thumbMap.Remove(old); provisional.Remove(old); }
+                                    ilBig.Images[slot] = bmp;
+                                }
+                                if (!final) provisional.Add(i);
+                                slotOwner[slot] = i; thumbMap[i] = slot; bmp.Dispose(); dirty = true;
                             }));
                         }
                         catch { return; }
@@ -587,9 +756,9 @@ namespace CajaGigaTech
             int s = Sc(ThumbSizes[Math.Max(0, cThumb.SelectedIndex)]);
             if (ilBig.ImageSize.Width != s)
             {
-                lock (tlock) { pending.Clear(); queued.Clear(); }
+                lock (tlock) { pending.Clear(); slowQ.Clear(); queued.Clear(); }
                 ilBig.Images.Clear(); ilBig.ImageSize = new Size(s, s);
-                ilBig.Images.Add(Blank()); ilBig.Images.Add(HeaderImg()); thumbMap.Clear();
+                ilBig.Images.Add(Blank()); ilBig.Images.Add(HeaderImg()); thumbMap.Clear(); slotOwner.Clear(); nextSlot = 0; provisional.Clear();
             }
             if (!thumbs) { ToggleThumbs(); return; }       // si estaba en lista, pasa a miniaturas con el tamaño elegido
             ApplyIconSpacing();
@@ -602,7 +771,7 @@ namespace CajaGigaTech
             lv.OwnerDraw = !thumbs;                         // la barra de peso se dibuja solo en la lista; en miniaturas la pinta el propio sistema
             StyleView();
             if (thumbs) ApplyIconSpacing();
-            lock (tlock) { pending.Clear(); queued.Clear(); }
+            lock (tlock) { pending.Clear(); slowQ.Clear(); queued.Clear(); }
             if (groupedShown) RebuildRows(); else lv.Invalidate();
         }
 
@@ -658,6 +827,7 @@ namespace CajaGigaTech
             sizeLbl = new Label { Text = "–", AutoSize = true, ForeColor = Brand.Muted, Visible = false };
             cRegex = new CheckBox { Text = "Regex", AutoSize = true };
             cPath = new CheckBox { Text = "Buscar en la ruta", AutoSize = true };
+            cCollapse = new CheckBox { Text = "Contraer carpetas", AutoSize = true };
             bClear = new Button { Text = "Limpiar filtros", Size = new Size(Sc(112), Sc(28)) }; Brand.StyleButton(bClear, false);
             bReindex = new Button { Text = "↻  Reindexar", Size = new Size(Sc(104), Sc(28)) }; Brand.StyleButton(bReindex, false);
             var tt = new ToolTip(); tt.SetToolTip(q, "Ejemplos:  informe pdf  ·  *.docx  ·  ext:jpg;png  ·  size:>5mb  ·  folder: gigatech  ·  path: proyectos");
@@ -666,7 +836,8 @@ namespace CajaGigaTech
             tt.SetToolTip(bClear, "Quita categoría, ubicación, fecha, tamaño y orden"); tt.SetToolTip(bReindex, "Vuelve a leer los discos (para ver archivos creados después de abrir)");
             tt.SetToolTip(bList, "Lista con detalles"); tt.SetToolTip(bThumbs, "Cuadrícula de miniaturas");
             tt.SetToolTip(cThumb, "Tamaño de las miniaturas"); tt.SetToolTip(bPrev, "Mostrar u ocultar el panel de vista previa");
-            top.Controls.AddRange(new Control[] { q, bList, bThumbs, cThumb, bPrev, dFrom, dateLbl, dTo, sizeMin, sizeLbl, sizeMax, cRegex, cPath });
+            tt.SetToolTip(cCollapse, "Muestra solo las carpetas que tienen lo que buscas, sin sus archivos.\nClic en una carpeta para abrirla o cerrarla (también ← y →).");
+            top.Controls.AddRange(new Control[] { q, bList, bThumbs, cThumb, bPrev, dFrom, dateLbl, dTo, sizeMin, sizeLbl, sizeMax, cRegex, cPath, cCollapse });
             top.Controls.AddRange(labs); top.Controls.AddRange(combos);
 
             // ---- rejilla: 5 columnas proporcionales (etiqueta arriba, lista abajo); fila inferior con opciones y rangos
@@ -692,6 +863,7 @@ namespace CajaGigaTech
                 dFrom.Location = new Point(cx[2], ry); dFrom.Width = hw; dateLbl.Location = new Point(dFrom.Right + Sc(2), ry + 3); dTo.Location = new Point(dFrom.Right + Sc(14), ry); dTo.Width = hw;
                 int sw2 = (cw[3] - Sc(14)) / 2;
                 sizeMin.Location = new Point(cx[3], ry); sizeMin.Width = sw2; sizeLbl.Location = new Point(sizeMin.Right + Sc(2), ry + 3); sizeMax.Location = new Point(sizeMin.Right + Sc(14), ry); sizeMax.Width = sw2;
+                cCollapse.Location = new Point(cx[4], ry + 2);
             };
             top.Resize += delegate { layout(); };
 
@@ -756,7 +928,7 @@ namespace CajaGigaTech
                 cRegex.Checked = false; cPath.Checked = false; sizeMin.Text = ""; sizeMax.Text = "";
                 suspendSearch = false; RunSearch();
             };
-            bReindex.Click += delegate { locKey = null; locMask = null; thumbMap.Clear(); StartIndex(); };
+            bReindex.Click += delegate { locKey = null; locMask = null; thumbMap.Clear(); provisional.Clear(); StartIndex(); };
             sc.Panel2Collapsed = true;                  // vista previa apagada por defecto
             Shown += delegate { try { sc.SplitterDistance = sc.Width - Sc(360); } catch { } if (!thumbs) ToggleThumbs(); StartIndex(); };       // arranca en miniaturas
             FormClosed += delegate { gen++; tclosing = true; tsignal.Set(); redraw.Stop(); shell.Dispose(); };
@@ -765,7 +937,8 @@ namespace CajaGigaTech
             q.TextChanged += delegate { deb.Stop(); deb.Start(); };
             cType.SelectedIndexChanged += delegate { RunSearch(); };
             cLoc.SelectedIndexChanged += delegate { LocationChanged(); };
-            cSort.SelectedIndexChanged += delegate { RunSearch(); };
+            cSort.SelectedIndexChanged += delegate { cCollapse.Enabled = cSort.SelectedIndex == 4; RunSearch(); };
+            cCollapse.CheckedChanged += delegate { flipped.Clear(); if (groupedShown) { RebuildRows(); if (lv.VirtualListSize > 0) lv.EnsureVisible(0); } };
             cSize.SelectedIndexChanged += delegate { bool r = cSize.SelectedIndex == 7; sizeMin.Visible = r; sizeMax.Visible = r; sizeLbl.Visible = r; RunSearch(); };
             sizeMin.TextChanged += delegate { deb.Stop(); deb.Start(); };
             sizeMax.TextChanged += delegate { deb.Stop(); deb.Start(); };
@@ -789,7 +962,15 @@ namespace CajaGigaTech
             };
             pvTimer.Tick += delegate { pvTimer.Stop(); if (!sc.Panel2Collapsed) ShowPreview(); };
             bPrev.Click += delegate { TogglePreview(); };
-            lv.DoubleClick += delegate { OpenSel(false); };
+            // clic en el encabezado de una carpeta: la abre o la cierra (sin Ctrl/Mayús, que son para seleccionar)
+            lv.MouseClick += delegate (object s, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left || !groupedShown || ModifierKeys != Keys.None) return;
+                var it = lv.GetItemAt(e.X, e.Y); if (it == null || it.Index >= hits.Count) return;
+                int h = hits[it.Index]; if (h < 0 && h != Pad) ToggleGroup(-h - 2);
+            };
+            // el doble clic justo después de abrir/cerrar una carpeta no abre nada (la fila bajo el ratón ya cambió)
+            lv.DoubleClick += delegate { if ((DateTime.Now - lastFlip).TotalMilliseconds < SystemInformation.DoubleClickTime + 100) return; OpenSel(false); };
             // Arrastrar los seleccionados hacia el Explorador (o el escritorio): copia por defecto; Mayús = mover, como en Windows
             lv.ItemDrag += delegate
             {
@@ -805,7 +986,12 @@ namespace CajaGigaTech
             lv.MultiSelect = true;                     // Ctrl / Mayús + clic; en miniaturas también se puede arrastrar un recuadro con el ratón
             lv.KeyDown += delegate (object s, KeyEventArgs e)
             {
-                if (e.KeyCode == Keys.Enter) OpenSel(false);
+                int fh = groupedShown && !thumbs && lv.SelectedIndices.Count == 1 && lv.SelectedIndices[0] < hits.Count ? hits[lv.SelectedIndices[0]] : Pad;
+                if ((e.KeyCode == Keys.Left || e.KeyCode == Keys.Right) && fh < 0 && fh != Pad)
+                {   // en la lista: ← cierra y → abre la carpeta seleccionada
+                    int p = -fh - 2; if (IsCollapsed(p) == (e.KeyCode == Keys.Right)) ToggleGroup(p); e.Handled = true;
+                }
+                else if (e.KeyCode == Keys.Enter) OpenSel(false);
                 else if (e.KeyCode == Keys.Delete) { DeleteSel(e.Shift); e.Handled = true; }
                 else if (e.Control && e.KeyCode == Keys.C) { CopyCut(false); e.Handled = true; e.SuppressKeyPress = true; }
                 else if (e.Control && e.KeyCode == Keys.X) { CopyCut(true); e.Handled = true; e.SuppressKeyPress = true; }
@@ -1072,7 +1258,7 @@ namespace CajaGigaTech
                     BeginInvoke(new Action(delegate
                     {
                         if (my != gen) return;
-                        baseRes = res; groupedShown = sortMode == 4; more = over; stat.Clear(); sizes = new System.Collections.Concurrent.ConcurrentDictionary<int, long>(); lock (tlock) { pending.Clear(); queued.Clear(); }
+                        baseRes = res; groupedShown = sortMode == 4; more = over; flipped.Clear(); stat.Clear(); sizes = new System.Collections.Concurrent.ConcurrentDictionary<int, long>(); lock (tlock) { pending.Clear(); slowQ.Clear(); queued.Clear(); }
                         lv.SelectedIndices.Clear();
                         if (groupedShown) RebuildRows(); else { hits = res; lv.VirtualListSize = res.Count; lv.Invalidate(); }
                         resHead = res.Count.ToString("N0") + (over ? "+" : "") + " resultados" + (groupedShown ? " en " + grpCount.Count.ToString("N0") + " carpetas" : "");
@@ -1153,24 +1339,44 @@ namespace CajaGigaTech
             });
         }
 
+        // Carpetas contraidas: con «Contraer carpetas» marcado van todas contraidas; clic en un encabezado invierte solo esa
+        // (las excepciones se guardan en «flipped» y se borran al buscar de nuevo o al cambiar la casilla).
+        CheckBox cCollapse; HashSet<int> flipped = new HashSet<int>(); DateTime lastFlip;
+        bool IsCollapsed(int p) { return (cCollapse != null && cCollapse.Checked) != flipped.Contains(p); }
+
         List<int> BuildRows(List<int> res, int cols)
         {
             var rows = new List<int>(res.Count + 64); grpCount.Clear();
             foreach (int i in res) { int p = ix.Parent[i], c; grpCount.TryGetValue(p, out c); grpCount[p] = c + 1; }
-            int pos = 0, last = 0; bool have = false;
+            int pos = 0, last = 0; bool have = false, lastColl = false, skip = false;
             foreach (int i in res)
             {
                 int p = ix.Parent[i];
                 if (!have || p != last)
                 {
-                    if (cols > 1 && pos != 0) for (int k = pos; k < cols; k++) rows.Add(Pad);          // completa la fila anterior
+                    bool coll = IsCollapsed(p);
+                    // completa la fila anterior; varias carpetas contraidas seguidas comparten fila (en miniaturas)
+                    if (cols > 1 && pos != 0 && !(coll && lastColl)) { for (int k = pos; k < cols; k++) rows.Add(Pad); pos = 0; }
                     rows.Add(-(p + 2));                                                                   // la carpeta sola en la primera columna; su contenido va a la derecha
-                    pos = cols > 1 ? 1 : 0; last = p; have = true;
+                    pos = cols > 1 ? (pos + 1) % cols : 0; last = p; have = true; lastColl = skip = coll;
                 }
+                if (skip) continue;                                                                       // contraida: solo el encabezado
                 if (cols > 1 && pos == 0) { rows.Add(Pad); pos = 1; }                                     // filas siguientes: la primera columna queda vacia
                 rows.Add(i); if (cols > 1) pos = (pos + 1) % cols;
             }
             return rows;
+        }
+
+        // Abre o cierra la carpeta de un encabezado y la deja seleccionada y a la vista
+        void ToggleGroup(int p)
+        {
+            if (!flipped.Remove(p)) flipped.Add(p);
+            lastFlip = DateTime.Now;
+            int top = lv.VirtualListSize > 0 && !thumbs ? lv.TopItem.Index : -1;
+            RebuildRows();
+            int at = hits.IndexOf(-(p + 2)); if (at < 0) return;
+            if (top >= 0 && top < hits.Count) try { lv.TopItem = lv.Items[top]; } catch { }
+            lv.SelectedIndices.Add(at); lv.FocusedItem = lv.Items[at]; lv.EnsureVisible(at);
         }
 
         // Cuantas miniaturas caben por fila en este momento (se mide con la posicion real de las celdas)
@@ -1293,7 +1499,7 @@ namespace CajaGigaTech
                 if (hdrFont == null) hdrFont = new Font(Font, FontStyle.Bold);
                 string shortName = full;                                                      // en miniaturas: las dos últimas carpetas de la ruta
                 if (p >= 0) { string[] parts = full.TrimEnd('\\').Split('\\'); shortName = parts.Length >= 2 ? parts[parts.Length - 2] + "\\" + parts[parts.Length - 1] : full; }
-                var hi = new ListViewItem((thumbs ? shortName : full) + "  (" + cnt.ToString("N0") + ")")
+                var hi = new ListViewItem((IsCollapsed(p) ? "▸ " : "▾ ") + (thumbs ? shortName : full) + "  (" + cnt.ToString("N0") + ")")
                 { Font = hdrFont, BackColor = Color.FromArgb(232, 242, 232) };
                 if (thumbs) hi.ImageIndex = 1; else { string dk = IconKeyFor("<dir>", true); if (dk != null) hi.ImageKey = dk; }
                 hi.SubItems.Add(""); hi.SubItems.Add(""); hi.SubItems.Add(""); e.Item = hi; return;
@@ -1301,6 +1507,7 @@ namespace CajaGigaTech
             if (thumbs)
             {
                 int img; if (!thumbMap.TryGetValue(i, out img)) { Enqueue(i); img = 0; }
+                else if (provisional.Contains(i)) Enqueue(i);        // tiene la EXIF pero la de calidad se canceló (otra búsqueda): se vuelve a pedir
                 var ti = new ListViewItem(ix.Name[i]) { ImageIndex = img };
                 ti.SubItems.Add(""); ti.SubItems.Add(""); ti.SubItems.Add(""); e.Item = ti; return;
             }

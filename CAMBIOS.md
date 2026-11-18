@@ -2,6 +2,13 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.18.6
+- Buscador de archivos: nueva casilla **«Contraer carpetas»** (debajo de «Orden», con «Agrupar por carpeta»). Muestra solo las carpetas que tienen lo que buscas, con cuántos archivos tiene cada una, sin las miniaturas ni los archivos. En miniaturas, las carpetas contraídas se ponen una al lado de otra.
+- Miniaturas más rápidas: las que Windows ya tiene en su caché salen al instante (antes esperaban detrás de las que hay que leer del archivo); se usan tantos hilos como núcleos (de 3 a 6) y, al llenarse la memoria de miniaturas, se reutilizan las más antiguas en vez de borrar todas y volver a generar las que estaban a la vista.
+- Fotos JPG de cámara o celular: se usa la miniatura que la cámara guarda dentro del archivo (bloque EXIF, en los primeros 64 KB) sin leer la foto entera. Los celulares guardan una de 512 × 384, que ya alcanza para la casilla: esas fotos no se leen nunca completas. Si la incrustada es chica (160 × 120), se muestra mientras se genera la de calidad. Respeta la orientación (fotos verticales derechas).
+- Discos mecánicos: las fotos que sí hay que leer enteras se leen de a una por disco (antes 3 o más a la vez hacían saltar el cabezal y todo iba más lento). En SSD no hay límite. Mientras espera, se siguen atendiendo las miniaturas rápidas.
+- Clic en el encabezado de una carpeta para abrirla o cerrarla una por una (en la lista también con ← y →). Para abrir la carpeta en el Explorador: clic derecho › «Mostrar en el Explorador».
+
 ## 1.18.5
 - Todos los cuadros de mensaje (confirmaciones, avisos y errores) tienen el estilo GigaTech: fondo oscuro, logo, título grande y botones redondeados, con el principal a la derecha y en rojo si la acción es peligrosa. Ya no sale el cuadro gris de Windows.
 - «Acerca de» con chip de versión y botón «Novedades», que muestra este historial.
