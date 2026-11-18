@@ -2,6 +2,33 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.18.4
+- Buscador de archivos: con pocos resultados en miniaturas agrupadas por carpeta (p. ej. «biodi»), la barra de desplazamiento volvía arriba sola y no dejaba bajar. La lista se recalculaba sin parar cada 250 ms porque la barra aparecía y desaparecía al recolocar las filas. Ya se queda donde la dejas.
+
+## 1.18.3
+- Kit post-formateo: los programas de uso diario (Chrome, Brave, 7-Zip, WinRAR, VLC, PotPlayer, AIMP, Sumatra, ImageGlass, Notepad++, Zoom, CrystalDiskInfo, RustDesk) ahora dejan **acceso directo en el escritorio** al instalarse. Los instaladores silenciosos solo lo ponen en el menú Inicio: la Caja copia ese acceso al escritorio público, salvo que ya haya uno al mismo programa. Runtimes, librerías y códecs no llevan acceso.
+
+## 1.18.2
+- Calculadora: se instala en `C:\Program Files\GigaTech\Calculadora.exe`, la misma ruta que la imagen de Windows (antes iba en una subcarpeta y los accesos de la imagen no la encontraban). Una PC de imagen ya sale como instalada. Si ya hay un acceso que apunta a la Calculadora, no se crea otro. Al reinstalar se quita la copia de la subcarpeta con sus accesos.
+- Desinstalar la Caja ya no se lleva la Calculadora (antes borraba toda la carpeta `Program Files\GigaTech`).
+
+## 1.18.1
+- **Calculadora científica · GigaTech** (nuestro proyecto `Utilidades\Calculadora`) en el **Kit post-formateo**, como programa para instalar. Va incluida en la Caja (versión pequeña de 580 KB en vez de 71 MB), así que no depende de la caché ni de internet. Acceso en Inicio y en el escritorio, y sale en «Agregar o quitar programas» para desinstalarla. Necesita .NET Desktop Runtime 8: si falta, el Kit lo instala antes (desde la caché o con winget). Sus datos siguen en `%AppData%\Calculadora`.
+- `compilar.ps1` vuelve a generar la Calculadora desde su proyecto en cada compilación.
+- «Pausar Defender por completo» con la Protección contra manipulaciones activa: abre Seguridad de Windows y **espera** (hasta 5 min) a que el técnico la desactive; en cuanto lo hace, sigue sola con la pausa (antes terminaba enseguida y había que volver a pulsar).
+- Estado de Defender: con la protección en tiempo real apagada, «Antivirus» ahora dice «en pausa» en vez de «activo» (Windows sigue reportando el motor como activo aunque esté pausado).
+
+## 1.18.0
+- Las 4 herramientas que eran programas aparte ahora van **dentro de la Caja** (ya no salen en gris si falta el .exe):
+  - **Recolectar Diagnóstico**: ventana propia con «Recolectar ahora» y «Abrir carpeta del archivo». Usa el mismo script (incluido en la Caja); el .json se guarda junto a la Caja si es portable, o en `C:\GigaTech\Diagnósticos` si está instalada (misma ruta en todas las PCs, sin tocar el escritorio del cliente). «Cambiar carpeta…» permite guardarlo en una USB.
+  - **Respaldo de Impresoras**: el mismo programa de siempre (script incluido, se saca a `C:\ProgramData\GigaTech\Scripts` al abrirlo), con su tarea que completa las impresoras USB pendientes. Los respaldos van junto a la Caja si es portable, o a `C:\GigaTech\Respaldos de impresoras` si está instalada (el programa deja elegir otra carpeta).
+  - **Limpiador de Autodesk**: reescrito en C# con los mismos 7 pasos del limpiador anterior (procesos, desinstalar productos, servicios, Windows Installer, registro con COM/asociaciones/arranque, tareas, archivos y accesos directos). Muestra lo que encuentra antes de limpiar, tiene las mismas opciones (FlexNet, carpetas de Desktop Connector, desinstaladores propios) y avisa al terminar con el resumen.
+  - **Sin Suspensión**: el vigilante de LDPlayer corre dentro de la Caja (`CajaGigaTech.exe --vigilante`, oculto). Nuevo «Arrancar el vigilante con Windows» (tarea al iniciar sesión). Detener también para las versiones anteriores (SinSuspension.exe o sin_suspension.pyw); nunca corren dos a la vez.
+- Instalar/actualizar: si el vigilante corre desde la Caja instalada, se detiene para reemplazar el .exe y se vuelve a arrancar (antes la actualización habría fallado por archivo en uso). Desinstalar también lo detiene y quita su tarea de inicio. Las versiones anteriores del vigilante (SinSuspension.exe, .pyw) no se tocan.
+- Actualizar con la Caja instalada abierta: ahora avisa, la cierra (normal y, si no responde, a la fuerza) y sigue con la instalación, en vez de fallar con «archivo en uso».
+- Desinstalar borra toda la carpeta de Program Files, con la caché del Kit (dice cuánto ocupa antes de confirmar). Los diagnósticos y respaldos de C:\GigaTech no se borran.
+- «Arrancar el vigilante con Windows» desde una Caja portable ofrece instalar la Caja primero, para que la tarea de inicio apunte a una copia fija.
+
 ## 1.17.0
 - La Caja abre en la nueva vista **Todas**: las 44 herramientas a la vista a la vez, en columnas por categoría, sin plegar nada ni bajar. Un clic abre la herramienta; abajo se lee para qué sirve la que se señala.
 - **Buscador** con el cursor ya puesto: se escribe y lo que no coincide se apaga en su sitio (nada cambia de lugar). Sin tildes ni mayúsculas y con varias palabras («wifi clave»). Enter abre la marcada, flechas arriba/abajo y a los lados cambian de resultado, Esc borra. **Ctrl+F** vuelve a «Todas» desde cualquier categoría.

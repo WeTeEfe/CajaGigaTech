@@ -459,25 +459,43 @@ namespace CajaGigaTech
                 if (!Manual) { l("No estaba activo."); return; }
                 release.Set(); holder.Join(2000); l("Desactivado: Windows vuelve a suspender según tu plan de energía.");
             }, null, false, 230);
+            AddGroup("Vigilante de LDPlayer (automático)");
             var bWOn = AddAction("Iniciar vigilante de LDPlayer", delegate (Action<string> l)
             {
-                if (Vigilante().Length > 0) { l("El vigilante ya está corriendo."); return; }
-                string p = Catalog.Find("nosleep").FindExe();
-                if (p == null) { l("No se encontró SinSuspension.exe junto a la Caja ni en Release."); return; }
-                try { Process.Start(new ProcessStartInfo(p) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(p) }); } catch (Exception ex) { l("No se pudo iniciar: " + ex.Message); return; }
-                Thread.Sleep(1200); l(Vigilante().Length > 0 ? "✔ Vigilante iniciado (corre oculto; mantiene despierto solo mientras LDPlayer esté abierto)." : "No se pudo confirmar que el vigilante arrancó.");
-            }, "Inicia SinSuspension.exe en segundo plano. Solo mantiene el equipo despierto mientras LDPlayer esté abierto.", false, 230);
+                if (Vigilante.Running()) { l("El vigilante ya está corriendo."); return; }
+                try { Vigilante.Start(); } catch (Exception ex) { l("No se pudo iniciar: " + ex.Message); return; }
+                for (int i = 0; i < 20 && !Vigilante.Running(); i++) Thread.Sleep(150);
+                l(Vigilante.Running() ? "✔ Vigilante iniciado (corre oculto, dentro de la Caja; mantiene despierto solo mientras LDPlayer esté abierto)." : "No se pudo confirmar que el vigilante arrancó.");
+            }, null, false, 230);
             var bWOff = AddAction("Detener vigilante de LDPlayer", delegate (Action<string> l)
             {
-                var ps = Vigilante(); if (ps.Length == 0) { l("El vigilante no estaba corriendo."); return; }
-                foreach (var p in ps) { try { p.Kill(); } catch { } }
-                l("Vigilante detenido.");
+                if (!Vigilante.Running()) { l("El vigilante no estaba corriendo."); return; }
+                Vigilante.Stop(); l(Vigilante.Running() ? "No se pudo detener el vigilante." : "Vigilante detenido.");
+            }, null, false, 230);
+            var bAuto = AddAction("Arrancar el vigilante con Windows", delegate (Action<string> l)
+            {
+                // la tarea tiene que apuntar a una Caja fija: si esta es portable (USB), se ofrece instalarla primero
+                if (!Installer.IsInstalled)
+                {
+                    var r = DialogResult.No;
+                    Invoke((MethodInvoker)delegate { r = MessageBox.Show(this, "Para que el vigilante arranque con Windows, la Caja tiene que estar instalada en este equipo (si queda en una USB, al sacarla el vigilante ya no arrancaría).\n\n¿Instalar la Caja ahora?", "Instalar la Caja", MessageBoxButtons.YesNo, MessageBoxIcon.Question); });
+                    if (r != DialogResult.Yes) { l("No se instaló la Caja: el vigilante no se programó para arrancar con Windows."); return; }
+                    try { Installer.Install(); l("✔ Caja instalada en " + Installer.Exe); } catch (Exception ex) { l("No se pudo instalar la Caja: " + ex.Message); return; }
+                }
+                Vigilante.SetAtLogon(true, l);
+                l(Vigilante.AtLogon() ? "✔ El vigilante arrancará solo al iniciar sesión (" + Vigilante.ExePath + ")." : "No se pudo crear la tarea de inicio.");
+                // si ya corría desde esta copia portable, se pasa a la instalada
+                if (Vigilante.RunningFrom(Application.ExecutablePath) && !Installer.RunningInstalled) Vigilante.StopCaja();
+                if (!Vigilante.Running()) { try { Process.Start(new ProcessStartInfo(Vigilante.ExePath, "--vigilante") { UseShellExecute = false, CreateNoWindow = true }); } catch { } }
+            }, null, false, 230);
+            var bNoAuto = AddAction("No arrancar con Windows", delegate (Action<string> l)
+            {
+                Vigilante.SetAtLogon(false, l); l(Vigilante.AtLogon() ? "No se pudo quitar la tarea de inicio." : "El vigilante ya no arranca con Windows.");
             }, null, false, 230);
             Current(bOn, delegate { return Manual; }); Current(bOff, delegate { return !Manual; });
-            Current(bWOn, delegate { return Vigilante().Length > 0; }); Current(bWOff, delegate { return Vigilante().Length == 0; });
+            Current(bWOn, delegate { return Vigilante.Running(); }); Current(bWOff, delegate { return !Vigilante.Running(); });
+            Current(bAuto, delegate { return Vigilante.AtLogon(); }); Current(bNoAuto, delegate { return !Vigilante.AtLogon(); });
         }
-
-        static Process[] Vigilante() { try { return Process.GetProcessesByName("SinSuspension"); } catch { return new Process[0]; } }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
@@ -492,8 +510,9 @@ namespace CajaGigaTech
             r.Add(new Item("Qué hace", "Automático", "«Iniciar vigilante de LDPlayer»: vigila dnplayer.exe y dnmultiplayerex.exe, sin que tengas que hacer nada"));
             r.Add(new Item("Modo manual", "Estado", Manual ? "✔ activo: el equipo no se duerme" : "inactivo"));
             r.Add(new Item("Modo manual", "Dura", "mientras esta ventana esté abierta"));
-            bool v = Vigilante().Length > 0, ld = Process.GetProcessesByName("dnplayer").Length + Process.GetProcessesByName("dnmultiplayerex").Length > 0;
+            bool v = Vigilante.Running(), ld = Process.GetProcessesByName("dnplayer").Length + Process.GetProcessesByName("dnmultiplayerex").Length > 0;
             r.Add(new Item("Vigilante de LDPlayer", "Estado", v ? "✔ corriendo en segundo plano" : "detenido"));
+            r.Add(new Item("Vigilante de LDPlayer", "Con Windows", Vigilante.AtLogon() ? "✔ arranca solo al iniciar sesión" : "no arranca solo"));
             r.Add(new Item("Vigilante de LDPlayer", "LDPlayer", ld ? "abierto" : "cerrado"));
             if (v) r.Add(new Item("Vigilante de LDPlayer", "Manteniendo despierto", ld ? "✔ sí" : "no (LDPlayer está cerrado)"));
             return r;

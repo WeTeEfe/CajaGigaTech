@@ -722,8 +722,10 @@ namespace CajaGigaTech
             // al cambiar el ancho de la ventana cambian las miniaturas por fila: se recalcula el relleno de los encabezados
             padTimer = new System.Windows.Forms.Timer { Interval = 250 };
             padTimer.Tick += delegate { padTimer.Stop(); if (groupedShown && thumbs) RebuildRows(); };
-            int lastW = 0;                              // solo cuando cambia el ANCHO cambian las miniaturas por fila (recalcular borra la seleccion)
-            lv.Resize += delegate { if (lv.ClientSize.Width != lastW) { lastW = lv.ClientSize.Width; if (groupedShown && thumbs) { padTimer.Stop(); padTimer.Start(); } } };
+            // solo cuando cambia el ANCHO cambian las miniaturas por fila (recalcular borra la seleccion). Los cambios que provoca
+            // el propio RebuildRows (aparece/desaparece la barra al cambiar el numero de filas) no cuentan: si contaran, con pocos
+            // resultados se recalcularia sin fin cada 250 ms y la lista volveria arriba sola (no se podia bajar la barra)
+            lv.Resize += delegate { if (rebuilding) return; if (lv.ClientSize.Width != lastW) { lastW = lv.ClientSize.Width; if (groupedShown && thumbs) { padTimer.Stop(); padTimer.Start(); } } };
             // (los botones de vista se crean arriba, junto a los filtros)
             redraw.Tick += delegate { if (dirty) { dirty = false; lv.Invalidate(); } };
             redraw.Start(); StartThumbWorkers();
@@ -1184,15 +1186,27 @@ namespace CajaGigaTech
             int s = ilBig.ImageSize.Width; return Math.Max(1, lv.ClientSize.Width / (s + Sc(26)));
         }
 
+        int lastW; bool rebuilding;
+
         void RebuildRows()
         {
             if (!groupedShown) return;
-            hits = BuildRows(baseRes, 0); lv.VirtualListSize = hits.Count;
-            if (thumbs)
+            rebuilding = true;
+            try
             {
-                int cols = ColsInRow();
-                if (cols > 1) { hits = BuildRows(baseRes, cols); lv.VirtualListSize = hits.Count; }
+                hits = BuildRows(baseRes, 0); lv.VirtualListSize = hits.Count;
+                if (thumbs)
+                {
+                    // con el relleno puede aparecer (o irse) la barra y caber una miniatura menos (o más) por fila: se vuelve a medir
+                    int cols = ColsInRow();
+                    for (int k = 0; k < 3 && cols > 1; k++)
+                    {
+                        hits = BuildRows(baseRes, cols); lv.VirtualListSize = hits.Count;
+                        int now = ColsInRow(); if (now == cols) break; cols = now;
+                    }
+                }
             }
+            finally { rebuilding = false; lastW = lv.ClientSize.Width; }
             lv.SelectedIndices.Clear(); lv.Invalidate();
         }
 

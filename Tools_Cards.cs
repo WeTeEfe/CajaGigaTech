@@ -318,6 +318,11 @@ namespace CajaGigaTech
                     i++; UI(delegate { st.Text = "Instalando " + a.Name + " (" + i + "/" + sel.Count + ")…"; }); L("▶ " + a.Name);
                     Brand.Percent(this, (i - 1) * 100 / sel.Count); Brand.Status(this, "Instalando " + a.Name + " (" + i + " de " + sel.Count + ")");
 
+                    if (a.Own != null)           // programa nuestro incluido en la Caja
+                    {
+                        if (a.Own(L)) ok++;
+                        continue;
+                    }
                     if (a.Feature != null)       // característica de Windows: se activa con DISM
                     {
                         L("   activando la característica de Windows (la baja Windows Update, puede tardar)…");
@@ -331,13 +336,13 @@ namespace CajaGigaTech
                     var c = Kit.Find(a);
                     if (c != null) L("   " + (fresh ? "descargada la versión " : "sin conexión: se usa la caché, versión ") + (c.Version ?? "?") + " (" + Sys.Fmt(c.Size) + ")");
                     int rc = c != null ? Kit.InstallCached(c, quiet) : -1;
-                    if (Kit.InstallOk(rc)) { ok++; L("   ✔ instalado" + (rc != 0 ? " (pide reiniciar)" : "")); continue; }
+                    if (Kit.InstallOk(rc)) { ok++; L("   ✔ instalado" + (rc != 0 ? " (pide reiniciar)" : "")); Kit.DesktopShortcut(a, L); continue; }
                     if (c != null) L("   instalador de la caché falló (código " + rc + ")");
                     if (wg && a.Winget)
                     {
                         L("   probando con winget install…");
                         rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e -s winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", quiet, 1800000, false);
-                        if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ instalado con winget"); continue; }
+                        if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ instalado con winget"); Kit.DesktopShortcut(a, L); continue; }
                         L("   ✖ winget también falló (código " + rc + ")");
                     }
                     else if (c == null) L("   ✖ sin internet y sin copia en la caché");

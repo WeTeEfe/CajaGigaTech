@@ -16,7 +16,9 @@ namespace CajaGigaTech
         public string Feature;              // característica de Windows (DISM): no usa caché
         public string LogoId;               // logo de otro paquete del Kit
         public Func<bool> Check;            // detección propia cuando no sale en «Programas y características»
-        public bool Winget { get { return Url == null && Feature == null; } }
+        public string[] Desk;               // acceso del menú Inicio que se copia al escritorio (los instaladores silenciosos no lo crean)
+        public Func<Action<string>, bool> Own;  // programa nuestro incluido en la Caja: se instala con esto (no usa caché ni winget)
+        public bool Winget { get { return Url == null && Feature == null && Own == null; } }
         public KitApp(string n, string i, bool d, string hint, string info) { Name = n; Id = i; Def = d; Hint = hint; Info = info; }
     }
 
@@ -30,18 +32,18 @@ namespace CajaGigaTech
     static class Kit
     {
         public static readonly KitApp[] Apps = {
-            new KitApp("Google Chrome", "Google.Chrome", true, "Google Chrome", "Navegador"),
-            new KitApp("Brave", "Brave.Brave", true, "Brave", "Navegador privado"),
-            new KitApp("7-Zip", "7zip.7zip", true, "7-Zip", "Abre y crea archivos comprimidos (zip, rar, 7z)"),
-            new KitApp("WinRAR", "RARLab.WinRAR", true, "WinRAR", "Comprimidos (rar, zip)"),
-            new KitApp("VLC media player", "VideoLAN.VLC", true, "VLC media player", "Reproduce casi cualquier video o audio"),
-            new KitApp("PotPlayer", "Daum.PotPlayer", false, "PotPlayer", "Reproductor de video potente"),
-            new KitApp("AIMP", "AIMP.AIMP", false, "AIMP", "Reproductor de música"),
-            new KitApp("Sumatra PDF", "SumatraPDF.SumatraPDF", true, "SumatraPDF", "Lector de PDF ligero"),
-            new KitApp("ImageGlass", "DuongDieuPhap.ImageGlass", false, "ImageGlass", "Visor de imágenes moderno"),
-            new KitApp("Notepad++", "Notepad++.Notepad++", false, "Notepad++", "Editor de texto y código"),
-            new KitApp("Zoom", "Zoom.Zoom", true, "Zoom", "Videollamadas"),
-            new KitApp("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", true, "CrystalDiskInfo", "Estado de los discos"),
+            new KitApp("Google Chrome", "Google.Chrome", true, "Google Chrome", "Navegador") { Desk = new[] { "Google Chrome" } },
+            new KitApp("Brave", "Brave.Brave", true, "Brave", "Navegador privado") { Desk = new[] { "Brave" } },
+            new KitApp("7-Zip", "7zip.7zip", true, "7-Zip", "Abre y crea archivos comprimidos (zip, rar, 7z)") { Desk = new[] { "7-Zip File Manager", "7-Zip" } },
+            new KitApp("WinRAR", "RARLab.WinRAR", true, "WinRAR", "Comprimidos (rar, zip)") { Desk = new[] { "WinRAR" } },
+            new KitApp("VLC media player", "VideoLAN.VLC", true, "VLC media player", "Reproduce casi cualquier video o audio") { Desk = new[] { "VLC media player" } },
+            new KitApp("PotPlayer", "Daum.PotPlayer", false, "PotPlayer", "Reproductor de video potente") { Desk = new[] { "PotPlayer" } },
+            new KitApp("AIMP", "AIMP.AIMP", false, "AIMP", "Reproductor de música") { Desk = new[] { "AIMP" } },
+            new KitApp("Sumatra PDF", "SumatraPDF.SumatraPDF", true, "SumatraPDF", "Lector de PDF ligero") { Desk = new[] { "SumatraPDF" } },
+            new KitApp("ImageGlass", "DuongDieuPhap.ImageGlass", false, "ImageGlass", "Visor de imágenes moderno") { Desk = new[] { "ImageGlass" } },
+            new KitApp("Notepad++", "Notepad++.Notepad++", false, "Notepad++", "Editor de texto y código") { Desk = new[] { "Notepad++" } },
+            new KitApp("Zoom", "Zoom.Zoom", true, "Zoom", "Videollamadas") { Desk = new[] { "Zoom Workplace", "Zoom", "Start Zoom" } },
+            new KitApp("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", true, "CrystalDiskInfo", "Estado de los discos") { Desk = new[] { "CrystalDiskInfo" } },
             new KitApp("Java (Runtime)", "Oracle.JavaRuntimeEnvironment", true, "Java", "Necesario para algunos programas antiguos"),
             new KitApp("K-Lite Codec Pack Full", "CodecGuide.K-LiteCodecPack.Full", false, "K-Lite Codec Pack", "Codecs para video y audio"),
             new KitApp(".NET Desktop Runtime 6", "Microsoft.DotNet.DesktopRuntime.6", true, "Desktop Runtime - 6.", "Lo piden programas hechos entre 2021 y 2023") { LogoId = "Microsoft.DotNet.DesktopRuntime.8" },
@@ -69,7 +71,7 @@ namespace CajaGigaTech
             new KitApp("OpenAL", "CreativeTechnology.OpenAL", false, "OpenAL", "Audio 3D para juegos antiguos (error «falta OpenAL32.dll»)"),
             new KitApp("XNA Framework 4.0", "Microsoft.XNARedist", false, "XNA Framework Redistributable 4.0", "Lo piden juegos indie antiguos"),
             new KitApp("NVIDIA PhysX (antiguo)", "Nvidia.PhysXLegacy", false, "PhysX (Legacy)", "Física de juegos de 2008 a 2015, aunque la tarjeta no sea NVIDIA"),
-            new KitApp("RustDesk", "RustDesk.RustDesk", false, "RustDesk", "Escritorio remoto gratis (alternativa a AnyDesk)") { Url = "github:rustdesk/rustdesk|x86_64.msi", UrlType = "msi" },
+            new KitApp("RustDesk", "RustDesk.RustDesk", false, "RustDesk", "Escritorio remoto gratis (alternativa a AnyDesk)") { Url = "github:rustdesk/rustdesk|x86_64.msi", UrlType = "msi", Desk = new[] { "RustDesk" } },
             new KitApp(".NET Framework 3.5", "Windows.NetFx3", true, null, "Incluye 2.0 y 3.0. Lo piden programas antiguos (contables, facturación). Necesita internet")
             {
                 Feature = "NetFx3", LogoId = "Microsoft.DotNet.DesktopRuntime.8",
@@ -78,7 +80,10 @@ namespace CajaGigaTech
                     try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5")) return k != null && Convert.ToInt32(k.GetValue("Install", 0)) == 1; }
                     catch { return false; }
                 }
-            } };
+            },
+            // nuestros (al final: si en el mismo lote va .NET 8, ya está instalado cuando llega aquí)
+            new KitApp("Calculadora científica · GigaTech", "GigaTech.Calculadora", false, null, "Nuestra calculadora: gráficas, ecuaciones, matrices y estadística. Va incluida en la Caja")
+            { Own = OwnApps.InstallCalc, Check = OwnApps.CalcInstalled } };
 
         // Detecta si ya está instalado (progs = nombres de «Programas y características»)
         public static bool IsInstalled(KitApp a, List<string> progs)
@@ -121,7 +126,7 @@ namespace CajaGigaTech
 
         public static CachedInstaller Find(KitApp a)
         {
-            if (a.Feature != null) return null;
+            if (a.Feature != null || a.Own != null) return null;
             string d = AppDir(a);
             if (!Directory.Exists(d)) return null;
             var file = Directory.GetFiles(d).FirstOrDefault(f => !f.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase));
@@ -160,7 +165,7 @@ namespace CajaGigaTech
         // Descarga la última versión a una carpeta temporal y solo reemplaza la caché si salió bien
         public static bool Download(KitApp a, Action<string> log)
         {
-            if (a.Feature != null) return false;
+            if (a.Feature != null || a.Own != null) return false;
             Directory.CreateDirectory(CacheDir);
             string tmp = AppDir(a) + ".nuevo";
             try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
@@ -263,6 +268,56 @@ namespace CajaGigaTech
             }
         }
         public static bool InstallOk(int rc) { return rc == 0 || rc == 3010 || rc == 1641; }
+
+        // Copia al escritorio público el acceso del menú Inicio, si en el escritorio no hay ya uno al mismo programa
+        public static void DesktopShortcut(KitApp a, Action<string> log)
+        {
+            if (a.Desk == null) return;
+            try
+            {
+                var menus = new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), Environment.GetFolderPath(Environment.SpecialFolder.Programs) };
+                var desks = new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
+                var lnks = new List<string>();
+                foreach (var d in menus) try { lnks.AddRange(Directory.GetFiles(d, "*.lnk", SearchOption.AllDirectories)); } catch { }
+                string src = null;
+                foreach (var n in a.Desk)       // primero el nombre exacto, luego el que empiece así (p. ej. «PotPlayer 64 bit»)
+                {
+                    src = lnks.FirstOrDefault(f => string.Equals(Path.GetFileNameWithoutExtension(f), n, StringComparison.OrdinalIgnoreCase))
+                       ?? lnks.FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).StartsWith(n, StringComparison.OrdinalIgnoreCase) && !Junk(f));
+                    if (src != null) break;
+                }
+                if (src == null) { if (log != null) log("   (no se encontró su acceso en el menú Inicio para ponerlo en el escritorio)"); return; }
+                string target = LinkTarget(src);
+                foreach (var d in desks)
+                {
+                    string[] have; try { have = Directory.GetFiles(d, "*.lnk"); } catch { continue; }
+                    if (have.Any(f => string.Equals(Path.GetFileName(f), Path.GetFileName(src), StringComparison.OrdinalIgnoreCase) || (target != null && string.Equals(LinkTarget(f), target, StringComparison.OrdinalIgnoreCase)))) return;
+                }
+                File.Copy(src, Path.Combine(desks[0], Path.GetFileName(src)), true);
+                if (log != null) log("   acceso directo en el escritorio: " + Path.GetFileNameWithoutExtension(src));
+            }
+            catch (Exception ex) { if (log != null) log("   (no se pudo poner el acceso en el escritorio: " + ex.Message + ")"); }
+        }
+        static bool Junk(string f)
+        {
+            string n = Path.GetFileNameWithoutExtension(f).ToLower();
+            return n.Contains("uninstall") || n.Contains("desinstal") || n.Contains("help") || n.Contains("ayuda") || n.Contains("readme") || n.Contains("léame") || n.Contains("website") || n.Contains("manual");
+        }
+        static string LinkTarget(string lnk)
+        {
+            try
+            {
+                Type t = Type.GetTypeFromProgID("WScript.Shell"); object sh = Activator.CreateInstance(t);
+                try
+                {
+                    object l = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
+                    string tp = (string)l.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, l, null);
+                    return string.IsNullOrEmpty(tp) ? null : tp;
+                }
+                finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(sh); }
+            }
+            catch { return null; }
+        }
     }
 
     // ============================================================ ACTUALIZAR CACHÉ DEL KIT
@@ -294,13 +349,13 @@ namespace CajaGigaTech
         void Fill()
         {
             list.Clear(); int n = 0; long total = 0;
-            foreach (var a in Kit.Apps.Where(x => x.Feature == null))
+            foreach (var a in Kit.Apps.Where(x => x.Feature == null && x.Own == null))
             {
                 var c = Kit.Find(a); var card = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, true); card.Pic = Kit.Logo(a);
                 if (c != null) { n++; total += c.Size; card.SetRight("✔ " + Sys.Fmt(c.Size), 1); card.Sub = a.Info + "  ·  v" + (c.Version ?? "?"); }
                 else card.SetRight("Sin descargar", 2);
             }
-            int all = Kit.Apps.Count(x => x.Feature == null);
+            int all = Kit.Apps.Count(x => x.Feature == null && x.Own == null);
             strip.Set(n + " de " + all, "programas en caché", Sys.Fmt(total) + "  ·  " + Kit.CacheDir, n == all ? Brand.Green : Brand.Muted);
             st.Text = "Con internet, «Descargar / actualizar» baja la última versión de cada uno y reemplaza la anterior.";
         }

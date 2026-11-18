@@ -134,11 +134,21 @@ namespace CajaGigaTech
             {
                 if (DefenderPolicy.TamperOn())
                 {
-                    l("No se ejecutó nada: la «Protección contra manipulaciones» está ACTIVA. Con ella encendida, Windows ignora cualquier intento de apagar Defender (por script o registro), aunque no muestre error: Defender seguiría encendido.");
-                    l("Apágala tú a mano primero: Seguridad de Windows → Protección antivirus y contra amenazas → Administrar la configuración → Protección contra manipulaciones (Desactivar). Luego vuelve a pulsar este botón.");
-                    l("No se puede apagar por programa: Microsoft lo diseñó así justamente para que nada automático la toque.");
+                    l("La «Protección contra manipulaciones» está ACTIVA. Con ella encendida, Windows ignora cualquier intento de apagar Defender (por script o registro), aunque no muestre error.");
+                    l("Apágala tú a mano: Seguridad de Windows → Protección antivirus y contra amenazas → Administrar la configuración → Protección contra manipulaciones (Desactivar). No se puede apagar por programa: Microsoft lo diseñó así.");
                     try { Process.Start("windowsdefender://threatsettings"); } catch { try { Process.Start("windowsdefender:"); } catch { } }
-                    return;
+                    // se espera a que el técnico la apague y se sigue solo (hasta 5 minutos)
+                    l("Esperando a que la desactives… (hasta 5 minutos; luego se continúa sola)");
+                    DateTime limite = DateTime.Now.AddMinutes(5);
+                    while (DefenderPolicy.TamperOn() && DateTime.Now < limite && !IsDisposed) System.Threading.Thread.Sleep(1500);
+                    if (IsDisposed) return;
+                    if (DefenderPolicy.TamperOn())
+                    {
+                        l("⚠ No se pausó nada: pasaron 5 minutos y la «Protección contra manipulaciones» sigue activa. Cuando la apagues, vuelve a pulsar este botón.");
+                        return;
+                    }
+                    l("✔ Protección contra manipulaciones desactivada. Continuando con la pausa de Defender…");
+                    System.Threading.Thread.Sleep(1500);   // Windows tarda un instante en soltar los ajustes
                 }
                 Ps.Log("Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableBlockAtFirstSeen $true -DisableIOAVProtection $true -DisableScriptScanning $true -ErrorAction SilentlyContinue; Start-Sleep 2; " +
                        "if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'NO se pudo pausar: Windows lo impide. Apaga primero la Proteccion contra alteraciones en Seguridad de Windows > Proteccion antivirus > Configuracion, y vuelve a intentar.' } else { 'Defender en pausa: proteccion en tiempo real APAGADA. Windows puede reactivarla solo tras reiniciar; usa Reanudar para volver a encenderla.' }", l);
@@ -229,7 +239,9 @@ namespace CajaGigaTech
             {
                 var x = d[0]; Func<string, bool> t = delegate (string n) { string v; return x.TryGetValue(n, out v) && v == "True"; };
                 rt = t("RealTimeProtectionEnabled") ? 1 : 0;
-                r.Add(new Item("Microsoft Defender", "Antivirus", t("AntivirusEnabled") ? "✔ activo" : "apagado"));
+                // AntivirusEnabled solo pasa a False cuando Windows retira Defender por otro antivirus; pausado sigue en True
+                r.Add(new Item("Microsoft Defender", "Antivirus", !t("AntivirusEnabled") ? "apagado (Windows lo retiró)"
+                    : rt == 1 ? "✔ activo" : "⏸ en pausa (instalado, pero sin vigilar en tiempo real)"));
                 r.Add(new Item("Microsoft Defender", "Protección en tiempo real", t("RealTimeProtectionEnabled") ? "✔ activa" : "apagada"));
                 string up; if (x.TryGetValue("AntivirusSignatureLastUpdated", out up) && up != "") r.Add(new Item("Microsoft Defender", "Firmas actualizadas", up));
             }

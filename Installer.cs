@@ -40,10 +40,46 @@ namespace CajaGigaTech
         static string DesktopLnk { get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "Caja GigaTech.lnk"); } }
         static string MenuLnk { get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Caja GigaTech.lnk"); } }
 
+        // Ventanas de la Caja instalada que están abiertas (sin contar este proceso ni el vigilante oculto)
+        static System.Collections.Generic.List<Process> OpenInstalled()
+        {
+            var l = new System.Collections.Generic.List<Process>(); int self = Process.GetCurrentProcess().Id;
+            try
+            {
+                foreach (System.Management.ManagementObject m in new System.Management.ManagementObjectSearcher("SELECT ProcessId, ExecutablePath, CommandLine FROM Win32_Process WHERE Name = 'CajaGigaTech.exe'").Get())
+                {
+                    int pid = Convert.ToInt32(m["ProcessId"]);
+                    if (pid == self || !string.Equals(Convert.ToString(m["ExecutablePath"]), Exe, StringComparison.OrdinalIgnoreCase) || Convert.ToString(m["CommandLine"]).Contains("--vigilante")) continue;
+                    try { l.Add(Process.GetProcessById(pid)); } catch { }
+                }
+            }
+            catch { }
+            return l;
+        }
+
+        // Si la Caja instalada está abierta, pide permiso y la cierra (primero normal; si no responde, a la fuerza). false = el técnico no quiso cerrarla
+        public static bool CloseInstalled(IWin32Window owner, string forWhat)
+        {
+            var open = OpenInstalled(); if (open.Count == 0) return true;
+            if (MessageBox.Show(owner, "La Caja instalada está abierta (" + open.Count + (open.Count == 1 ? " ventana" : " ventanas") + ").\n\nSe cerrará para " + forWhat + ". Si está haciendo algo (un respaldo, una limpieza…), espera a que termine antes de aceptar.\n\n¿Cerrarla ahora?",
+                "Caja abierta", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return false;
+            foreach (var p in open) { try { p.CloseMainWindow(); } catch { } }
+            foreach (var p in open) { try { if (!p.WaitForExit(5000)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
+            return true;
+        }
+
         public static void Install()
         {
+            if (!RunningInstalled && !CloseInstalled(null, "instalar esta versión")) throw new OperationCanceledException("Se canceló: la Caja instalada sigue abierta.");
             Directory.CreateDirectory(Dir);
-            if (!RunningInstalled) File.Copy(Application.ExecutablePath, Exe, true);
+            // el vigilante de LDPlayer corre desde el .exe instalado: se detiene para poder reemplazarlo y se vuelve a arrancar
+            bool vig = false;
+            if (!RunningInstalled)
+            {
+                try { vig = Vigilante.RunningFrom(Exe); if (vig) Vigilante.StopCaja(); } catch { }
+                try { File.Copy(Application.ExecutablePath, Exe, true); }
+                finally { if (vig) try { Process.Start(new ProcessStartInfo(Exe, "--vigilante") { UseShellExecute = false, CreateNoWindow = true }); } catch { } }
+            }
             try { Shortcut(DesktopLnk, Exe); Shortcut(MenuLnk, Exe); } catch { }
             using (var k = Registry.LocalMachine.CreateSubKey(UKey))
             {
@@ -62,17 +98,29 @@ namespace CajaGigaTech
         {
             try { ShellMenu.Disable(); } catch { }
             try { CtxMenu.Disable(); } catch { }
+            try { if (Vigilante.RunningFrom(Exe)) Vigilante.StopCaja(); Vigilante.SetAtLogon(false, null); } catch { }      // si no, el .exe queda en uso y la tarea apuntaría a un archivo borrado
             try { File.Delete(DesktopLnk); } catch { }
             try { File.Delete(MenuLnk); } catch { }
             try { Registry.LocalMachine.DeleteSubKeyTree(UKey, false); } catch { }
             try
             {
-                Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul & del /f /q \"" + Exe + "\" & rmdir \"" + Dir + "\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+                // toda la carpeta, con la caché del Kit, MENOS la Calculadora (es un programa aparte: misma ruta que la imagen de Windows)
+                // (los datos de C:\GigaTech, ProgramData y AppData no se tocan)
+                string cmd = Path.Combine(Path.GetTempPath(), "GigaTech_desinstalar_caja.cmd");
+                File.WriteAllLines(cmd, new[] {
+                    "@echo off",
+                    "ping -n 3 127.0.0.1 >nul",
+                    "cd /d \"%TEMP%\"",
+                    "for /d %%d in (\"" + Dir + "\\*\") do rmdir /s /q \"%%d\"",
+                    "for %%f in (\"" + Dir + "\\*\") do if /i not \"%%~nxf\"==\"" + OwnApps.CalcFile + "\" if /i not \"%%~nxf\"==\"" + OwnApps.CalcUninstall + "\" del /f /q \"%%f\"",
+                    "rmdir \"" + Dir + "\" 2>nul",
+                    "(goto) 2>nul & del /f /q \"%~f0\"" }, System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage));
+                Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
             }
             catch { }
         }
 
-        static void Shortcut(string lnk, string target)
+        internal static void Shortcut(string lnk, string target)
         {
             Type t = Type.GetTypeFromProgID("WScript.Shell"); object sh = Activator.CreateInstance(t);
             object s = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
@@ -118,9 +166,14 @@ namespace CajaGigaTech
         }
         public static bool DoUninstall(IWin32Window owner)
         {
-            if (MessageBox.Show(owner, "Se quitará la Caja de este equipo (accesos directos, menús del clic derecho y la copia en Program Files).\n¿Continuar?", "Desinstalar Caja", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
+            long cache = 0; string kc = Path.Combine(Dir, "KitCache");
+            try { if (Directory.Exists(kc)) foreach (var f in new DirectoryInfo(kc).GetFiles("*", SearchOption.AllDirectories)) cache += f.Length; } catch { }
+            if (MessageBox.Show(owner, "Se quitará la Caja de este equipo: accesos directos, menús del clic derecho y la carpeta " + Dir +
+                    (cache > 0 ? ", con la caché del Kit post-formateo (" + Sys.Fmt(cache) + ")" : "") + ".\n\nLos diagnósticos y respaldos de C:\\GigaTech no se borran" + (OwnApps.CalcInstalled() ? ", ni la Calculadora científica (es un programa aparte)" : "") + ".\n\n¿Continuar?",
+                    "Desinstalar Caja", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
+            if (!CloseInstalled(owner, "desinstalarla")) return false;      // las demás ventanas de la instalada (esta no cuenta)
             Uninstall();
-            MessageBox.Show(owner, "Caja de Herramientas se desinstaló de este equipo.\n\nSe quitaron los accesos directos, los menús del clic derecho y la entrada de «Aplicaciones y características». La copia de Program Files se borra en unos segundos.", "Desinstalación completa", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(owner, "Caja de Herramientas se desinstaló de este equipo.\n\nSe quitaron los accesos directos, los menús del clic derecho y la entrada de «Aplicaciones y características». La carpeta de Program Files (con la caché del Kit) se borra en unos segundos.", "Desinstalación completa", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return true;
         }
     }

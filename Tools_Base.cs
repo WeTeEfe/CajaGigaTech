@@ -20,7 +20,7 @@ namespace CajaGigaTech
             try { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } catch { return false; }
         }
 
-        static Encoding Oem()
+        public static Encoding Oem()
         {
             try { return Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage); } catch { return Encoding.Default; }
         }
@@ -226,6 +226,8 @@ namespace CajaGigaTech
             foreach (Control c in btns.Controls)
             {
                 c.Width = w;
+                var cb = c as CheckBox;
+                if (cb != null) { cb.Height = TextRenderer.MeasureText(cb.Text, cb.Font, new Size(w - Sc(24), 1000), TextFormatFlags.WordBreak).Height + Sc(8); continue; }
                 var b = c as Button; if (b == null) continue;
                 int lines = TextRenderer.MeasureText(b.Text, b.Font, new Size(w - Sc(26), 1000), TextFormatFlags.WordBreak).Height;
                 b.Height = Math.Max(Sc(36), lines + Sc(16));
@@ -280,6 +282,13 @@ namespace CajaGigaTech
             var l = new Label { Text = title, AutoSize = false, Size = new Size(Sc(256), Sc(26)), Margin = new Padding(Sc(4), Sc(btns.Controls.Count == 0 ? 0 : 12), Sc(4), Sc(2)), Font = Brand.Sub(9.5f), ForeColor = Brand.Green, TextAlign = ContentAlignment.BottomLeft };
             l.Paint += delegate (object s, PaintEventArgs e) { using (var p = new Pen(Color.FromArgb(201, 209, 203))) e.Graphics.DrawLine(p, 0, l.Height - 1, l.Width, l.Height - 1); };
             btns.Controls.Add(l);
+        }
+        // Opción marcable en la columna de acciones (se lee con Checked desde la acción)
+        protected CheckBox AddCheck(string text, bool on)
+        {
+            var c = new CheckBox { Text = text, Checked = on, AutoSize = false, Font = Brand.Body(8.5f), ForeColor = Brand.Dark, Margin = new Padding(Sc(8), Sc(2), Sc(4), Sc(2)), Cursor = Cursors.Hand };
+            c.Size = new Size(Sc(256), Sc(34)); btns.Controls.Add(c);
+            return c;
         }
         public Button AddAction(string text, Action<Action<string>> run) { return AddAction(text, run, null, false, 170); }
         public Button AddAction(string text, Action<Action<string>> run, string confirm) { return AddAction(text, run, confirm, false, 170); }

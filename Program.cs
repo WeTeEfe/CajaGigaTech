@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.17.0";
+        public const string Version = "1.18.4";
 
         public static void About(IWin32Window owner)
         {
@@ -55,7 +55,7 @@ namespace CajaGigaTech
             new Tool("licenses", "Sistema", "Licencias y claves", "Windows y Office: estado y claves", delegate { return new ReportForm("Licencias y claves", "Estado de activación y claves de Windows y Office", LicenseCheck.Run, 780, 540); }),
             new Tool("win11", "Sistema", "Compatibilidad con Windows 11", "TPM, Secure Boot, UEFI, CPU, RAM y disco", delegate { return new ReportForm("Compatibilidad con Windows 11", "Comprueba si el equipo puede pasar a Windows 11", Win11Check.Run, 780, 540); }),
             new Tool("bsod", "Sistema", "Pantallazos azules", "Qué código falló, cuándo y qué hacer", delegate { return new ReportForm("Pantallazos azules", "Historial de pantallazos azules y apagados inesperados", Bsod.Run, 860, 640); }),
-            new Tool("diag", "Sistema", "Recolectar Diagnóstico", "Informe del equipo para soporte", null, "Recolectar Diagnostico.exe"),
+            new Tool("diag", "Sistema", "Recolectar Diagnóstico", "Informe del equipo para soporte", delegate { return new DiagForm(); }),
             new Tool("identity", "Sistema", "Identidad del equipo", "Nombre, grupo de trabajo, imagen de usuario, fabricante y logo de «Sistema»", delegate { return new IdentityForm(); }),
             // ---- Discos
             new Tool("search", "Discos", "Buscador de archivos", "Búsqueda instantánea con vista previa", delegate { return new FileSearchForm(); }),
@@ -71,7 +71,7 @@ namespace CajaGigaTech
             new Tool("startup", "Programas", "Programas de inicio", "Qué arranca con Windows, activar o quitar", delegate { return new StartupForm(); }),
             new Tool("bloat", "Programas", "Quitar bloatware", "Desinstala apps de fábrica de la Store", delegate { return new BloatForm(); }),
             new Tool("store", "Programas", "Microsoft Store", "Reinstala o repara la Store y sus componentes", delegate { return new StoreForm(); }),
-            new Tool("autodesk", "Programas", "Limpiador de Autodesk", "Quita restos de Autodesk", null, "AutodeskCleanup.exe"),
+            new Tool("autodesk", "Programas", "Limpiador de Autodesk", "Quita AutoCAD y todo Autodesk con sus restos", delegate { return new AutodeskForm(); }),
             // ---- Reparación
             new Tool("winrepair", "Reparación", "Reparar Windows", "SFC, DISM, chkdsk y Windows Update", delegate { return new WinRepairForm(); }),
             new Tool("drvclean", "Reparación", "Limpiador de drivers", "Quita versiones antiguas de drivers y dispositivos fantasma", delegate { return new DrvCleanForm(); }),
@@ -81,7 +81,7 @@ namespace CajaGigaTech
             // ---- Respaldos
             new Tool("backup", "Respaldos", "Respaldo de datos del cliente", "Copia y restaura escritorio, documentos y navegadores", delegate { return new BackupForm(); }),
             new Tool("drivers", "Respaldos", "Drivers", "Respalda y restaura los drivers del equipo", delegate { return new DriversForm(); }),
-            new Tool("printers", "Respaldos", "Respaldo de Impresoras", "Copia y restaura impresoras", null, "RespaldoImpresoras.exe"),
+            new Tool("printers", "Respaldos", "Respaldo de Impresoras", "Copia y restaura impresoras", delegate { Scripts.LaunchPrinters(); return null; }),     // ventana propia (script incluido)
             new Tool("restore", "Respaldos", "Restauración y registro", "Punto de restauración y respaldo del registro", delegate { return new RestoreForm(); }),
             // ---- Seguridad
             new Tool("security", "Seguridad", "Defender, UAC y Firewall", "Ver y cambiar las protecciones de Windows", delegate { return new SecurityForm(); }),
@@ -97,7 +97,7 @@ namespace CajaGigaTech
             // ---- Rendimiento
             new Tool("tweaks", "Rendimiento", "Ajustes rápidos", "Energía, hibernación, núcleos, efectos y rutas largas", delegate { return new TweaksForm(); }),
             new Tool("cpulimit", "Rendimiento", "Límite de CPU", "Mide si un cargador débil limita la velocidad", delegate { return new CpuLimitForm(); }),
-            new Tool("nosleep", "Rendimiento", "Sin Suspensión", "Para LDPlayer: evita que el equipo se duerma mientras esté abierto", delegate { return new NoSleepForm(); }, "SinSuspension.exe"),
+            new Tool("nosleep", "Rendimiento", "Sin Suspensión", "Para LDPlayer: evita que el equipo se duerma mientras esté abierto", delegate { return new NoSleepForm(); }),
             // ---- Utilidades
             new Tool("quick", "Utilidades", "Herramientas de Windows", "Accesos rápidos y acciones de un clic", delegate { return new QuickToolsForm(); }),
             new Tool("ctxmenu", "Utilidades", "Menú del clic derecho", "CMD admin, tomar propiedad, hash y más", delegate { return new CtxMenuForm(); }),
@@ -111,6 +111,7 @@ namespace CajaGigaTech
             if (t.Make != null)
             {
                 var f = t.Make();
+                if (f == null) return;               // herramienta que abre su propia ventana (Respaldo de Impresoras)
                 if (blocking) Application.Run(f); else f.Show();
                 return;
             }
@@ -329,6 +330,7 @@ namespace CajaGigaTech
                 var t = Catalog.Find(args[1]);
                 if (t != null) { Catalog.Open(t, t.Make != null); return; }
             }
+            if (args.Length >= 1 && args[0] == "--vigilante") { Vigilante.Run(); return; }                 // Sin Suspensión: vigilante oculto de LDPlayer
             if (args.Length >= 1 && args[0] == "--cache") { Application.Run(new CacheUpdaterForm()); return; }  // herramienta de caché del Kit
             if (args.Length >= 1 && args[0] == "--popup") { ToolPopup.Show(); return; }                  // menú propio con todas las herramientas
             if (args.Length >= 2 && args[0] == "--ctx") { CtxActions.Handle(args); return; }          // acciones del menú de clic derecho
