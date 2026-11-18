@@ -656,7 +656,7 @@ namespace CajaGigaTech
             if (cards.Count == 0) { st.Text = "No hay nada que copiar"; return; }
             long sumKnown; lock (sizes) sumKnown = cards.Where(c => sizes.ContainsKey((BackupItem)c.Data)).Sum(c => sizes[(BackupItem)c.Data]);
             long free = FreeAt(dest);
-            if (!dry && free >= 0 && sumKnown > free && MessageBox.Show(this, "Lo marcado ocupa " + Sys.Fmt(sumKnown) + " y el destino solo tiene " + Sys.Fmt(free) + " libres.\n\n¿Intentar copiar de todas formas?", "Poco espacio en el destino", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (!dry && free >= 0 && sumKnown > free && GigaBox.Show(this, "Lo marcado ocupa " + Sys.Fmt(sumKnown) + " y el destino solo tiene " + Sys.Fmt(free) + " libres.\n\n¿Intentar copiar de todas formas?", "Poco espacio en el destino", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             string root = Path.Combine(dest, Environment.MachineName + "_" + UserName() + "_" + DateTime.Now.ToString("yyyyMMdd_HHmm"));
             sizeGen++;                                                        // detiene el cálculo automático si seguía en marcha
             log.Clear(); SetBusy(true); st.Text = dry ? "Simulando…" : "Copiando…"; foreach (var c in cards) c.SetRight("en espera", 0);
@@ -731,8 +731,8 @@ namespace CajaGigaTech
             if (busy) return; string p = Profile(); if (p == null) return;
             string src; using (var d = new FolderBrowserDialog { Description = "Carpeta del respaldo (la que contiene Escritorio, Documentos…)" }) { if (d.ShowDialog(this) != DialogResult.OK) return; src = d.SelectedPath; }
             var plan = Items.Select(b => new { b, dir = Path.Combine(src, b.Name.Replace(" (perfil)", "").Replace(" (perfiles)", "")) }).Where(x => Directory.Exists(x.dir)).ToList();
-            if (plan.Count == 0) { MessageBox.Show(this, "Esa carpeta no parece un respaldo de GigaTech.", "Restaurar"); return; }
-            if (MessageBox.Show(this, "Se copiará hacia el perfil de " + UserName() + " (" + p + "):\n\n" + string.Join("\n", plan.Select(x => "  • " + x.b.Name).ToArray()) + "\n\nLos archivos existentes más antiguos se reemplazan. Cierra Chrome/Edge/Firefox antes. ¿Continuar?", "Restaurar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (plan.Count == 0) { GigaBox.Show(this, "Esa carpeta no parece un respaldo de GigaTech.", "Restaurar"); return; }
+            if (GigaBox.Show(this, "Se copiará hacia el perfil de " + UserName() + " (" + p + "):\n\n" + string.Join("\n", plan.Select(x => "  • " + x.b.Name).ToArray()) + "\n\nLos archivos existentes más antiguos se reemplazan. Cierra Chrome/Edge/Firefox antes. ¿Continuar?", "Restaurar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             sizeGen++; log.Clear(); SetBusy(true); st.Text = "Restaurando…";
             var cardOf = lv.Cards.ToDictionary(c => (BackupItem)c.Data);
             foreach (var x in plan) cardOf[x.b].SetRight("en espera", 0);

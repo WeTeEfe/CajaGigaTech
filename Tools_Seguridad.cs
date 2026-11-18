@@ -301,13 +301,13 @@ namespace CajaGigaTech
             bar.Resize += delegate { place(); };
             Compose(center, bar, strip); place();
             bSave.Click += delegate { Save(); };
-            bReload.Click += delegate { if (!dirty || MessageBox.Show(this, "Hay cambios sin guardar. ¿Descartarlos y volver a leer el archivo?", "Recargar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Load(); };
+            bReload.Click += delegate { if (!dirty || GigaBox.Show(this, "Hay cambios sin guardar. ¿Descartarlos y volver a leer el archivo?", "Recargar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Load(); };
             bBlock.Click += delegate { Block(); };
             bAdd.Click += delegate { AddLine(); };
             bRaw.Click += delegate { SetRaw(!rawMode); };
             bDef.Click += delegate
             {
-                if (MessageBox.Show(this, "Se reemplaza el contenido por el hosts original de Windows (se pierden tus líneas; antes se guarda una copia al pulsar Guardar). ¿Continuar?", "Restaurar original", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                if (GigaBox.Show(this, "Se reemplaza el contenido por el hosts original de Windows (se pierden tus líneas; antes se guarda una copia al pulsar Guardar). ¿Continuar?", "Restaurar original", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 { lines = Split(Original); dirty = true; if (rawMode) box.Text = Original; Render(); st.Text = "Contenido original cargado: pulsa Guardar para aplicarlo."; }
             };
             bFlush.Click += delegate { Sys.Run("ipconfig.exe", "/flushdns", null); st.Text = "Caché DNS vaciada."; };
@@ -391,7 +391,7 @@ namespace CajaGigaTech
         {
             string s = Dlg.Ask(this, "Bloquear un sitio", "Nombre del sitio a bloquear (sin http://).\nEjemplo: sitio-a-bloquear.com", "", false);
             if (s == null) return; s = s.Trim().ToLowerInvariant().Replace("http://", "").Replace("https://", "").TrimEnd('/');
-            if (!Regex.IsMatch(s, @"^[a-z0-9][a-z0-9\.\-_]*\.[a-z]{2,}$")) { MessageBox.Show(this, "Escribe un nombre de sitio válido, por ejemplo: ejemplo.com", "Bloquear un sitio"); return; }
+            if (!Regex.IsMatch(s, @"^[a-z0-9][a-z0-9\.\-_]*\.[a-z]{2,}$")) { GigaBox.Show(this, "Escribe un nombre de sitio válido, por ejemplo: ejemplo.com", "Bloquear un sitio"); return; }
             Add("0.0.0.0 " + s); if (!s.StartsWith("www.")) Add("0.0.0.0 www." + s);
         }
 
@@ -399,7 +399,7 @@ namespace CajaGigaTech
         {
             string s = Dlg.Ask(this, "Redirigir un nombre", "Escribe la IP y el nombre separados por un espacio.\nEjemplo: 192.168.1.20 servidor-oficina", "127.0.0.1 ", false);
             if (s == null) return; s = s.Trim();
-            if (!Regex.IsMatch(s, @"^\S+\s+\S+")) { MessageBox.Show(this, "Formato no válido. Usa: IP nombre", "Redirigir un nombre"); return; }
+            if (!Regex.IsMatch(s, @"^\S+\s+\S+")) { GigaBox.Show(this, "Formato no válido. Usa: IP nombre", "Redirigir un nombre"); return; }
             Add(s);
         }
     }
@@ -485,7 +485,7 @@ namespace CajaGigaTech
             using (var ctx = new PrincipalContext(ContextType.Machine)) using (var u = UserPrincipal.FindByIdentity(ctx, IdentityType.Sid, s[0]))
             {
                 bool now = u.Enabled ?? false;
-                if (now && MessageBox.Show(this, "¿Desactivar la cuenta «" + s[1] + "»? No podrá iniciar sesión hasta que la actives.", "Cuentas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (now && GigaBox.Show(this, "¿Desactivar la cuenta «" + s[1] + "»? No podrá iniciar sesión hasta que la actives.", "Cuentas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 u.Enabled = !now; u.Save(); st.Text = "«" + s[1] + "» " + (now ? "desactivada." : "activada.");
             }
             LoadList();
@@ -499,7 +499,7 @@ namespace CajaGigaTech
                 bool isAdmin = false; foreach (Principal m in g.GetMembers()) if (m.Sid.Value == s[0]) { isAdmin = true; break; }
                 if (isAdmin)
                 {
-                    if (MessageBox.Show(this, "¿Quitar «" + s[1] + "» del grupo Administradores?", "Cuentas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                    if (GigaBox.Show(this, "¿Quitar «" + s[1] + "» del grupo Administradores?", "Cuentas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                     g.Members.Remove(ctx, IdentityType.Sid, s[0]); g.Save(); st.Text = "«" + s[1] + "» ahora es estándar.";
                 }
                 else { g.Members.Add(ctx, IdentityType.Sid, s[0]); g.Save(); st.Text = "«" + s[1] + "» ahora es administrador."; }
@@ -519,7 +519,7 @@ namespace CajaGigaTech
         void ClearPassword()
         {
             var s = Sel(); if (s == null) return;
-            if (MessageBox.Show(this, "«" + s[1] + "» quedará SIN contraseña (también se pierden los datos cifrados con ella, como contraseñas guardadas del navegador). ¿Continuar?", "Quitar contraseña", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, "«" + s[1] + "» quedará SIN contraseña (también se pierden los datos cifrados con ella, como contraseñas guardadas del navegador). ¿Continuar?", "Quitar contraseña", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             var sb = new StringBuilder(); int rc = Sys.Run("net.exe", "user \"" + s[1] + "\" \"\"", delegate (string l) { sb.AppendLine(l); }, 30000, false);
             st.Text = rc == 0 ? "«" + s[1] + "» ya no tiene contraseña." : "No se pudo: " + sb.ToString().Replace("\r\n", " ").Trim();
             LoadList();
@@ -535,7 +535,7 @@ namespace CajaGigaTech
             { st.Text = "Nombre no válido: máximo 20 caracteres y sin \" / \\ [ ] : ; | = , + * ? < > @"; return; }
             if (string.Equals(nn, s[1], StringComparison.OrdinalIgnoreCase) && nn == s[1]) { st.Text = "Es el mismo nombre."; return; }
             foreach (var other in lv.Cards) if (other != lv.Selected && string.Equals(other.Title, nn, StringComparison.OrdinalIgnoreCase)) { st.Text = "Ya existe una cuenta llamada «" + nn + "»."; return; }
-            if (MessageBox.Show(this, "«" + s[1] + "» pasará a llamarse «" + nn + "».\n\n• La cuenta conserva su identidad interna (SID): sus archivos y permisos siguen siendo suyos.\n• La carpeta C:\\Users\\" + s[1] + " mantiene su nombre (es lo normal y funciona bien; renombrarla a mano suele romper programas).\n• Si la cuenta tiene la sesión abierta, el cambio se ve al cerrar sesión.\n\n¿Continuar?",
+            if (GigaBox.Show(this, "«" + s[1] + "» pasará a llamarse «" + nn + "».\n\n• La cuenta conserva su identidad interna (SID): sus archivos y permisos siguen siendo suyos.\n• La carpeta C:\\Users\\" + s[1] + " mantiene su nombre (es lo normal y funciona bien; renombrarla a mano suele romper programas).\n• Si la cuenta tiene la sesión abierta, el cambio se ve al cerrar sesión.\n\n¿Continuar?",
                 "Cambiar nombre de usuario", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             // Autologin: si Winlogon tiene el nombre viejo como usuario de inicio automatico, el arranque automatico fallaria tras renombrar.
             const string WinlogonKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
@@ -555,7 +555,7 @@ namespace CajaGigaTech
             catch { }
             bool fixAuto = false;
             if (autoLogin)
-                fixAuto = MessageBox.Show(this, "«" + s[1] + "» tiene el inicio de sesión automático activado con ese nombre.\n\nSi no se actualiza, Windows no podrá iniciar sesión solo tras el cambio.\n\n¿Actualizar también el usuario del inicio automático a «" + nn + "»?",
+                fixAuto = GigaBox.Show(this, "«" + s[1] + "» tiene el inicio de sesión automático activado con ese nombre.\n\nSi no se actualiza, Windows no podrá iniciar sesión solo tras el cambio.\n\n¿Actualizar también el usuario del inicio automático a «" + nn + "»?",
                     "Inicio de sesión automático", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
             string e; string o = Ps.Out("$ErrorActionPreference='Stop'; try { Get-LocalUser -SID '" + Ps.Q(s[0]) + "' | Rename-LocalUser -NewName '" + Ps.Q(nn) + "'; $n = Get-LocalUser -SID '" + Ps.Q(s[0]) + "'; 'OK|' + $n.Name + '|' + $n.SID.Value } catch { 'ERR|' + $_.Exception.Message }", 60000, out e);
             string line = o.Replace("\r", "").Split('\n').FirstOrDefault(x => x.StartsWith("OK|") || x.StartsWith("ERR|")) ?? "";
@@ -584,7 +584,7 @@ namespace CajaGigaTech
             string pw = Dlg.Ask(this, "Nueva cuenta local", "Contraseña de «" + name + "» (déjala vacía para crearla sin contraseña):", "", true); if (pw == null) return;
             var sb = new StringBuilder(); int rc = Sys.Run("net.exe", "user \"" + name + "\" \"" + pw + "\" /add", delegate (string l) { sb.AppendLine(l); }, 30000, false);
             if (rc != 0) { st.Text = "No se pudo crear: " + sb.ToString().Replace("\r\n", " ").Trim(); return; }
-            if (MessageBox.Show(this, "¿Hacer a «" + name + "» administrador?", "Nueva cuenta local", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            if (GigaBox.Show(this, "¿Hacer a «" + name + "» administrador?", "Nueva cuenta local", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 using (var ctx = new PrincipalContext(ContextType.Machine)) using (var g = GroupPrincipal.FindByIdentity(ctx, IdentityType.Sid, AdminSid)) { g.Members.Add(ctx, IdentityType.Name, name); g.Save(); }
             st.Text = "Cuenta «" + name + "» creada."; LoadList();
         }

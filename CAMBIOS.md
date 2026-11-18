@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.18.5
+- Todos los cuadros de mensaje (confirmaciones, avisos y errores) tienen el estilo GigaTech: fondo oscuro, logo, título grande y botones redondeados, con el principal a la derecha y en rojo si la acción es peligrosa. Ya no sale el cuadro gris de Windows.
+- «Acerca de» con chip de versión y botón «Novedades», que muestra este historial.
+- Al abrir una versión nueva de la Caja, avisa una vez lo que cambió.
+
 ## 1.18.4
 - Buscador de archivos: con pocos resultados en miniaturas agrupadas por carpeta (p. ej. «biodi»), la barra de desplazamiento volvía arriba sola y no dejaba bajar. La lista se recalculaba sin parar cada 250 ms porque la barra aparecía y desaparecía al recolocar las filas. Ya se queda donde la dejas.
 

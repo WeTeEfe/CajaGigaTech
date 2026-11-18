@@ -370,7 +370,7 @@ namespace CajaGigaTech
             string name = ads[cAd.SelectedIndex].Name; int idx = SelIdx(); var p = Presets[idx];
             string pr = p.P, se = p.S;
             if (idx == Presets.Length - 1) { pr = tP.Text.Trim(); se = tS.Text.Trim(); IPAddress t; if (!IPAddress.TryParse(pr, out t)) { st.Text = "Escribe un DNS primario válido"; return; } }
-            if (MessageBox.Show(this, "Se cambiará el DNS del adaptador:\n" + name + "\n\n→ " + (idx == 0 ? "Automático (DHCP)" : pr + (se != "" ? " , " + se : "")), "Aplicar DNS", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, "Se cambiará el DNS del adaptador:\n" + name + "\n\n→ " + (idx == 0 ? "Automático (DHCP)" : pr + (se != "" ? " , " + se : "")), "Aplicar DNS", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             bApply.Enabled = false; st.Text = "Aplicando…";
             var th = Brand.Work(this, delegate ()
             {
@@ -569,7 +569,7 @@ namespace CajaGigaTech
             bRestore.Click += delegate
             {
                 var a = Sel();
-                if (a != null && MessageBox.Show(this, "¿Volver a la MAC original de «" + a.Name + "»?", "Restaurar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Ejecutar(a, null);
+                if (a != null && GigaBox.Show(this, "¿Volver a la MAC original de «" + a.Name + "»?", "Restaurar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Ejecutar(a, null);
             };
             Shown += delegate { Cargar(null); };
             RefreshUi();

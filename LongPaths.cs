@@ -146,11 +146,11 @@ namespace CajaGigaTech
                 if (string.Equals(src, target, StringComparison.OrdinalIgnoreCase)) { if (move) continue; target = FreeName(dest, name, IsDir(src)); }
                 else if (Exists(target))
                 {
-                    var r = MessageBox.Show("Ya existe «" + name + "» en la carpeta de destino.\n\nSí = reemplazarlo\nNo = guardar con otro nombre\nCancelar = no " + (move ? "mover" : "copiar") + " este elemento",
+                    var r = GigaBox.Show("Ya existe «" + name + "» en la carpeta de destino.\n\nSí = reemplazarlo\nNo = guardar con otro nombre\nCancelar = no " + (move ? "mover" : "copiar") + " este elemento",
                                             (move ? "Mover" : "Copiar") + " · GigaTech", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                     if (r == DialogResult.Cancel) continue;
                     if (r == DialogResult.No) target = FreeName(dest, name, IsDir(src));
-                    else { var jd = new Job(); DeleteTree(target, jd); if (jd.Errors.Count > 0) { MessageBox.Show("No se pudo reemplazar:\n" + jd.Errors[0], "GigaTech"); continue; } }
+                    else { var jd = new Job(); DeleteTree(target, jd); if (jd.Errors.Count > 0) { GigaBox.Show("No se pudo reemplazar:\n" + jd.Errors[0], "GigaTech"); continue; } }
                 }
                 items.Add(new KeyValuePair<string, string>(src, target));
             }
@@ -166,7 +166,7 @@ namespace CajaGigaTech
         {
             var list = paths.Select(p => D(p).TrimEnd('\\')).Where(Exists).ToList();
             if (list.Count == 0) return;
-            if (MessageBox.Show("Se borrará DEFINITIVAMENTE (sin pasar por la Papelera, que tampoco admite rutas largas):\n\n" +
+            if (GigaBox.Show("Se borrará DEFINITIVAMENTE (sin pasar por la Papelera, que tampoco admite rutas largas):\n\n" +
                                 string.Join("\n", list.Take(8).Select(p => "  • " + Path.GetFileName(p)).ToArray()) + (list.Count > 8 ? "\n  … y " + (list.Count - 8) + " más" : "") +
                                 "\n\n¿Continuar?", "Borrar · GigaTech", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             Run("Borrando", false, delegate (Job j)
@@ -183,9 +183,9 @@ namespace CajaGigaTech
             string name = Microsoft.VisualBasic.Interaction.InputBox("Nuevo nombre para:\n" + old + "\n\n(Acortar el nombre de una carpeta arregla las rutas largas de todo lo que tiene dentro.)", "Renombrar · GigaTech", old);
             name = (name ?? "").Trim();
             if (name.Length == 0 || name == old) return;
-            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { MessageBox.Show("El nombre tiene caracteres no permitidos:  \\ / : * ? \" < > |", "GigaTech"); return; }
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { GigaBox.Show("El nombre tiene caracteres no permitidos:  \\ / : * ? \" < > |", "GigaTech"); return; }
             string target = Path.Combine(dir, name);
-            if (Exists(target) && !string.Equals(target, src, StringComparison.OrdinalIgnoreCase)) { MessageBox.Show("Ya existe «" + name + "» en esa carpeta.", "GigaTech"); return; }
+            if (Exists(target) && !string.Equals(target, src, StringComparison.OrdinalIgnoreCase)) { GigaBox.Show("Ya existe «" + name + "» en esa carpeta.", "GigaTech"); return; }
             try
             {
                 if (IsDir(src))
@@ -195,7 +195,7 @@ namespace CajaGigaTech
                 }
                 else File.Move(X(src), X(target));
             }
-            catch (Exception ex) { MessageBox.Show("No se pudo renombrar:\n" + ex.Message, "GigaTech"); }
+            catch (Exception ex) { GigaBox.Show("No se pudo renombrar:\n" + ex.Message, "GigaTech"); }
         }
 
         // Ventana de progreso con Cancelar; al terminar muestra el resumen y los errores
@@ -207,7 +207,7 @@ namespace CajaGigaTech
             Application.Run(f);
             string msg = j.Cancel ? "Cancelado." : doneText + ".";
             if (j.Errors.Count > 0) msg += "\n\nCon " + j.Errors.Count + " problemas:\n" + string.Join("\n", j.Errors.Take(6).ToArray()) + (j.Errors.Count > 6 ? "\n…" : "");
-            MessageBox.Show(msg, "GigaTech", MessageBoxButtons.OK, j.Errors.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+            GigaBox.Show(msg, "GigaTech", MessageBoxButtons.OK, j.Errors.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
     }
 

@@ -66,7 +66,7 @@ namespace CajaGigaTech
                 psi.EnvironmentVariables["GT_CARPETA"] = OutputDir("Respaldos de impresoras");
                 Process.Start(psi);
             }
-            catch (Exception ex) { MessageBox.Show("No se pudo abrir el Respaldo de Impresoras:\n" + ex.Message, "GigaTech"); }
+            catch (Exception ex) { GigaBox.Show("No se pudo abrir el Respaldo de Impresoras:\n" + ex.Message, "GigaTech"); }
         }
 
     }

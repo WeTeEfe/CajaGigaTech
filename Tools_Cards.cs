@@ -78,7 +78,7 @@ namespace CajaGigaTech
             if (busy) return;
             var sel = list.Checked.Select(c => (CleanCat)c.Data).ToList();
             if (sel.Count == 0) { st.Text = "Marca al menos una categoría para limpiar."; return; }
-            if (MessageBox.Show(this, "Se borrarán los archivos de:\n\n" + string.Join("\n", sel.Select(c => "  • " + c.Name).ToArray()) + "\n\nLos archivos en uso se omiten. ¿Continuar?", "Limpiar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, "Se borrarán los archivos de:\n\n" + string.Join("\n", sel.Select(c => "  • " + c.Name).ToArray()) + "\n\nLos archivos en uso se omiten. ¿Continuar?", "Limpiar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             busy = true; bScan.Enabled = bClean.Enabled = false; st.Text = "Limpiando…";
             var th = Brand.Work(this, delegate ()
             {
@@ -197,7 +197,7 @@ namespace CajaGigaTech
         {
             var names = list.Checked.Select(c => ((string[])c.Data)[1]).ToList();
             if (names.Count == 0) { st.Text = "No hay apps marcadas."; return; }
-            if (MessageBox.Show(this, "Se desinstalarán " + names.Count + " apps para todos los usuarios y no volverán a instalarse con las cuentas nuevas.\n\n" + string.Join("\n", names.Take(12).Select(Nice).ToArray()) + (names.Count > 12 ? "\n…" : "") + "\n\n¿Continuar?",
+            if (GigaBox.Show(this, "Se desinstalarán " + names.Count + " apps para todos los usuarios y no volverán a instalarse con las cuentas nuevas.\n\n" + string.Join("\n", names.Take(12).Select(Nice).ToArray()) + (names.Count > 12 ? "\n…" : "") + "\n\n¿Continuar?",
                 "Quitar bloatware", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             busy = true; bGo.Enabled = bRef.Enabled = bReco.Enabled = bNone.Enabled = false;
             var th = Brand.Work(this, delegate ()
@@ -307,7 +307,7 @@ namespace CajaGigaTech
         void Go()
         {
             if (busy) return; var sel = list.Checked.Select(c => (KitApp)c.Data).ToList(); if (sel.Count == 0) { st.Text = "Marca al menos un programa."; return; }
-            if (MessageBox.Show(this, "Se instalarán " + sel.Count + " programas:\n\n" + string.Join("\n", sel.Take(14).Select(a => "  • " + a.Name).ToArray()) + "\n\nCon internet se baja la última versión; sin internet se usa la caché.", "Instalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, "Se instalarán " + sel.Count + " programas:\n\n" + string.Join("\n", sel.Take(14).Select(a => "  • " + a.Name).ToArray()) + "\n\nCon internet se baja la última versión; sin internet se usa la caché.", "Instalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true;
             var th = Brand.Work(this, delegate ()
             {
@@ -357,7 +357,7 @@ namespace CajaGigaTech
                 if (useful.Count > 0)
                 {
                     var r = DialogResult.No;
-                    try { Invoke((MethodInvoker)delegate { r = MessageBox.Show(this, "¿Dejar como programas predeterminados lo que se acaba de instalar?\n\n" + string.Join("\n", useful.Select(a => "  • " + a.Name).ToArray()) + "\n\n(Así las fotos, videos, música y comprimidos abren con ellos y no con los de Windows.)", "Programas predeterminados", MessageBoxButtons.YesNo, MessageBoxIcon.Question); }); } catch { }
+                    try { Invoke((MethodInvoker)delegate { r = GigaBox.Show(this, "¿Dejar como programas predeterminados lo que se acaba de instalar?\n\n" + string.Join("\n", useful.Select(a => "  • " + a.Name).ToArray()) + "\n\n(Así las fotos, videos, música y comprimidos abren con ellos y no con los de Windows.)", "Programas predeterminados", MessageBoxButtons.YesNo, MessageBoxIcon.Question); }); } catch { }
                     if (r == DialogResult.Yes) { L(""); L("▶ Programas predeterminados"); Assoc.ApplyDefaults(ids, L); }
                 }
                 Brand.Done(this, ok == sel.Count ? "Instalación terminada" : "Instalación terminada, con avisos",

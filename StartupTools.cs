@@ -318,12 +318,12 @@ namespace CajaGigaTech
             };
             var m = new ContextMenuStrip();
             m.Items.Add("Abrir la ubicación del archivo", null, delegate { try { if (e.Exe.Length > 0 && (File.Exists(e.Exe) || Directory.Exists(e.Exe))) Process.Start("explorer.exe", "/select,\"" + e.Exe + "\""); else st.Text = "No se encontró el archivo de este programa."; } catch { } });
-            m.Items.Add("Ver el comando completo", null, delegate { MessageBox.Show(this, e.Command + "\n\nOrigen: " + e.Source + (e.IsTask ? "\nTarea: " + e.TaskPath : e.IsFolder ? "" : "\nNombre de la entrada: " + e.Name), e.Title, MessageBoxButtons.OK, MessageBoxIcon.Information); });
+            m.Items.Add("Ver el comando completo", null, delegate { GigaBox.Show(this, e.Command + "\n\nOrigen: " + e.Source + (e.IsTask ? "\nTarea: " + e.TaskPath : e.IsFolder ? "" : "\nNombre de la entrada: " + e.Name), e.Title, MessageBoxButtons.OK, MessageBoxIcon.Information); });
             m.Items.Add("Copiar el comando", null, delegate { try { Clipboard.SetText(e.Command); st.Text = "Comando copiado."; } catch { } });
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("Eliminar del inicio…", null, delegate
             {
-                if (MessageBox.Show(this, "Se eliminará «" + e.Title + "» de la lista de inicio para siempre.\n\nEl programa NO se desinstala; solo deja de arrancar solo. Si únicamente quieres pausarlo, usa el interruptor.\n\n¿Eliminar?", "Eliminar del inicio", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                if (GigaBox.Show(this, "Se eliminará «" + e.Title + "» de la lista de inicio para siempre.\n\nEl programa NO se desinstala; solo deja de arrancar solo. Si únicamente quieres pausarlo, usa el interruptor.\n\n¿Eliminar?", "Eliminar del inicio", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 try { StartupCore.Delete(e); all.Remove(e); Rebuild(); st.Text = "Eliminado del inicio: " + e.Title; }
                 catch (Exception ex) { st.Text = "No se pudo eliminar: " + ex.Message; }
             });

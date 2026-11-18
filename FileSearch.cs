@@ -1371,7 +1371,7 @@ namespace CajaGigaTech
             int nd = items.Count(i => ix.IsDir[i]);
             string what = items.Count == 1 ? "«" + ix.Name[items[0]] + "»" : items.Count + " elementos" + (nd > 0 ? " (" + nd + " carpeta" + (nd == 1 ? "" : "s") + " con todo su contenido)" : "");
             string msg = permanent ? "Se eliminará PERMANENTEMENTE " + what + ".\nNo se podrá recuperar. ¿Continuar?" : "Se enviará " + what + " a la Papelera de reciclaje. ¿Continuar?";
-            if (MessageBox.Show(this, msg, "Eliminar", MessageBoxButtons.YesNo, permanent ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, msg, "Eliminar", MessageBoxButtons.YesNo, permanent ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             var opt = permanent ? Microsoft.VisualBasic.FileIO.RecycleOption.DeletePermanently : Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin;
             int ok = 0, fail = 0; string firstErr = null;
             foreach (int i in items)

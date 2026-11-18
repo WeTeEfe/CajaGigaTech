@@ -207,7 +207,7 @@ namespace CajaGigaTech
         static void StartHere(string exe, string flag, string path)
         {
             string dir = path.Trim('"'); if (File.Exists(dir)) dir = System.IO.Path.GetDirectoryName(dir);
-            try { Process.Start(new ProcessStartInfo(exe, flag) { WorkingDirectory = dir, UseShellExecute = true }); } catch (Exception ex) { MessageBox.Show(ex.Message, "GigaTech"); }
+            try { Process.Start(new ProcessStartInfo(exe, flag) { WorkingDirectory = dir, UseShellExecute = true }); } catch (Exception ex) { GigaBox.Show(ex.Message, "GigaTech"); }
         }
 
         static void ToggleAdv(string name, int on, int off)
@@ -232,7 +232,7 @@ namespace CajaGigaTech
                 int b = Sys.Run("icacls.exe", "\"" + p + "\" /grant \"*S-1-5-32-544:" + (dir ? "(OI)(CI)F" : "F") + "\"" + (dir ? " /t" : "") + " /c /q", delegate (string s) { log.AppendLine(s); }, 600000, false);
                 if (a == 0 && b == 0) ok++; else fails.Add(System.IO.Path.GetFileName(p.TrimEnd('\\')) + ": " + log.ToString().Trim().Split('\n').FirstOrDefault());
             }
-            MessageBox.Show(ok + " de " + paths.Length + " elementos: ahora los administradores son propietarios y tienen control total." + (fails.Count > 0 ? "\n\nProblemas:\n" + string.Join("\n", fails.Take(5).ToArray()) : ""), "Tomar propiedad · GigaTech");
+            GigaBox.Show(ok + " de " + paths.Length + " elementos: ahora los administradores son propietarios y tienen control total." + (fails.Count > 0 ? "\n\nProblemas:\n" + string.Join("\n", fails.Take(5).ToArray()) : ""), "Tomar propiedad · GigaTech");
         }
 
         static void Unblock(string[] paths)
@@ -244,7 +244,7 @@ namespace CajaGigaTech
                 if (Directory.Exists(p)) { try { files.AddRange(Directory.EnumerateFiles(p, "*", System.IO.SearchOption.AllDirectories)); } catch { } } else files.Add(p);
                 foreach (string f in files) if (DeleteFileW(f + ":Zone.Identifier")) n++;      // el "candado" de los archivos descargados
             }
-            MessageBox.Show(n == 0 ? "Ninguno de los archivos tenía la marca de Internet." : n + " archivos desbloqueados.", "Desbloquear · GigaTech");
+            GigaBox.Show(n == 0 ? "Ninguno de los archivos tenía la marca de Internet." : n + " archivos desbloqueados.", "Desbloquear · GigaTech");
         }
 
         static List<Item> HashItems(string[] paths)
@@ -290,7 +290,7 @@ namespace CajaGigaTech
                     else if (File.Exists(p)) { if (move) FileSystem.MoveFile(p, target, UIOption.AllDialogs); else FileSystem.CopyFile(p, target, UIOption.AllDialogs); }
                 }
                 catch (OperationCanceledException) { return; }
-                catch (Exception ex) { MessageBox.Show(ex.Message, "GigaTech"); }
+                catch (Exception ex) { GigaBox.Show(ex.Message, "GigaTech"); }
             }
         }
     }

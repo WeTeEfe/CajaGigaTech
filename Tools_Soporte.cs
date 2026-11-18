@@ -483,7 +483,7 @@ namespace CajaGigaTech
             {
                 string f = Dlg.OpenFile(this, "Archivo de registro|*.reg");
                 if (f == null) { l("Cancelado."); return; }
-                if ((DialogResult)Invoke(new Func<DialogResult>(delegate { return MessageBox.Show(this, "Se importará " + Path.GetFileName(f) + " al registro de Windows. ¿Continuar?", "Importar .reg", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2); })) != DialogResult.Yes) { l("Cancelado."); return; }
+                if ((DialogResult)Invoke(new Func<DialogResult>(delegate { return GigaBox.Show(this, "Se importará " + Path.GetFileName(f) + " al registro de Windows. ¿Continuar?", "Importar .reg", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2); })) != DialogResult.Yes) { l("Cancelado."); return; }
                 Sys.Run("reg.exe", "import \"" + f + "\"", l);
             }, null, false, 190);
         }

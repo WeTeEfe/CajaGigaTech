@@ -388,7 +388,7 @@ namespace CajaGigaTech
             l("Techo con el cargador actual: " + a.ToString("0") + " %.");
             bool ok = (bool)Invoke(new Func<bool>(delegate
             {
-                return MessageBox.Show(this, "Cambia ahora al otro cargador (o al original) y espera unos segundos a que el equipo lo reconozca.\n\nPulsa Aceptar cuando ya esté conectado.", "Comparar con otro cargador", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
+                return GigaBox.Show(this, "Cambia ahora al otro cargador (o al original) y espera unos segundos a que el equipo lo reconozca.\n\nPulsa Aceptar cuando ya esté conectado.", "Comparar con otro cargador", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
             }));
             if (!ok) { l("Cancelado."); return; }
             l("Paso 2 de 2: con el otro cargador.");
@@ -478,7 +478,7 @@ namespace CajaGigaTech
                 if (!Installer.IsInstalled)
                 {
                     var r = DialogResult.No;
-                    Invoke((MethodInvoker)delegate { r = MessageBox.Show(this, "Para que el vigilante arranque con Windows, la Caja tiene que estar instalada en este equipo (si queda en una USB, al sacarla el vigilante ya no arrancaría).\n\n¿Instalar la Caja ahora?", "Instalar la Caja", MessageBoxButtons.YesNo, MessageBoxIcon.Question); });
+                    Invoke((MethodInvoker)delegate { r = GigaBox.Show(this, "Para que el vigilante arranque con Windows, la Caja tiene que estar instalada en este equipo (si queda en una USB, al sacarla el vigilante ya no arrancaría).\n\n¿Instalar la Caja ahora?", "Instalar la Caja", MessageBoxButtons.YesNo, MessageBoxIcon.Question); });
                     if (r != DialogResult.Yes) { l("No se instaló la Caja: el vigilante no se programó para arrancar con Windows."); return; }
                     try { Installer.Install(); l("✔ Caja instalada en " + Installer.Exe); } catch (Exception ex) { l("No se pudo instalar la Caja: " + ex.Message); return; }
                 }
@@ -571,7 +571,7 @@ namespace CajaGigaTech
             Compose(list, st);
         }
 
-        bool Confirm(string m) { return MessageBox.Show(this, m + " ¿Continuar?", "GigaTech", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
+        bool Confirm(string m) { return GigaBox.Show(this, m + " ¿Continuar?", "GigaTech", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
         void Say(string s) { st.Text = s; }
 
         static void SetAdv(string name, int v)

@@ -61,7 +61,7 @@ namespace CajaGigaTech
         public static bool CloseInstalled(IWin32Window owner, string forWhat)
         {
             var open = OpenInstalled(); if (open.Count == 0) return true;
-            if (MessageBox.Show(owner, "La Caja instalada está abierta (" + open.Count + (open.Count == 1 ? " ventana" : " ventanas") + ").\n\nSe cerrará para " + forWhat + ". Si está haciendo algo (un respaldo, una limpieza…), espera a que termine antes de aceptar.\n\n¿Cerrarla ahora?",
+            if (GigaBox.Show(owner, "La Caja instalada está abierta (" + open.Count + (open.Count == 1 ? " ventana" : " ventanas") + ").\n\nSe cerrará para " + forWhat + ". Si está haciendo algo (un respaldo, una limpieza…), espera a que termine antes de aceptar.\n\n¿Cerrarla ahora?",
                 "Caja abierta", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return false;
             foreach (var p in open) { try { p.CloseMainWindow(); } catch { } }
             foreach (var p in open) { try { if (!p.WaitForExit(5000)) { p.Kill(); p.WaitForExit(5000); } } catch { } }
@@ -144,11 +144,11 @@ namespace CajaGigaTech
                     string m = c > 0 ? "La Caja instalada se actualizó de " + Txt(before) + " a " + Txt(ThisVersion) + "."
                              : c == 0 ? "La Caja instalada se reinstaló (" + Txt(ThisVersion) + ", la misma versión que ya tenías)."
                              : "La Caja instalada se cambió de " + Txt(before) + " a " + Txt(ThisVersion) + " (versión anterior).";
-                    MessageBox.Show(owner, m + "\n\nSe abrirá la copia instalada.", "Actualización completa", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    GigaBox.Show(owner, m + "\n\nSe abrirá la copia instalada.", "Actualización completa", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
 
                 // Si es primera instalación, pregunta si descargar caché
-                if (!wasInstalled && MessageBox.Show(owner, "¿Descargar caché de instaladores del Kit post-formateo?\n\n(Se descargará con internet y permitirá instalar sin conexión después)", "Descargar caché", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                if (!wasInstalled && GigaBox.Show(owner, "¿Descargar caché de instaladores del Kit post-formateo?\n\n(Se descargará con internet y permitirá instalar sin conexión después)", "Descargar caché", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 {
                     // Crea la carpeta de caché
                     Directory.CreateDirectory(Path.Combine(Dir, "KitCache"));
@@ -162,59 +162,68 @@ namespace CajaGigaTech
                 }
                 return true;
             }
-            catch (Exception ex) { MessageBox.Show(owner, "No se pudo instalar:\n" + ex.Message + (IsInstalled ? "\n\nSi la Caja instalada está abierta, ciérrala y vuelve a intentar." : ""), "GigaTech"); return false; }
+            catch (Exception ex) { GigaBox.Show(owner, "No se pudo instalar:\n" + ex.Message + (IsInstalled ? "\n\nSi la Caja instalada está abierta, ciérrala y vuelve a intentar." : ""), "GigaTech"); return false; }
         }
         public static bool DoUninstall(IWin32Window owner)
         {
             long cache = 0; string kc = Path.Combine(Dir, "KitCache");
             try { if (Directory.Exists(kc)) foreach (var f in new DirectoryInfo(kc).GetFiles("*", SearchOption.AllDirectories)) cache += f.Length; } catch { }
-            if (MessageBox.Show(owner, "Se quitará la Caja de este equipo: accesos directos, menús del clic derecho y la carpeta " + Dir +
+            if (GigaBox.Show(owner, "Se quitará la Caja de este equipo: accesos directos, menús del clic derecho y la carpeta " + Dir +
                     (cache > 0 ? ", con la caché del Kit post-formateo (" + Sys.Fmt(cache) + ")" : "") + ".\n\nLos diagnósticos y respaldos de C:\\GigaTech no se borran" + (OwnApps.CalcInstalled() ? ", ni la Calculadora científica (es un programa aparte)" : "") + ".\n\n¿Continuar?",
                     "Desinstalar Caja", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
             if (!CloseInstalled(owner, "desinstalarla")) return false;      // las demás ventanas de la instalada (esta no cuenta)
             Uninstall();
-            MessageBox.Show(owner, "Caja de Herramientas se desinstaló de este equipo.\n\nSe quitaron los accesos directos, los menús del clic derecho y la entrada de «Aplicaciones y características». La carpeta de Program Files (con la caché del Kit) se borra en unos segundos.", "Desinstalación completa", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            GigaBox.Show(owner, "Caja de Herramientas se desinstaló de este equipo.\n\nSe quitaron los accesos directos, los menús del clic derecho y la entrada de «Aplicaciones y características». La carpeta de Program Files (con la caché del Kit) se borra en unos segundos.", "Desinstalación completa", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return true;
         }
     }
 
     // Ventana que sale al abrir la Caja cuando no esta corriendo desde su carpeta instalada
-    class InstallPromptForm : Form
+    // Menú inicial (el mismo de GigaWalls): según lo que haya en el equipo ofrece instalar, actualizar, abrir la
+    // instalada, reinstalar o desinstalar, con el cuadro GigaBox. «Usar portable» es propio de la Caja (y es lo que
+    // pasa si se cierra el cuadro, como antes).
+    class InstallPromptForm : IDisposable
     {
         public enum Choice { Portable, Install, Uninstall, OpenInstalled }
         public Choice Result = Choice.Portable;
-        float k; int Sc(int v) { return (int)Math.Round(v * k); }
 
-        public InstallPromptForm()
+        public void ShowDialog()
         {
-            k = DeviceDpi / 96f; bool inst = Installer.IsInstalled; int cmp = inst ? Installer.Compare() : 1;
+            bool inst = Installer.IsInstalled; int cmp = inst ? Installer.Compare() : 1;
             string iv = Installer.Txt(Installer.InstalledVersion), tv = Installer.Txt(Installer.ThisVersion);
-            Text = "Caja de Herramientas · GigaTech"; StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
-            BackColor = Brand.Bg; Font = Brand.Body(9.5f);
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-            var title = new Label { Text = "¿Cómo quieres usar la Caja?", Font = Brand.Sub(12f), ForeColor = Brand.Dark, AutoSize = false, Location = new Point(Sc(18), Sc(14)), Size = new Size(Sc(424), Sc(28)) };
-            string head = "Instalada en este equipo: " + iv + "   ·   Este archivo: " + tv + "\n", text;
-            if (!inst) text = "No hay ninguna Caja instalada en este equipo. Instalar la deja fija (accesos directos y menú del clic derecho). Portable no cambia nada: la abres y listo.";
-            else if (cmp > 0) text = head + "Este archivo es más nuevo: puedes actualizar la instalación.";
-            else if (cmp == 0) text = head + "Ya tienes esta misma versión instalada, no hace falta actualizar.";
-            else text = head + "La versión instalada es MÁS NUEVA que este archivo.";
-            var msg = new Label { Text = text, ForeColor = Brand.Muted, AutoSize = false, Location = new Point(Sc(18), Sc(46)), Size = new Size(Sc(424), Sc(50)) };
-            Controls.Add(title); Controls.Add(msg);
-            int y = Sc(104);
-            if (!inst) Add("Instalar en este equipo", true, ref y, Choice.Install);
-            else if (cmp > 0) { Add("Actualizar de " + iv + " a " + tv, true, ref y, Choice.Install); Add("Abrir la instalada sin actualizar", false, ref y, Choice.OpenInstalled); }
-            else if (cmp == 0) { Add("Abrir la Caja instalada", true, ref y, Choice.OpenInstalled); Add("Reinstalar la misma versión", false, ref y, Choice.Install); }
-            else { Add("Abrir la Caja instalada (" + iv + ")", true, ref y, Choice.OpenInstalled); Add("Reemplazar por esta versión anterior (" + tv + ")", false, ref y, Choice.Install); }
-            Add("Usar portable (sin instalar)", false, ref y, Choice.Portable);
-            if (inst) Add("Desinstalar de este equipo", false, ref y, Choice.Uninstall);
-            ClientSize = new Size(Sc(460), y + Sc(6));
+            string titulo, detalle, chip; string[] botones; Choice[] elecciones;
+            if (!inst)
+            {
+                titulo = "Instalar la Caja en este equipo"; chip = "Versión " + AppInfo.Version;
+                detalle = "Instalar la deja fija: accesos directos y menú del clic derecho. Portable no cambia nada: la abres y listo.";
+                botones = new[] { "Instalar", "Usar portable" }; elecciones = new[] { Choice.Install, Choice.Portable };
+            }
+            else if (cmp > 0)
+            {
+                titulo = "Hay una versión nueva de la Caja"; chip = iv + "  →  " + tv;
+                detalle = "Se reemplaza la versión instalada. Tu configuración se conserva.";
+                botones = new[] { "Actualizar", "Abrir la instalada", "Usar portable", "Desinstalar" };
+                elecciones = new[] { Choice.Install, Choice.OpenInstalled, Choice.Portable, Choice.Uninstall };
+            }
+            else if (cmp == 0)
+            {
+                titulo = "Ya tienes la versión más actual"; chip = "✔  " + iv + " instalada";
+                detalle = "Puedes abrirla, reinstalarla si algo falla, usar este archivo como portable o quitarla del equipo.";
+                botones = new[] { "Abrir", "Reinstalar", "Usar portable", "Desinstalar" };
+                elecciones = new[] { Choice.OpenInstalled, Choice.Install, Choice.Portable, Choice.Uninstall };
+            }
+            else
+            {
+                titulo = "Ya tienes una versión más nueva instalada"; chip = "Instalada " + iv + "  ·  este archivo " + tv;
+                detalle = "Lo normal es abrir la instalada. «Reemplazar» instala este archivo, que es más antiguo.";
+                botones = new[] { "Abrir", "Reemplazar", "Usar portable", "Desinstalar" };
+                elecciones = new[] { Choice.OpenInstalled, Choice.Install, Choice.Portable, Choice.Uninstall };
+            }
+            int portable = Array.IndexOf(elecciones, Choice.Portable);
+            int r = GigaBox.Caja(null, "Caja de Herramientas · GigaTech", titulo, detalle, chip, botones, 0, portable, false, null);
+            Result = elecciones[r];
         }
 
-        Button Add(string text, bool primary, ref int y, Choice c)
-        {
-            var b = new Button { Text = text, Size = new Size(Sc(424), Sc(34)), Location = new Point(Sc(18), y) };
-            Brand.StyleButton(b, primary); b.Click += delegate { Result = c; DialogResult = DialogResult.OK; Close(); };
-            Controls.Add(b); y += Sc(42); return b;
-        }
+        public void Dispose() { }
     }
 }

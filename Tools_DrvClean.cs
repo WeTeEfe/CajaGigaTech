@@ -342,7 +342,7 @@ namespace CajaGigaTech
             if (drv.Count > 0) what.Add("  • " + drv.Count + " versiones antiguas de drivers (" + Sys.Fmt(drv.Sum(p => p.Size)) + "), con respaldo previo");
             if (gh.Count > 0) what.Add("  • " + gh.Count + " dispositivos desconectados");
             if (bks.Count > 0) what.Add("  • " + bks.Count + (bks.Count == 1 ? " respaldo" : " respaldos") + " de drivers quitados (" + Sys.Fmt(bks.Sum(b => b.Size)) + "): ya no se podrán reinstalar esos drivers");
-            if (MessageBox.Show(this, "Se quitarán:\n\n" + string.Join("\n", what.ToArray()) + "\n\n¿Continuar?", "Limpiador de drivers", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, "Se quitarán:\n\n" + string.Join("\n", what.ToArray()) + "\n\n¿Continuar?", "Limpiador de drivers", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true;
             var th = Brand.Work(this, delegate ()
             {

@@ -792,7 +792,7 @@ namespace CajaGigaTech
         void BuscarBios()
         {
             string q = Collector.BiosQuery();
-            if (q == "") { MessageBox.Show("No se pudo identificar el modelo."); return; }
+            if (q == "") { GigaBox.Show("No se pudo identificar el modelo."); return; }
             string url = "https://www.google.com/search?q=" + Uri.EscapeDataString(q + " BIOS download");
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
             status.Text = "Buscando: " + q;

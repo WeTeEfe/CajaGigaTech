@@ -577,18 +577,18 @@ namespace CajaGigaTech
             if (sel.Count == 1)
             {
                 var p = sel[0];
-                if (string.IsNullOrEmpty(p.Uninstall)) { MessageBox.Show(this, "«" + p.Name + "» no tiene desinstalador.\n\nSi quieres limpiarlo igualmente, usa «Forzar borrado».", "Desinstalar"); return; }
-                if (quiet && ProgCore.Command(p, true) == null) { MessageBox.Show(this, "Este programa no tiene desinstalación silenciosa conocida. Usa «Desinstalar».", "Silenciosa"); return; }
-                if (MessageBox.Show(this, "¿Desinstalar «" + p.Name + "»?\n\nPrimero se ejecuta su desinstalador. Después se buscan los restos que deje (carpetas, accesos directos, registro) y tú eliges qué borrar.", "Desinstalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                if (string.IsNullOrEmpty(p.Uninstall)) { GigaBox.Show(this, "«" + p.Name + "» no tiene desinstalador.\n\nSi quieres limpiarlo igualmente, usa «Forzar borrado».", "Desinstalar"); return; }
+                if (quiet && ProgCore.Command(p, true) == null) { GigaBox.Show(this, "Este programa no tiene desinstalación silenciosa conocida. Usa «Desinstalar».", "Silenciosa"); return; }
+                if (GigaBox.Show(this, "¿Desinstalar «" + p.Name + "»?\n\nPrimero se ejecuta su desinstalador. Después se buscan los restos que deje (carpetas, accesos directos, registro) y tú eliges qué borrar.", "Desinstalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 Wizard(sel, quiet, false); return;
             }
             // varios a la vez
             var ok = sel.Where(p => !string.IsNullOrEmpty(p.Uninstall)).ToList(); int sin = sel.Count - ok.Count;
-            if (ok.Count == 0) { MessageBox.Show(this, "Ninguno de los programas elegidos tiene desinstalador. Usa «Forzar borrado».", "Desinstalar"); return; }
+            if (ok.Count == 0) { GigaBox.Show(this, "Ninguno de los programas elegidos tiene desinstalador. Usa «Forzar borrado».", "Desinstalar"); return; }
             string msg = "Se desinstalarán " + ok.Count + " programas, uno tras otro:\n\n" + Names(ok) + (sin > 0 ? "\n\nSe omiten " + sin + " sin desinstalador (para esos usa «Forzar borrado»)." : "") + "\n\n" +
                 (quiet ? "Se usa la desinstalación silenciosa cuando el programa la tiene; los demás mostrarán su ventana." : "Cada desinstalador mostrará su ventana: ve contestándolas una a una.") +
                 "\n\nAl terminar verás UNA sola lista con los restos de todos, con los seguros ya marcados. Los que se cancelen o fallen se saltan. ¿Continuar?";
-            if (MessageBox.Show(this, msg, "Desinstalar varios programas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, msg, "Desinstalar varios programas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             Wizard(ok, quiet, false);
         }
 
@@ -596,7 +596,7 @@ namespace CajaGigaTech
         {
             if (busy) return; var sel = SelectedProgs(); if (sel.Count == 0) return;
             string que = sel.Count == 1 ? "«" + sel[0].Name + "»" : sel.Count + " programas:\n\n" + Names(sel) + "\n";
-            if (MessageBox.Show(this, "Forzar el borrado de " + que + " NO ejecuta " + (sel.Count == 1 ? "su desinstalador" : "sus desinstaladores") + ": solo busca lo que pertenece " + (sel.Count == 1 ? "al programa" : "a esos programas") + " (carpetas, accesos directos, registro) y te lo muestra para borrarlo.\n\nÚsalo solo con programas rotos, que no se desinstalan o que ya se borraron a mano.\n\n¿Continuar?", "Forzar borrado", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, "Forzar el borrado de " + que + " NO ejecuta " + (sel.Count == 1 ? "su desinstalador" : "sus desinstaladores") + ": solo busca lo que pertenece " + (sel.Count == 1 ? "al programa" : "a esos programas") + " (carpetas, accesos directos, registro) y te lo muestra para borrarlo.\n\nÚsalo solo con programas rotos, que no se desinstalan o que ya se borraron a mano.\n\n¿Continuar?", "Forzar borrado", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             Wizard(sel, false, true);
         }
 
@@ -604,7 +604,7 @@ namespace CajaGigaTech
         {
             if (busy) return; var sel = SelectedProgs(); if (sel.Count == 0) return;
             string que = sel.Count == 1 ? "«" + sel[0].Name + "»" : sel.Count + " programas:\n\n" + Names(sel) + "\n";
-            if (MessageBox.Show(this, "Se quitará " + que + " de esta lista (de Programas y características).\n\nNO se borra ningún archivo del programa. Úsalo solo con entradas rotas. Se guarda una copia de las claves para deshacerlo. ¿Continuar?", "Quitar de la lista", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, "Se quitará " + que + " de esta lista (de Programas y características).\n\nNO se borra ningún archivo del programa. Úsalo solo con entradas rotas. Se guarda una copia de las claves para deshacerlo. ¿Continuar?", "Quitar de la lista", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             string bk; LeftoverRemover.Run(sel.Select(p => new Leftover { Kind = LeftKind.RegKey, Path = p.RegPath }).ToList(), sel.Count == 1 ? sel[0].Name : sel.Count + " programas", delegate (string s) { }, out bk);
             st.Text = (sel.Count == 1 ? "Entrada quitada" : sel.Count + " entradas quitadas") + (bk != null ? " (copia en " + bk + ")" : ""); Load();
         }
@@ -640,7 +640,7 @@ namespace CajaGigaTech
                                 string q = stillThere
                                     ? "El desinstalador terminó pero «" + p.Name + "» sigue en la lista. Puede que lo hayas cancelado o que falle.\n\n¿Buscar restos de todas formas? (se propondría borrar también su carpeta)"
                                     : "«" + p.Name + "» se desinstaló.\n\n¿Buscar ahora los restos que haya dejado en el equipo?";
-                                bool go = (bool)Invoke(new Func<bool>(delegate { return MessageBox.Show(this, q, "Buscar restos", MessageBoxButtons.YesNo, stillThere ? MessageBoxIcon.Warning : MessageBoxIcon.Question, stillThere ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) == DialogResult.Yes; }));
+                                bool go = (bool)Invoke(new Func<bool>(delegate { return GigaBox.Show(this, q, "Buscar restos", MessageBoxButtons.YesNo, stillThere ? MessageBoxIcon.Warning : MessageBoxIcon.Question, stillThere ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) == DialogResult.Yes; }));
                                 if (!go) { skipAll = true; continue; }
                             }
                         }
@@ -648,11 +648,11 @@ namespace CajaGigaTech
                         found.AddRange(LeftoverScanner.Scan(p, null));
                     }
                 }
-                catch (Exception ex) { UI(delegate { MessageBox.Show(this, "Error: " + ex.Message, "Desinstalar"); }); }
+                catch (Exception ex) { UI(delegate { GigaBox.Show(this, "Error: " + ex.Message, "Desinstalar"); }); }
                 UI(delegate
                 {
                     SetBusy(false); wiz.Active = false; wiz.Visible = false;
-                    if (skipped.Count > 0) MessageBox.Show(this, "No se buscaron restos de estos programas:\n\n" + string.Join("\n", skipped.Take(15).Select(s => "  • " + s).ToArray()), "Programas omitidos", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (skipped.Count > 0) GigaBox.Show(this, "No se buscaron restos de estos programas:\n\n" + string.Join("\n", skipped.Take(15).Select(s => "  • " + s).ToArray()), "Programas omitidos", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     if (!skipAll)
                     {
                         var items = batch ? LeftoverScanner.Merge(found) : found;
@@ -752,13 +752,13 @@ namespace CajaGigaTech
             var chosen = lv.CheckedItems.Cast<ListViewItem>().Select(i => (Leftover)i.Tag).ToList(); if (chosen.Count == 0) return;
             int dud = chosen.Count(l => !l.Sure);
             string msg = "Se borrarán " + chosen.Count + " elementos de " + label + ". Esto no va a la Papelera." + (dud > 0 ? "\n\n⚠ " + dud + " de ellos son de confianza «Revisar»." : "") + "\n\nDe las claves de registro se guarda una copia para poder deshacer. ¿Continuar?";
-            if (MessageBox.Show(this, msg, "Eliminar restos", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, msg, "Eliminar restos", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             // procesos que usan esas carpetas: se cierran antes (un archivo en uso no se puede borrar)
             var run = LeftoverScanner.RunningFrom(chosen.Where(l => l.Kind == LeftKind.Dir).Select(l => l.Path));
             if (run.Count > 0)
             {
                 string lst = string.Join("\n", run.Take(12).Select(r => "  • " + Path.GetFileName(r.Value)).ToArray()) + (run.Count > 12 ? "\n  … y " + (run.Count - 12) + " más" : "");
-                if (MessageBox.Show(this, "Estos procesos del programa siguen abiertos:\n\n" + lst + "\n\nSe recomienda cerrarlos ahora para poder borrar todo. ¿Cerrarlos?", "Procesos en ejecución", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                if (GigaBox.Show(this, "Estos procesos del programa siguen abiertos:\n\n" + lst + "\n\nSe recomienda cerrarlos ahora para poder borrar todo. ¿Cerrarlos?", "Procesos en ejecución", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     foreach (var r in run) { try { Process.GetProcessById(r.Key).Kill(); } catch { } }
                 Thread.Sleep(800);
             }
@@ -780,7 +780,7 @@ namespace CajaGigaTech
                     L(""); L(lv.Items.Count == 0 ? "✔ Listo: no quedan restos." : "Terminado. Los que siguen en la lista no se pudieron borrar (míralos arriba).");
                     Brand.Done(this, lv.Items.Count == 0 ? "Restos borrados" : "Restos borrados, con avisos",
                         gone.Count + " de " + chosen.Count + " elementos borrados en " + swRemove.Elapsed.ToString(@"mm\:ss") + "." + (lv.Items.Count > 0 ? "\nLos que siguen en la lista no se pudieron borrar." : "") + (reboot ? "\nAlgunos archivos se borrarán al reiniciar." : ""), lv.Items.Count == 0);
-                    if (reboot && MessageBox.Show(this, "Algunos archivos estaban en uso y se borrarán al reiniciar el equipo.\n\n¿Reiniciar ahora?", "Reiniciar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    if (reboot && GigaBox.Show(this, "Algunos archivos estaban en uso y se borrarán al reiniciar el equipo.\n\n¿Reiniciar ahora?", "Reiniciar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                         Sys.Run("shutdown.exe", "/r /t 10", null, 10000, false);
                 });
             });

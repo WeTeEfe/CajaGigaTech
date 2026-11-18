@@ -246,7 +246,7 @@ namespace CajaGigaTech
             }
             st.Text = sb.ToString().Trim();
             if (renamed || !partOfDomain)
-                MessageBox.Show(this, "El nombre del equipo y el grupo de trabajo se ven en «Sistema» después de reiniciar el equipo.\nLa descripción ya se aplicó.", "Identidad del equipo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                GigaBox.Show(this, "El nombre del equipo y el grupo de trabajo se ven en «Sistema» después de reiniciar el equipo.\nLa descripción ya se aplicó.", "Identidad del equipo", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         // ------------------------------------------------------------ imagen de la cuenta de usuario
@@ -313,14 +313,14 @@ namespace CajaGigaTech
                     Cursor = Cursors.Default;
                     st.Text = "Imagen puesta a «" + u.Name + "». Se ve en la pantalla de inicio de sesión y en Inicio al cerrar sesión o reiniciar.";
                     PicMsg(true, "✔ Imagen cambiada a las " + DateTime.Now.ToString("HH:mm") + ". Se verá al cerrar sesión o reiniciar.");
-                    MessageBox.Show(this, "La imagen de la cuenta «" + u.Name + "» se cambió correctamente.\n\nWindows la muestra en la pantalla de inicio de sesión y en el menú Inicio después de cerrar sesión o reiniciar.",
+                    GigaBox.Show(this, "La imagen de la cuenta «" + u.Name + "» se cambió correctamente.\n\nWindows la muestra en la pantalla de inicio de sesión y en el menú Inicio después de cerrar sesión o reiniciar.",
                         "Imagen de usuario", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 catch (Exception ex)
                 {
                     Cursor = Cursors.Default;
                     st.Text = "No se pudo poner la imagen: " + ex.Message; PicMsg(false, "✖ No se cambió: " + ex.Message);
-                    MessageBox.Show(this, "No se pudo cambiar la imagen de «" + u.Name + "»:\n\n" + ex.Message, "Imagen de usuario", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    GigaBox.Show(this, "No se pudo cambiar la imagen de «" + u.Name + "»:\n\n" + ex.Message, "Imagen de usuario", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
                 finally { Cursor = Cursors.Default; }
             }
@@ -329,7 +329,7 @@ namespace CajaGigaTech
         void RemoveUserPic()
         {
             var u = cbUser.SelectedItem as UserItem; if (u == null) { st.Text = "Elige primero una cuenta."; return; }
-            if (MessageBox.Show(this, "¿Quitar la imagen de la cuenta «" + u.Name + "»?\nWindows vuelve a mostrar la silueta por defecto.", "Quitar imagen del usuario",
+            if (GigaBox.Show(this, "¿Quitar la imagen de la cuenta «" + u.Name + "»?\nWindows vuelve a mostrar la silueta por defecto.", "Quitar imagen del usuario",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             try
             {
@@ -369,7 +369,7 @@ namespace CajaGigaTech
 
         void RemoveOem()
         {
-            if (MessageBox.Show(this, "Se borran fabricante, modelo, datos de soporte y logo de «Sistema»: Windows vuelve a mostrar su logo.\n\n(Si el equipo traía datos del fabricante de fábrica, también se pierden.)\n\n¿Continuar?",
+            if (GigaBox.Show(this, "Se borran fabricante, modelo, datos de soporte y logo de «Sistema»: Windows vuelve a mostrar su logo.\n\n(Si el equipo traía datos del fabricante de fábrica, también se pierden.)\n\n¿Continuar?",
                 "Quitar fabricante y logo", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             try
             {
@@ -443,7 +443,7 @@ namespace CajaGigaTech
         {
             if (lv.SelectedItems.Count != 1) { st.Text = "Elige primero una imagen del banco."; return; }
             var it = lv.SelectedItems[0];
-            if (MessageBox.Show(this, "¿Quitar «" + it.Text + "» del banco?", "Quitar del banco", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (GigaBox.Show(this, "¿Quitar «" + it.Text + "» del banco?", "Quitar del banco", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             try { File.Delete((string)it.Tag); LoadBank(); st.Text = "Imagen quitada del banco."; } catch (Exception ex) { st.Text = "No se pudo: " + ex.Message; }
         }
     }

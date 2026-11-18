@@ -416,7 +416,7 @@ namespace CajaGigaTech
                 string msg = "Se cerrarán Word, Excel, Outlook y el resto de Office SIN guardar, y se desinstalará:\n\n" +
                     (sel.Count == 0 ? "(ningún producto: solo se limpiarán restos)" : string.Join("\n", sel.Select(p => "  • " + p.Name).ToArray())) +
                     "\n\nLos archivos .pst / .ost de Outlook no se tocan. ¿Continuar?";
-                if (MessageBox.Show(this, msg, "Confirmar desinstalación", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                if (GigaBox.Show(this, msg, "Confirmar desinstalación", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             }
             busy = true; bGo.Enabled = bPrev.Enabled = bRef.Enabled = false; log.Clear(); logHost.Visible = true; st.Text = real ? "Trabajando…" : "Analizando…";
             bool keep = oLic, user = oUser, rest = oRest, exp = oExp;

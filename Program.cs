@@ -28,20 +28,19 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.18.4";
+        public const string Version = "1.18.5";
 
         public static void About(IWin32Window owner)
         {
             string exe = Application.ExecutablePath; string fecha = "";
             try { fecha = File.GetLastWriteTime(exe).ToString("dd/MM/yyyy HH:mm"); } catch { }
-            MessageBox.Show(owner,
-                "Caja de Herramientas · GigaTech\n\n" +
-                "Versión:  " + Version + "\n" +
+            int r = GigaBox.Caja(owner, "Acerca de · v" + Version, "Caja de Herramientas · GigaTech",
+                "Programa portable de soporte técnico.\n\n" +
                 "Compilada:  " + fecha + "\n" +
                 "Ejecutándose desde:  " + exe + "\n" +
-                "Windows:  " + Environment.OSVersion.Version + (Environment.Is64BitOperatingSystem ? " (64 bits)" : " (32 bits)") + "\n\n" +
-                "Programa portable de soporte técnico.\n© GigaTech",
-                "Acerca de · v" + Version, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "Windows:  " + Environment.OSVersion.Version + (Environment.Is64BitOperatingSystem ? " (64 bits)" : " (32 bits)") + "\n\n© GigaTech",
+                "Versión " + Version, new[] { "Cerrar", "Novedades" }, 0, 0, false, null);
+            if (r == 1) Cambios.Mostrar(owner);
         }
     }
 
@@ -116,8 +115,8 @@ namespace CajaGigaTech
                 return;
             }
             string p = t.FindExe();
-            if (p == null) { MessageBox.Show("No se encontró " + t.Exe + "\nColócalo junto a la Caja o en Release.", "GigaTech"); return; }
-            try { Process.Start(new ProcessStartInfo(p) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(p) }); } catch (Exception ex) { MessageBox.Show(ex.Message); }
+            if (p == null) { GigaBox.Show("No se encontró " + t.Exe + "\nColócalo junto a la Caja o en Release.", "GigaTech"); return; }
+            try { Process.Start(new ProcessStartInfo(p) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(p) }); } catch (Exception ex) { GigaBox.Show(ex.Message); }
         }
     }
 
@@ -347,11 +346,13 @@ namespace CajaGigaTech
                     if (d.Result == InstallPromptForm.Choice.OpenInstalled)
                     {
                         try { Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true, WorkingDirectory = Installer.Dir }); return; }
-                        catch (Exception ex) { MessageBox.Show("No se pudo abrir la Caja instalada:\n" + ex.Message, "GigaTech"); }
+                        catch (Exception ex) { GigaBox.Show("No se pudo abrir la Caja instalada:\n" + ex.Message, "GigaTech"); }
                     }
                 }
             }
-            Application.Run(new Launcher());
+            var lanzador = new Launcher();
+            lanzador.Shown += delegate { lanzador.BeginInvoke((Action)delegate { Cambios.AvisarSiCambio(lanzador); }); };   // «se actualizó: esto es lo nuevo» (una vez)
+            Application.Run(lanzador);
         }
     }
 }
