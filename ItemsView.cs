@@ -37,6 +37,8 @@ namespace CajaGigaTech
 
         public void Set(List<Item> list) { items = list; Relayout(); Invalidate(); }
         public List<Item> Items { get { return items; } }
+        // Alto que le falta para mostrar todo sin barra (0 si ya cabe)
+        public int MissingHeight { get { return items == null ? 0 : Math.Max(0, contentH - ClientSize.Height); } }
 
         int ViewW { get { return ClientSize.Width - (sb.Visible ? sb.Width : 0); } }
 

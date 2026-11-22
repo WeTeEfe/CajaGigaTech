@@ -401,7 +401,7 @@ namespace CajaGigaTech
         public AssocForm() : base("Programas predeterminados", "Que las fotos, videos, música, comprimidos y textos abran con el programa correcto. Se aplica al usuario actual", 1180, 760)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "revisando con qué se abre cada tipo de archivo", "", Brand.Green);
-            list = new CardList(Sc) { MaxColumns = 3, MinCardWidth = 280 };
+            list = new CardList(Sc) { MaxColumns = 3, MinCardWidth = 300, Sections = true };    // categorías de dos en dos
             log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9f) };
             var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
             logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(150), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(6)), BackColor = Brand.Bg, Visible = false }; logHost.Controls.Add(logFrame);

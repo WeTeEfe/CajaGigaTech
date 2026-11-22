@@ -348,6 +348,7 @@ namespace CajaGigaTech
         public string Name = "", Version = "", Publisher = "", Date = "", Uninstall = "", Quiet = "", Key = "", Location = "", Icon = ""; public long SizeKb; public bool Hklm, V64;
         public bool IsSystem;                // componente de Windows, actualización o entrada oculta (SystemComponent / ParentKeyName / sin nombre de desinstalación)
         public DateTime? Installed;          // fecha de instalación si el programa la registró (para resaltar los recientes)
+        public DateTime? InstallTime;        // hora exacta de instalación (creación de su carpeta), la anota el asistente antes de desinstalar
         // Ruta completa de su clave de «Uninstall» (para quitarla o comprobar si sigue ahí)
         public string RegPath { get { return (Hklm ? @"HKLM\" : @"HKCU\") + @"SOFTWARE\" + (Hklm && !V64 ? @"WOW6432Node\" : "") + @"Microsoft\Windows\CurrentVersion\Uninstall\" + Key; } }
     }
@@ -380,7 +381,7 @@ namespace CajaGigaTech
                                 if (d.Length == 8) { DateTime dt; if (DateTime.TryParseExact(d, "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dt)) inst = dt; d = d.Substring(6, 2) + "/" + d.Substring(4, 2) + "/" + d.Substring(0, 4); }
                                 long sz = 0; try { sz = Convert.ToInt64(k.GetValue("EstimatedSize", 0)); } catch { }
                                 l.Add(new ProgInfo { Name = name, Version = Convert.ToString(k.GetValue("DisplayVersion")), Publisher = Convert.ToString(k.GetValue("Publisher")), Date = d, Installed = inst, Uninstall = us, Quiet = Convert.ToString(k.GetValue("QuietUninstallString")), SizeKb = sz, Key = n, Hklm = h == RegistryHive.LocalMachine, V64 = v == RegistryView.Registry64,
-                                    Location = Convert.ToString(k.GetValue("InstallLocation")).Trim().Trim('"'), Icon = Convert.ToString(k.GetValue("DisplayIcon")), IsSystem = sys });
+                                    Location = FirstPath(k, "InstallLocation", "Inno Setup: App Path", "InstallDir"), Icon = Convert.ToString(k.GetValue("DisplayIcon")), IsSystem = sys });
                             }
                     }
                 }
@@ -390,13 +391,60 @@ namespace CajaGigaTech
             return l.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
+        // Primer valor con ruta (InstallLocation; si falta, el que dejan Inno Setup u otros instaladores)
+        static string FirstPath(RegistryKey k, params string[] names)
+        {
+            foreach (string n in names) { string v = Convert.ToString(k.GetValue(n)).Trim().Trim('"'); if (v.Length > 3) return v; }
+            return "";
+        }
+
+        public enum Kind { Other, Msi, Inno, Nsis }
+
+        // Tipo de desinstalador: MSI por el comando; Inno y NSIS por la firma que llevan dentro del .exe
+        public static Kind Detect(ProgInfo p)
+        {
+            string us = p.Uninstall ?? "";
+            if (us.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) >= 0 && Regex.IsMatch(us, @"\{[0-9A-Fa-f\-]{36}\}")) return Kind.Msi;
+            string exe = ExePath(us); if (exe.Length == 0 || !File.Exists(exe)) return Kind.Other;
+            if (Regex.IsMatch(Path.GetFileName(exe), @"^unins\d{3}\.exe$", RegexOptions.IgnoreCase)) return Kind.Inno;
+            try
+            {
+                using (var fs = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    var buf = new byte[Math.Min(fs.Length, 4 * 1024 * 1024)]; int n = fs.Read(buf, 0, buf.Length);
+                    string s = Encoding.ASCII.GetString(buf, 0, n);
+                    if (s.Contains("Nullsoft") || s.Contains("NSIS Error")) return Kind.Nsis;
+                    if (s.Contains("Inno Setup")) return Kind.Inno;
+                }
+            }
+            catch { }
+            return Kind.Other;
+        }
+
+        // Ruta del .exe de un comando («"C:\x\uninst.exe" /arg» o «C:\x\uninst.exe /arg»)
+        public static string ExePath(string cmd)
+        {
+            string s = (cmd ?? "").Trim(); if (s.Length == 0) return "";
+            if (s.StartsWith("\"")) { int e = s.IndexOf('"', 1); return e > 0 ? s.Substring(1, e - 1) : s.Trim('"'); }
+            var m = Regex.Match(s, @"^(.+?\.exe)", RegexOptions.IgnoreCase); return m.Success ? m.Groups[1].Value : s.Split(' ')[0];
+        }
+
         public static string Command(ProgInfo p, bool quiet)
         {
             string us = p.Uninstall; var m = Regex.Match(us, @"\{[0-9A-Fa-f\-]{36}\}");
-            if (us.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) >= 0 && m.Success) return "msiexec.exe /x " + m.Value + (quiet ? " /qn /norestart" : "");
+            var kind = Detect(p);
+            if (kind == Kind.Msi) return "msiexec.exe /x " + m.Value + (quiet ? " /qn /norestart" : "");
+            // NSIS: el desinstalador se copia a %TEMP% y termina al instante; «_?=carpeta» hace que corra en su sitio y ESPERE hasta acabar
+            if (kind == Kind.Nsis)
+            {
+                string exe = ExePath(us); string dir = Path.GetDirectoryName(exe);
+                if (us.IndexOf("_?=", StringComparison.Ordinal) < 0) us = "\"" + exe + "\"" + us.Substring(us.StartsWith("\"") ? exe.Length + 2 : exe.Length) + (quiet ? " /S" : "") + " _?=" + dir;
+                else if (quiet) us = us.Replace("_?=", "/S _?=");
+                return us;
+            }
             if (!quiet) return us;
             if (!string.IsNullOrEmpty(p.Quiet)) return p.Quiet;
-            if (us.IndexOf("unins", StringComparison.OrdinalIgnoreCase) >= 0) return us + " /VERYSILENT /NORESTART";
+            if (kind == Kind.Inno) return us + " /VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
             return null;
         }
     }

@@ -348,7 +348,7 @@ namespace CajaGigaTech
         // opciones (se recuerdan al volver a detectar)
         bool oLic, oUser, oRest = true, oExp = true;
 
-        public OfficeForm() : base("Desinstalador de Office", "Quita Office (Click-to-Run y MSI) y sus restos. Marca qué se desinstala y con qué opciones", 1100, 740)
+        public OfficeForm() : base("Desinstalador de Office", "Quita Office (Click-to-Run y MSI) y sus restos. Marca qué se desinstala y con qué opciones", 900, 740)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "buscando Office instalado", "", Brand.Green);
             list = new CardList(Sc) { MinCardWidth = 420 };

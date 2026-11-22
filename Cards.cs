@@ -25,6 +25,7 @@ namespace CajaGigaTech
         public event EventHandler CheckedChanged;
         public event EventHandler Activated;          // clic en una tarjeta «de acción» (sin casilla)
         Font fTitle, fSub, fRight, fBadge, fGlyph;
+        static Font sTitle, sSub, sRight, sBadge, sGlyph;
         static readonly StringFormat Line = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center },
             Center = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center },
             Right = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
@@ -33,7 +34,9 @@ namespace CajaGigaTech
         {
             Sc = sc;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            fTitle = Brand.Sub(10.5f); fSub = Brand.Body(8.5f); fRight = new Font("Segoe UI Semibold", 10f); fBadge = new Font("Segoe UI Semibold", 7.5f); fGlyph = new Font("Segoe MDL2 Assets", 15f);
+            // fuentes compartidas por todas las tarjetas (con cientos de tarjetas, una copia por tarjeta gastaba miles de objetos GDI)
+            if (sTitle == null) { sTitle = Brand.Sub(10.5f); sSub = Brand.Body(8.5f); sRight = new Font("Segoe UI Semibold", 10f); sBadge = new Font("Segoe UI Semibold", 7.5f); sGlyph = new Font("Segoe MDL2 Assets", 15f); }
+            fTitle = sTitle; fSub = sSub; fRight = sRight; fBadge = sBadge; fGlyph = sGlyph;
             Height = sc(62); Margin = new Padding(0, 0, sc(10), sc(10)); Cursor = Cursors.Hand;
         }
 
@@ -148,21 +151,58 @@ namespace CajaGigaTech
         }
         protected override void OnClientSizeChanged(EventArgs e) { base.OnClientSizeChanged(e); Fit(); }
 
+        // Cuando terminan de llegar las primeras tarjetas, la ventana crece en alto lo que falte (una sola vez, sin pasarse de la pantalla)
+        System.Windows.Forms.Timer growT; bool growDone;
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (growDone || !Cards.Any()) return;
+            if (growT == null) { growT = new System.Windows.Forms.Timer { Interval = 400 }; growT.Tick += delegate { growT.Stop(); GrowNow(); }; }
+            growT.Stop(); growT.Start();      // espera a que dejen de llegar tarjetas
+        }
+        void GrowNow()
+        {
+            if (growDone || IsDisposed) return; growDone = true;
+            var f = FindForm() as ToolBase; if (f == null) return;
+            int bottom = 0; foreach (Control c in Controls) bottom = Math.Max(bottom, c.Bottom + c.Margin.Bottom - AutoScrollPosition.Y);
+            f.GrowToFit(bottom + Padding.Bottom - ClientSize.Height);
+        }
+        protected override void Dispose(bool disposing) { if (disposing && growT != null) growT.Dispose(); base.Dispose(disposing); }
+
         int Avail() { return Math.Max(Sc(300), ClientSize.Width - Padding.Horizontal - (VerticalScroll.Visible ? 0 : SystemInformation.VerticalScrollBarWidth)); }
         int Cols() { int gap = Sc(10), min = Sc(MinCardWidth); return Math.Max(1, Math.Min(MaxColumns, (Avail() + gap) / (min + gap))); }
         int CardW() { int gap = Sc(10), c = Cols(); return (Avail() - gap * c) / c; }
+        // Sections = true: cada Header abre un bloque (título + sus tarjetas) que ocupa media fila, así los grupos de 1-2 tarjetas
+        // van de dos en dos en vez de dejar media ventana vacía (Programas predeterminados)
+        public bool Sections;
+        FlowLayoutPanel cur;
+        int SecCols() { return Avail() >= Sc(2 * MinCardWidth + 40) ? 2 : 1; }
+        int SecW() { int c = SecCols(); return (Avail() - Sc(10) * c) / c; }
+        Control.ControlCollection Target { get { return cur != null ? cur.Controls : Controls; } }
+
         public void Fit()
         {
             int cw = CardW(), full = Avail() - Sc(10); SuspendLayout();
-            foreach (Control c in Controls) c.Width = c is SelCard ? cw : full;
+            if (Sections)
+            {
+                int sw = SecW(), gap = Sc(10), ic = Math.Max(1, (sw + gap) / (Sc(MinCardWidth) + gap)), icw = (sw - gap * ic) / ic;
+                foreach (Control c in Controls)
+                {
+                    var p = c as FlowLayoutPanel;
+                    if (p == null) { c.Width = full; continue; }
+                    p.MinimumSize = new Size(sw, 0); p.MaximumSize = new Size(sw, 0);
+                    foreach (Control x in p.Controls) x.Width = x is SelCard ? icw : sw - Sc(4);
+                }
+            }
+            else foreach (Control c in Controls) c.Width = c is SelCard ? cw : full;
             ResumeLayout();
         }
 
-        public IEnumerable<SelCard> Cards { get { return Controls.OfType<SelCard>(); } }
+        public IEnumerable<SelCard> Cards { get { return Controls.OfType<SelCard>().Concat(Controls.OfType<FlowLayoutPanel>().SelectMany(p => p.Controls.OfType<SelCard>())); } }
         public IEnumerable<SelCard> Checked { get { return Cards.Where(c => c.Selectable && c.Checked); } }
         public SelCard Selected { get { return Checked.FirstOrDefault(); } }
 
-        public void Clear() { SuspendLayout(); var old = Controls.Cast<Control>().ToList(); Controls.Clear(); foreach (var c in old) c.Dispose(); ResumeLayout(); }
+        public void Clear() { cur = null; SuspendLayout(); var old = Controls.Cast<Control>().ToList(); Controls.Clear(); foreach (var c in old) c.Dispose(); ResumeLayout(); }
 
         public SelCard Add(string title, string sub, string glyph, object data, bool check)
         {
@@ -178,26 +218,36 @@ namespace CajaGigaTech
                     }
                     finally { guard = false; }
                 };
-            c.Checked = check; Controls.Add(c); return c;
+            c.Checked = check; Target.Add(c); return c;
         }
 
         // Tarjeta que hace algo al pulsarla (sin casilla), p. ej. abrir una herramienta
         public SelCard AddAction(string title, string sub, string glyph, Action act)
         {
             var c = new SelCard(Sc) { Title = title, Sub = sub, Glyph = glyph, Width = CardW(), Selectable = false, Clickable = true };
-            c.Activated += delegate { act(); }; Controls.Add(c); return c;
+            c.Activated += delegate { act(); }; Target.Add(c); return c;
         }
 
         public Label Header(string text)
         {
-            var l = new Label { Text = text, AutoSize = false, Height = Sc(30), Width = Avail() - Sc(10), Font = Brand.Sub(10f), ForeColor = Brand.Green, TextAlign = ContentAlignment.BottomLeft, Margin = new Padding(0, Controls.Count == 0 ? 0 : Sc(6), 0, Sc(8)) };
+            if (Sections)
+            {
+                cur = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                                            Margin = new Padding(0, 0, Sc(10), Sc(4)), Padding = new Padding(0), BackColor = Brand.Bg,
+                                            MinimumSize = new Size(SecW(), 0), MaximumSize = new Size(SecW(), 0) };
+                Controls.Add(cur);
+            }
+            var l = new Label { Text = text, AutoSize = false, Height = Sc(30), Width = Sections ? SecW() - Sc(4) : Avail() - Sc(10), Font = Brand.Sub(10f), ForeColor = Brand.Green, TextAlign = ContentAlignment.BottomLeft, AutoEllipsis = true,
+                                Margin = new Padding(0, Sections || Controls.Count <= 1 ? 0 : Sc(6), 0, Sc(8)) };
             l.Paint += delegate (object s, PaintEventArgs e) { using (var p = new Pen(Color.FromArgb(190, 200, 193))) e.Graphics.DrawLine(p, 0, l.Height - 1, l.Width, l.Height - 1); };
-            Controls.Add(l); SetFlowBreak(l, true); return l;
+            Target.Add(l); if (cur != null) cur.SetFlowBreak(l, true); else SetFlowBreak(l, true);
+            return l;
         }
         public Label Note(string text)
         {
-            var l = new Label { Text = text, AutoSize = false, Height = Sc(60), Width = Avail() - Sc(10), Font = Brand.Body(10f), ForeColor = Brand.Muted, TextAlign = ContentAlignment.MiddleCenter };
-            Controls.Add(l); SetFlowBreak(l, true); return l;
+            var l = new Label { Text = text, AutoSize = false, Height = Sc(60), Width = Sections && cur != null ? SecW() - Sc(4) : Avail() - Sc(10), Font = Brand.Body(10f), ForeColor = Brand.Muted, TextAlign = ContentAlignment.MiddleCenter };
+            Target.Add(l); if (cur != null) cur.SetFlowBreak(l, true); else SetFlowBreak(l, true);
+            return l;
         }
     }
 

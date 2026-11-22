@@ -55,14 +55,276 @@ namespace CajaGigaTech
             return names.Distinct().ToList();
         }
 
+        // Directivas que dejan a Defender sin funcionar (suelen ponerlas optimizadores, "debloaters" o activadores).
+        // Devuelve "clave\valor" de cada una que está en 1. DisableEnhancedNotifications no cuenta: solo quita avisos.
+        static readonly string[] PolMain = { "DisableAntiSpyware", "DisableAntiVirus", "DisableRoutinelyTakingAction" };
+        const string Rtp = Pol + @"\Real-Time Protection";
+        public static List<string> BlockingPolicies()
+        {
+            var r = new List<string>();
+            try
+            {
+                using (var k = Hive.OpenSubKey(P(Pol)))
+                    if (k != null) foreach (string n in k.GetValueNames()) if (PolMain.Contains(n, StringComparer.OrdinalIgnoreCase) && IsOne(k.GetValue(n))) r.Add(n);
+                using (var k = Hive.OpenSubKey(P(Rtp)))
+                    if (k != null) foreach (string n in k.GetValueNames()) if (n.StartsWith("Disable", StringComparison.OrdinalIgnoreCase) && IsOne(k.GetValue(n))) r.Add(@"Real-Time Protection\" + n);
+            }
+            catch { }
+            return r;
+        }
+        static bool IsOne(object v) { try { return v != null && Convert.ToInt32(v) == 1; } catch { return false; } }
+
+        // Inicio del servicio WinDefend: 2 = automático (lo normal), 3 = manual, 4 = deshabilitado, -1 = no existe
+        public static int ServiceStart()
+        {
+            try { using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\WinDefend")) { object v = k == null ? null : k.GetValue("Start"); return v == null ? -1 : Convert.ToInt32(v); } }
+            catch { return -1; }
+        }
+        public static bool EngineRunning() { try { return Process.GetProcessesByName("MsMpEng").Length > 0; } catch { return false; } }
+        public static bool Installed() { return File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Windows Defender\MsMpEng.exe")) || ServiceStart() != -1; }
+
+        // ¿Algo impide que Defender funcione, aparte de un antivirus de otra marca (ese caso es normal)?
+        public static bool Blocked() { return BlockingPolicies().Count > 0 || (Installed() && !EngineRunning() && ThirdPartyAv().Count == 0); }
+
+        // Deshace lo que dejó a Defender apagado: quita las directivas, pone el servicio en automático y lo arranca
+        public static void Restore(Action<string> l)
+        {
+            var pols = BlockingPolicies();
+            if (pols.Count > 0)
+            {
+                try
+                {
+                    using (var k = Hive.OpenSubKey(P(Pol), true)) if (k != null) foreach (string n in PolMain) k.DeleteValue(n, false);
+                    using (var k = Hive.OpenSubKey(P(Rtp), true)) if (k != null) foreach (string n in k.GetValueNames()) if (n.StartsWith("Disable", StringComparison.OrdinalIgnoreCase)) k.DeleteValue(n, false);
+                    l("✔ Quitadas las directivas que bloqueaban a Defender: " + string.Join(", ", pols.ToArray()) + ".");
+                }
+                catch (Exception ex) { l("⚠ No se pudieron quitar las directivas (" + string.Join(", ", pols.ToArray()) + "): " + ex.Message); }
+            }
+            if (Test) return;
+            if (!Installed()) { l("⚠ Defender no está en este equipo (lo eliminaron por completo). Hay que repararlo con «DISM /Online /Cleanup-Image /RestoreHealth» o reinstalar Windows."); return; }
+            if (ServiceStart() != 2)
+            {
+                if (Sys.Run("sc.exe", "config WinDefend start= auto", null, 30000, false) == 0) l("✔ Servicio de Defender en inicio automático.");
+                else l("⚠ Windows no dejó cambiar el inicio del servicio (está protegido). Se intenta arrancarlo igual.");
+            }
+            if (!EngineRunning())
+            {
+                Sys.Run("sc.exe", "start WinDefend", null, 30000, false);
+                DateTime limite = DateTime.Now.AddSeconds(30);
+                while (!EngineRunning() && DateTime.Now < limite) System.Threading.Thread.Sleep(1000);
+                l(EngineRunning() ? "✔ Servicio de Defender arrancado." : "⚠ El servicio de Defender no arrancó. Reinicia el equipo: al volver, Windows lo enciende solo ahora que ya no hay directivas que lo impidan.");
+            }
+        }
+
+        // Pausa / reanuda la vigilancia hablando directo con Defender por WMI (MSFT_MpPreference.Set).
+        // No se usa PowerShell: Defender bloquea al arrancar («Acceso denegado») un powershell que intenta apagarlo.
+        const string MpNs = @"root\Microsoft\Windows\Defender";
+        static readonly string[] MpSwitches = { "DisableRealtimeMonitoring", "DisableBehaviorMonitoring", "DisableBlockAtFirstSeen", "DisableIOAVProtection", "DisableScriptScanning" };
+        public static bool SetMonitoring(bool disable, Action<string> l)
+        {
+            try
+            {
+                using (var mc = new System.Management.ManagementClass(MpNs, "MSFT_MpPreference", null))
+                using (var inp = mc.GetMethodParameters("Set"))
+                {
+                    foreach (string s in MpSwitches) inp[s] = disable;
+                    // protección en la nube (MAPS): 0 = apagada, 2 = avanzada (la de fábrica)
+                    // envío de muestras: 2 = no enviar nunca, 1 = enviar las seguras automáticamente (la de fábrica)
+                    // al pausar se guarda lo que tenía el equipo y al reanudar se devuelve eso (si no hay nada guardado, lo de fábrica)
+                    int maps, samples;
+                    if (disable)
+                    {
+                        ReadCloud(out maps, out samples);
+                        if (maps > 0) SaveCloud(maps, samples);   // si ya estaba apagada (pausa repetida) no se pisa lo guardado
+                        maps = 0; samples = 2;
+                    }
+                    else LoadCloud(out maps, out samples);
+                    inp["MAPSReporting"] = (byte)maps;
+                    inp["SubmitSamplesConsent"] = (byte)samples;
+                    using (var outp = mc.InvokeMethod("Set", inp, null))
+                    {
+                        uint rc = outp == null || outp["ReturnValue"] == null ? 0u : Convert.ToUInt32(outp["ReturnValue"]);
+                        if (rc != 0) { l("⚠ " + MpError(rc)); return false; }
+                    }
+                }
+                return true;
+            }
+            catch (System.Management.ManagementException ex)
+            {
+                l(ex.ErrorCode == System.Management.ManagementStatus.InvalidNamespace || ex.ErrorCode == System.Management.ManagementStatus.InvalidClass
+                    ? "⚠ Este Windows no tiene Defender disponible (lo quitaron o es una edición recortada)."
+                    : "⚠ " + MpError((uint)ex.ErrorCode) + " (" + ex.Message.Trim() + ")");
+                return false;
+            }
+            catch (UnauthorizedAccessException) { l("⚠ " + MpError(0x80070005)); return false; }
+            catch (System.Runtime.InteropServices.COMException ex) { l("⚠ " + MpError((uint)ex.ErrorCode)); return false; }
+            catch (Exception ex) { l("⚠ Defender rechazó el cambio: " + ex.Message); return false; }
+        }
+        static string MpError(uint rc)
+        {
+            switch (rc)
+            {
+                case 0x800106ba: return "El servicio de Defender no está en marcha (puede que Windows lo haya retirado por otro antivirus).";
+                case 0x80070005: return "Windows no dejó cambiarlo (acceso denegado): revisa la «Protección contra manipulaciones» o una directiva de la empresa.";
+                case 0x80070422: case 0x8007139f: return "El servicio de Defender está deshabilitado en este equipo.";
+                default: return "Defender rechazó el cambio (código 0x" + rc.ToString("X8") + ").";
+            }
+        }
+        // Protección en tiempo real por WMI: 1 activa, 0 apagada, -1 no responde. Tras un cambio el servicio
+        // tarda en contestar, así que se reintenta hasta waitSec segundos.
+        public static int RealTime(int waitSec)
+        {
+            DateTime limite = DateTime.Now.AddSeconds(waitSec);
+            do
+            {
+                try
+                {
+                    foreach (System.Management.ManagementObject m in new System.Management.ManagementObjectSearcher(MpNs, "SELECT RealTimeProtectionEnabled FROM MSFT_MpComputerStatus").Get())
+                        return Convert.ToBoolean(m["RealTimeProtectionEnabled"]) ? 1 : 0;
+                }
+                catch { }
+                if (DateTime.Now >= limite) break;
+                System.Threading.Thread.Sleep(2000);
+            } while (true);
+            return -1;
+        }
+
+        // Nombres legibles de cada interruptor de MpSwitches, en el mismo orden.
+        static readonly string[] MpSwitchNames = { "tiempo real", "comportamiento", "bloqueo a primera vista", "descargas y adjuntos", "scripts" };
+        // Tras pausar, comprueba cuáles volvió a encender Defender por su cuenta (lo marca como «DefenderTamperingRestore»).
+        // Devuelve la lista de los que NO quedaron apagados; vacía = la pausa quedó entera.
+        public static List<string> PauseReverted()
+        {
+            var r = new List<string>();
+            try
+            {
+                string cols = string.Join(", ", MpSwitches);
+                foreach (System.Management.ManagementObject m in new System.Management.ManagementObjectSearcher(MpNs, "SELECT " + cols + " FROM MSFT_MpPreference").Get())
+                {
+                    for (int i = 0; i < MpSwitches.Length; i++)
+                    {
+                        object v = m[MpSwitches[i]];
+                        if (v == null || !Convert.ToBoolean(v)) r.Add(MpSwitchNames[i]);
+                    }
+                    break;
+                }
+            }
+            catch { }
+            return r;
+        }
+
+        const string CloudKey = @"SOFTWARE\GigaTech\CajaGigaTech\Defender";
+        static void ReadCloud(out int maps, out int samples)
+        {
+            maps = -1; samples = -1;
+            try
+            {
+                foreach (System.Management.ManagementObject m in new System.Management.ManagementObjectSearcher(MpNs, "SELECT MAPSReporting, SubmitSamplesConsent FROM MSFT_MpPreference").Get())
+                { maps = Convert.ToInt32(m["MAPSReporting"]); samples = Convert.ToInt32(m["SubmitSamplesConsent"]); }
+            }
+            catch { }
+        }
+        static void SaveCloud(int maps, int samples)
+        {
+            try { using (var k = Registry.LocalMachine.CreateSubKey(CloudKey)) { k.SetValue("MAPSReporting", maps, RegistryValueKind.DWord); k.SetValue("SubmitSamplesConsent", samples, RegistryValueKind.DWord); } } catch { }
+        }
+        static void LoadCloud(out int maps, out int samples)
+        {
+            maps = 2; samples = 1;
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(CloudKey))
+                    if (k != null)
+                    {
+                        int m = Convert.ToInt32(k.GetValue("MAPSReporting", 2)), s = Convert.ToInt32(k.GetValue("SubmitSamplesConsent", 1));
+                        if (m >= 1 && m <= 2) maps = m;
+                        if (s >= 0 && s <= 3) samples = s;
+                    }
+            }
+            catch { }
+        }
+
+        // Avisos de Seguridad de Windows («la protección en tiempo real está desactivada»…). Al pausar se ocultan con las
+        // directivas oficiales; al reanudar se quitan, pero solo las que puso la Caja (si ya estaban por la empresa, se respetan).
+        const string NotifKey = @"SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications";
+        static readonly string[] NotifVals = { "DisableNotifications", "DisableEnhancedNotifications" };
+        public static void HideNotifications(bool hide, Action<string> l)
+        {
+            try
+            {
+                if (hide)
+                {
+                    using (var k = Registry.LocalMachine.CreateSubKey(NotifKey))
+                    using (var mine = Registry.LocalMachine.CreateSubKey(CloudKey))
+                        foreach (string n in NotifVals)
+                        {
+                            if (IsOne(k.GetValue(n))) continue;                       // ya estaba: no es nuestro, no se anota
+                            k.SetValue(n, 1, RegistryValueKind.DWord);
+                            mine.SetValue("Puso_" + n, 1, RegistryValueKind.DWord);
+                        }
+                    l("✔ Avisos de Seguridad de Windows ocultos mientras dure la pausa (puede tardar un momento en aplicarse).");
+                }
+                else
+                {
+                    bool any = false;
+                    using (var mine = Registry.LocalMachine.OpenSubKey(CloudKey, true))
+                    using (var k = Registry.LocalMachine.OpenSubKey(NotifKey, true))
+                        if (mine != null)
+                            foreach (string n in NotifVals)
+                            {
+                                if (!IsOne(mine.GetValue("Puso_" + n))) continue;
+                                if (k != null) k.DeleteValue(n, false);
+                                mine.DeleteValue("Puso_" + n, false); any = true;
+                            }
+                    if (any) l("✔ Avisos de Seguridad de Windows activados otra vez.");
+                    else if (NotifVals.Any(n => { using (var k = Registry.LocalMachine.OpenSubKey(NotifKey)) return k != null && IsOne(k.GetValue(n)); }))
+                        l("Nota: los avisos de Seguridad de Windows siguen ocultos por una directiva que no puso la Caja (de la empresa u otro programa); se deja como está.");
+                }
+            }
+            catch (Exception ex) { l("⚠ No se pudieron " + (hide ? "ocultar" : "volver a activar") + " los avisos de Seguridad de Windows: " + ex.Message); }
+        }
+
+        // Tareas programadas de Defender que lanzan exámenes solos. Durante la pausa se desactivan para que no
+        // reaparezca el consumo (si no, Defender reintenta un examen rápido cada pocos minutos). Al reanudar se reactivan.
+        static readonly string[] ScanTaskNames = { "Windows Defender Scheduled Scan", "Windows Defender Cache Maintenance", "Windows Defender Cleanup", "Windows Defender Verification" };
+        public static void PauseScanTasks(bool pause, Action<string> l)
+        {
+            if (Test) return;
+            int ok = 0;
+            foreach (string t in ScanTaskNames)
+            {
+                string tn = @"\Microsoft\Windows\Windows Defender\" + t;
+                if (Sys.Run("schtasks.exe", "/Change /TN \"" + tn + "\" /" + (pause ? "DISABLE" : "ENABLE"), null, 30000, false) == 0) ok++;
+            }
+            if (pause) l(ok > 0 ? "✔ Exámenes programados de Defender desactivados mientras dure la pausa (" + ok + " tarea(s))." : "Nota: no se pudieron desactivar los exámenes programados (Windows los protege); el consumo puede reaparecer.");
+            else l(ok > 0 ? "✔ Exámenes programados de Defender reactivados." : "Nota: no se pudieron reactivar los exámenes programados; revísalos en el Programador de tareas.");
+        }
+
+        // Protección en la nube (MAPSReporting): 1 encendida, 0 apagada, -1 no se sabe
+        public static int Cloud()
+        {
+            try
+            {
+                foreach (System.Management.ManagementObject m in new System.Management.ManagementObjectSearcher(MpNs, "SELECT MAPSReporting FROM MSFT_MpPreference").Get())
+                    return Convert.ToInt32(m["MAPSReporting"]) == 0 ? 0 : 1;
+            }
+            catch { }
+            return -1;
+        }
+
         public static bool DefenderActive()
         {
             var d = Csv.Records(Ps.Out("Get-MpComputerStatus -ErrorAction SilentlyContinue | Select-Object AntivirusEnabled | ConvertTo-Csv -NoTypeInformation"));
             return d.Count > 0 && d[0]["AntivirusEnabled"] == "True";
         }
 
-        // Baja el consumo sin dejar la PC sin protección: exclusiones de carpetas pesadas/seguras + análisis programado
-        // fuera de horario (en vez de "siempre que el equipo esté libre", que es cuando más molesta al usuario).
+        // Baja el consumo sin dejar la PC sin protección. Pensado para equipos flojos (4 GB): la protección en tiempo
+        // real se queda ACTIVA, pero se quita lo que de verdad ahoga una PC vieja:
+        //  - Exámenes de recuperación («catch-up»): en una PC que se apaga de noche, Defender lanza el examen perdido
+        //    en cuanto la encienden por la mañana. Es el que más la arrastra. Se desactiva.
+        //  - El examen programado se pasa a las 3 de la madrugada, a poca CPU (factor 10) y solo cuando la PC está en reposo.
+        //  - No mira dentro de comprimidos ni archivos de red en el examen programado (más rápido, apenas baja la protección).
+        //  - Exclusiones de las carpetas de confianza que indique el técnico.
         public static void LowImpact(string[] excludePaths, int scanHour, Action<string> l)
         {
             if (TamperOn()) l("Nota: la «Protección contra manipulaciones» está activa; eso es correcto, protege estos mismos ajustes.");
@@ -71,17 +333,23 @@ namespace CajaGigaTech
             l("Exclusiones agregadas: " + excludePaths.Count(x => !string.IsNullOrWhiteSpace(x)) + " rutas.");
             if (!Test)
             {
-                Ps.Log("Set-MpPreference -ScanScheduleDay 0 -ScanScheduleQuickScanTime (New-TimeSpan -Hours " + scanHour + ") -ScanAvgCPULoadFactor 20 -ErrorAction SilentlyContinue; " +
-                       "Set-MpPreference -DisableRemovableDriveScanning $false -ErrorAction SilentlyContinue; 'Análisis rápido diario programado a las " + scanHour.ToString("00") + ":00, usando poca CPU.'", l);
+                // La hora del examen cambió de tipo entre plataformas: las nuevas (26100+) piden DateTime, las viejas TimeSpan. Se prueban ambas.
+                Ps.Log("try { Set-MpPreference -ScanScheduleQuickScanTime (Get-Date -Hour " + scanHour + " -Minute 0 -Second 0) -ErrorAction Stop } catch { Set-MpPreference -ScanScheduleQuickScanTime (New-TimeSpan -Hours " + scanHour + ") -ErrorAction SilentlyContinue }; " +
+                       "Set-MpPreference -ScanScheduleDay 0 -ScanAvgCPULoadFactor 10 -ScanOnlyIfIdleEnabled $true -ErrorAction SilentlyContinue; " +
+                       "Set-MpPreference -DisableCatchupQuickScan $true -DisableCatchupFullScan $true -ErrorAction SilentlyContinue; " +
+                       "Set-MpPreference -DisableArchiveScanning $true -DisableScanningNetworkFiles $true -DisableRemovableDriveScanning $false -ErrorAction SilentlyContinue; " +
+                       "'Ajustes de bajo consumo aplicados: examen a las " + scanHour.ToString("00") + ":00 con poca CPU, sin exámenes de recuperación al encender.'", l);
             }
-            l("Protección en tiempo real se deja ACTIVA (apagarla sin otro antivirus deja la PC expuesta).");
+            l("Protección en tiempo real se deja ACTIVA (apagarla sin otro antivirus deja la PC expuesta). El USB se sigue analizando.");
         }
 
         public static void ClearLowImpact(Action<string> l)
         {
             try { using (var k = Hive.OpenSubKey(P(Pol), true)) if (k != null) k.DeleteSubKeyTree("Exclusions", false); } catch (Exception ex) { l("No se pudieron quitar las exclusiones: " + ex.Message); }
             l("Exclusiones de Defender quitadas.");
-            if (!Test) Ps.Log("Set-MpPreference -ScanScheduleQuickScanTime $null -ScanAvgCPULoadFactor 50 -ErrorAction SilentlyContinue; 'Horario de análisis restaurado al predeterminado.'", l);
+            if (!Test) Ps.Log("Set-MpPreference -ScanScheduleQuickScanTime $null -ScanAvgCPULoadFactor 50 -ScanOnlyIfIdleEnabled $true -ErrorAction SilentlyContinue; " +
+                              "Set-MpPreference -DisableCatchupQuickScan $false -DisableCatchupFullScan $false -DisableArchiveScanning $false -DisableScanningNetworkFiles $false -ErrorAction SilentlyContinue; " +
+                              "'Ajustes de Defender restaurados a los de fábrica.'", l);
         }
 
         public static List<string> Exclusions()
@@ -128,7 +396,7 @@ namespace CajaGigaTech
                 if (carpetas == null) return;
                 var paths = carpetas.Split(new[] { '\n', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                 DefenderPolicy.LowImpact(paths, 3, l);
-            }, "Esto NO apaga Defender (sin otro antivirus, apagarlo del todo deja la PC expuesta y Windows lo reactiva solo consumiendo recursos mientras tanto). En su lugar: excluye las carpetas que indiques y programa el análisis completo a las 3 de la madrugada con poca CPU. ¿Continuar?", false, 300);
+            }, "Para equipos flojos (4 GB). Esto NO apaga Defender (sin otro antivirus, apagarlo del todo deja la PC expuesta y Windows lo reactiva solo consumiendo recursos). En su lugar deja la protección en tiempo real activa pero: programa el examen a las 3 de la madrugada con poca CPU y solo en reposo, QUITA los exámenes de recuperación que se lanzan al encender la PC (lo que más la ahoga), y excluye las carpetas de confianza que indiques. ¿Continuar?", false, 300);
             AddAction("Quitar exclusiones y horario", delegate (Action<string> l) { DefenderPolicy.ClearLowImpact(l); }, null, false, 200);
             var bPause = AddAction("Pausar Defender por completo", delegate (Action<string> l)
             {
@@ -150,13 +418,43 @@ namespace CajaGigaTech
                     l("✔ Protección contra manipulaciones desactivada. Continuando con la pausa de Defender…");
                     System.Threading.Thread.Sleep(1500);   // Windows tarda un instante en soltar los ajustes
                 }
-                Ps.Log("Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableBlockAtFirstSeen $true -DisableIOAVProtection $true -DisableScriptScanning $true -ErrorAction SilentlyContinue; Start-Sleep 2; " +
-                       "if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'NO se pudo pausar: Windows lo impide. Apaga primero la Proteccion contra alteraciones en Seguridad de Windows > Proteccion antivirus > Configuracion, y vuelve a intentar.' } else { 'Defender en pausa: proteccion en tiempo real APAGADA. Windows puede reactivarla solo tras reiniciar; usa Reanudar para volver a encenderla.' }", l);
-            }, "Esto APAGA la protección en tiempo real de Defender (y la vigilancia de comportamiento, scripts y descargas). El equipo queda sin protección hasta que pulses «Reanudar Defender». ¿Continuar?", false, 300);
+                if (!DefenderPolicy.SetMonitoring(true, l)) return;
+                System.Threading.Thread.Sleep(1500);
+                int r = DefenderPolicy.RealTime(20);
+                l(r == -1 ? "No se pudo leer el estado de Defender (el servicio no responde): revisa Seguridad de Windows."
+                  : r == 1 ? "⚠ NO se pudo pausar: Windows lo impide. Apaga primero la «Protección contra manipulaciones» en Seguridad de Windows → Protección antivirus → Administrar la configuración, y vuelve a intentar."
+                  : "✔ Defender en pausa: protección en tiempo real APAGADA. Windows puede reactivarla solo tras reiniciar; usa «Reanudar Defender» para volver a encenderla.");
+                int c = DefenderPolicy.Cloud();
+                if (c != -1) l(c == 0 ? "✔ Protección basada en la nube y envío de muestras: APAGADOS." : "⚠ La protección basada en la nube sigue ACTIVA (Windows o una directiva no dejó apagarla).");
+                if (r == 0)
+                {
+                    DefenderPolicy.HideNotifications(true, l);   // solo si de verdad quedó en pausa
+                    DefenderPolicy.PauseScanTasks(true, l);      // que no reaparezca el consumo con exámenes programados
+                    // Defender puede revertir parte de la pausa por su cuenta; se comprueba tras un momento
+                    System.Threading.Thread.Sleep(2500);
+                    var revert = DefenderPolicy.PauseReverted();
+                    if (revert.Count > 0) l("⚠ Defender volvió a encender por su cuenta: " + string.Join(", ", revert.ToArray()) + ". Es su «protección contra manipulaciones» reponiendo ajustes; esas partes pueden seguir consumiendo CPU. Para una pausa completa, apaga la «Protección contra manipulaciones» en Seguridad de Windows y vuelve a pulsar «Pausar».");
+                }
+            }, "Esto APAGA la protección en tiempo real de Defender, la protección basada en la nube y el envío de muestras (y la vigilancia de comportamiento, scripts y descargas), y oculta los avisos de Seguridad de Windows. El equipo queda sin protección (y sin avisarlo) hasta que pulses «Reanudar Defender». ¿Continuar?", false, 300);
             var bResume = AddAction("Reanudar Defender", delegate (Action<string> l)
             {
-                Ps.Log("Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableBlockAtFirstSeen $false -DisableIOAVProtection $false -DisableScriptScanning $false -ErrorAction SilentlyContinue; Start-Sleep 2; " +
-                       "if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { 'Defender reanudado: proteccion en tiempo real ACTIVA.' } else { 'No se pudo confirmar: revisa Seguridad de Windows.' }", l);
+                DefenderPolicy.HideNotifications(false, l);   // los avisos vuelven siempre, aunque lo demás falle
+                DefenderPolicy.PauseScanTasks(false, l);      // vuelven los exámenes programados que se desactivaron al pausar
+                // si lo dejaron apagado a fondo (directivas o servicio detenido), Set-MpPreference no basta: primero se restaura
+                if (DefenderPolicy.Blocked())
+                {
+                    l("Defender está desactivado a fondo en este equipo (no solo en pausa). Restaurándolo…");
+                    DefenderPolicy.Restore(l);
+                    if (!DefenderPolicy.EngineRunning()) return;
+                }
+                if (!DefenderPolicy.SetMonitoring(false, l)) return;
+                System.Threading.Thread.Sleep(1500);
+                int r = DefenderPolicy.RealTime(20);
+                int c = DefenderPolicy.Cloud();
+                if (c != -1) l(c == 1 ? "✔ Protección basada en la nube y envío de muestras: ACTIVOS." : "⚠ La protección basada en la nube sigue APAGADA (puede haber una directiva que la desactiva).");
+                l(r == 1 ? "✔ Defender reanudado: protección en tiempo real ACTIVA."
+                  : r == -1 ? "El servicio de Defender no responde todavía. Espera un minuto y abre Seguridad de Windows; si sigue apagado, reinicia el equipo."
+                  : "⚠ La protección en tiempo real sigue APAGADA: revisa Seguridad de Windows (puede haber otro antivirus o una directiva que la desactiva).");
             }, null, true, 200);
             AddAction("Abrir Seguridad de Windows", delegate (Action<string> l) { try { Process.Start("windowsdefender:"); } catch (Exception ex) { l(ex.Message); } }, null, false, 210);
             AddGroup("Control de cuentas (UAC)");
@@ -234,8 +532,21 @@ namespace CajaGigaTech
             string e; string def = Ps.Out("Get-MpComputerStatus | Select-Object AntivirusEnabled,RealTimeProtectionEnabled,IsTamperProtected,AntivirusSignatureLastUpdated | ConvertTo-Csv -NoTypeInformation", 60000, out e);
             var d = Csv.Records(def);
             rt = -1;
-            if (d.Count == 0) r.Add(new Item("Microsoft Defender", "Estado", "no disponible (apagado por Windows porque hay otro antivirus, o el servicio no responde)"));
-            else
+            var pols = DefenderPolicy.BlockingPolicies();
+            if (d.Count == 0)
+            {
+                string why;
+                if (!DefenderPolicy.Installed()) why = "⚠ no está instalado (lo eliminaron de Windows)";
+                else if (pols.Count > 0) why = "⚠ desactivado por directivas: el equipo está sin antivirus. Usa «Reanudar Defender» para restaurarlo";
+                else if (!DefenderPolicy.EngineRunning() && DefenderPolicy.ThirdPartyAv().Count == 0) why = "⚠ servicio detenido y sin otro antivirus. Usa «Reanudar Defender» para arrancarlo";
+                else if (!DefenderPolicy.EngineRunning()) why = "apagado por Windows porque hay otro antivirus (normal)";
+                else why = "no disponible (el servicio no responde)";
+                r.Add(new Item("Microsoft Defender", "Estado", why));
+                int st = DefenderPolicy.ServiceStart();
+                if (st == 3 || st == 4) r.Add(new Item("Microsoft Defender", "Inicio del servicio", st == 4 ? "⚠ deshabilitado (lo normal es automático)" : "⚠ manual (lo normal es automático)"));
+            }
+            if (pols.Count > 0) r.Add(new Item("Microsoft Defender", "Directivas que lo bloquean", "⚠ " + string.Join(", ", pols.ToArray())));
+            if (d.Count > 0)
             {
                 var x = d[0]; Func<string, bool> t = delegate (string n) { string v; return x.TryGetValue(n, out v) && v == "True"; };
                 rt = t("RealTimeProtectionEnabled") ? 1 : 0;
@@ -281,7 +592,7 @@ namespace CajaGigaTech
         public HostsForm() : base("Editor del archivo hosts", "Bloquea o redirige nombres de sitios en este equipo. Cada entrada se puede encender o apagar con su casilla", 1100, 680)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "leyendo el archivo hosts", "", Brand.Green);
-            list = new CardList(Sc) { MinCardWidth = 360 };
+            list = new CardList(Sc) { MinCardWidth = 300 };     // entradas cortas: 3 por fila
             box = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false, AcceptsReturn = true, AcceptsTab = true, Font = new Font("Consolas", 9.5f), BorderStyle = BorderStyle.None, BackColor = Color.White };
             rawHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(14), Sc(4), Sc(14), Sc(6)), Visible = false, BackColor = Brand.Bg };
             var rawFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; rawFrame.Controls.Add(box); rawHost.Controls.Add(rawFrame);

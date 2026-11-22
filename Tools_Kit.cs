@@ -29,6 +29,17 @@ namespace CajaGigaTech
         public string NestedType, NestedFile;      // instalador dentro de un .zip
     }
 
+    // .NET Framework 4.8 (Release 528040 o más; 4.8.1 también cuenta). El lanzador de Windows 7 busca su instalador en KitCache\<Id>
+    static class NetFx48
+    {
+        public const string Id = "Microsoft.DotNet.Framework.4.8";
+        public static bool Installed()
+        {
+            try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full")) return k != null && Convert.ToInt32(k.GetValue("Release", 0)) >= 528040; }
+            catch { return false; }
+        }
+    }
+
     static class Kit
     {
         public static readonly KitApp[] Apps = {
@@ -80,6 +91,12 @@ namespace CajaGigaTech
                     try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5")) return k != null && Convert.ToInt32(k.GetValue("Install", 0)) == 1; }
                     catch { return false; }
                 }
+            },
+            // .NET Framework 4.8: el último que funciona en Windows 7 SP1. En la caché lo usa «Abrir Caja (Windows 7).exe» para que la Caja pueda arrancar allí
+            new KitApp(".NET Framework 4.8", NetFx48.Id, true, null, "Lo necesita la Caja (y muchos programas) en Windows 7. En Windows 10/11 ya viene")
+            {
+                Url = "https://download.microsoft.com/download/f/3/a/f3a6af84-da23-40a5-8d1c-49cc10c8e76f/NDP48-x86-x64-AllOS-ENU.exe", UrlVersion = "4.8", UrlType = "netfx",
+                LogoId = "Microsoft.DotNet.DesktopRuntime.8", Check = NetFx48.Installed
             },
             // nuestros (al final: si en el mismo lote va .NET 8, ya está instalado cuando llega aquí)
             new KitApp("Calculadora científica · GigaTech", "GigaTech.Calculadora", false, null, "Nuestra calculadora: gráficas, ecuaciones, matrices y estadística. Va incluida en la Caja")
@@ -262,6 +279,7 @@ namespace CajaGigaTech
                         return r;
                     }
                 case "burn": return Sys.Run(c.File, custom + (c.Silent ?? "/quiet /norestart"), log, 1800000, false);
+                case "netfx": return Sys.Run(c.File, "/q /norestart", log, 3600000, false);   // instalador sin conexión de .NET Framework 4.x
                 default:
                     if (string.IsNullOrEmpty(c.Silent)) { if (log != null) log("   No se sabe instalarlo en silencio (tipo «" + t + "»)."); return -3; }
                     return Sys.Run(c.File, c.Silent + (string.IsNullOrEmpty(c.Custom) ? "" : " " + c.Custom), log, 1800000, false);

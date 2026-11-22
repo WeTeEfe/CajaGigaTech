@@ -2,6 +2,98 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.22.9
+- **Pausar Defender: ahora la pausa es completa y de verdad baja el consumo.** Antes, al pausar solo se apagaba la protección en tiempo real; Defender seguía lanzando sus exámenes programados y podía quedarse consumiendo CPU (hasta 2 núcleos fijos) aunque dijera «en pausa».
+  - Al pausar se **desactivan también los exámenes programados** de Defender (y se vuelven a activar al reanudar), que eran los que mantenían el consumo.
+  - Tras pausar, la Caja **comprueba que Defender no revirtió la pausa por su cuenta**. Si su «protección contra manipulaciones» repuso algún ajuste, lo avisa en vez de decir «✔ en pausa», y recuerda apagar esa protección para una pausa completa.
+- **«Bajar consumo» mejorado para equipos flojos (4 GB).** Antes solo bajaba la CPU del examen; ahora quita lo que de verdad arrastra una PC vieja, sin quitar la protección en tiempo real:
+  - **Quita los exámenes de recuperación** («catch-up»): el que Defender lanzaba en cuanto encendías una PC que estuvo apagada de noche, que era el que la dejaba inservible un buen rato.
+  - El examen programado pasa a **poca CPU (factor 10) y solo cuando la PC está en reposo**, para que no estorbe mientras se usa.
+  - No mira dentro de comprimidos ni archivos de red en el examen programado (más rápido, apenas baja la protección). El USB se sigue analizando.
+  - Arreglada la hora del examen, que fallaba en los Windows nuevos (plataforma de Defender 26100+): ahora funciona en PCs nuevas y viejas.
+
+## 1.22.8
+- **La Caja en Windows 7.** La Caja necesita .NET Framework 4.8, que Windows 7 no trae: sin él, Windows muestra un error de .NET y no la deja abrir.
+  - Nuevo **«Abrir Caja (Windows 7).exe»**, que va junto a la Caja. Está hecho con .NET 3.5, que sí viene en Windows 7, así que siempre arranca. Si el equipo ya tiene .NET 4.8, abre la Caja directo. Si no, lo instala desde KitCache sin internet, con el certificado raíz de Microsoft que les falta a los Windows 7 sin actualizar, y luego abre la Caja. Avisa si falta el Service Pack 1 o si el Windows es demasiado antiguo.
+  - «Actualizar caché del Kit» ahora también descarga **.NET Framework 4.8** (instalador sin conexión, unos 115 MB). Además aparece en el Kit post-formateo.
+
+## 1.22.7
+- Recuperar USB, a partir del análisis del troyano de USB visto en noviembre de 2026. Es un virus de AutoIt que controla el PC a distancia: descarga y ejecuta programas y comandos de PowerShell que le manda su dueño.
+  - **Revisa también el PC:** detecta la copia del virus que se queda en AppData, en ejecución o arrancando con Windows. Revisa la clave Run, los accesos `.lnk` de la carpeta Inicio y ahora también los **`.url`** (el virus usa `winlogoo.url`, que antes no se revisaba). Al limpiar el arranque, el programa del virus también va a cuarentena.
+  - Reconoce las copias del virus por la marca que les pone: versión 0.0.0.0 y una empresa con nombre al azar. También reconoce los programas compilados con AutoIt que arrancan desde AppData, Temp o ProgramData.
+  - Nueva opción **«Bloquear los servidores de virus conocidos»**: añade al archivo hosts el servidor de control de este troyano (`winmicrosoft.sytes.net`), con copia de seguridad del hosts. Así, si un PC ya está infectado, el virus no recibe órdenes.
+
+## 1.22.6
+- Recuperar USB: **detecta el virus que se disfraza de carpetas**, no solo el de accesos directos. Este virus mete todo en una carpeta oculta con nombre al azar (p. ej. «RpjLsDtaW») y deja en la raíz un `.exe` con el nombre e icono de cada carpeta o programa. Antes no se veía nada: buscaba la carpeta solo si tenía el nombre en blanco, y los `.exe` solo si se llamaban como una carpeta visible.
+  - Marca como virus los `.exe` de la raíz que se llaman como algo escondido dentro de esa carpeta, y los grupos de 3 o más programas del mismo tamaño creados a la vez (cada copia tiene un hash distinto, pero miden igual).
+  - Encuentra el cuerpo del virus dentro de la carpeta escondida: un programa con nombre al azar, como `lzAXrNifF.exe`, que no tiene disfraz en la raíz.
+  - «Sacar los archivos de la carpeta escondida» ahora también funciona con esa carpeta de nombre al azar.
+
+## 1.22.5
+- Defender: **detecta cuando lo dejaron desactivado a fondo**, no solo en pausa. Pasa cuando optimizadores, «debloaters» o activadores ponen directivas como `DisableAntiSpyware` o `DisableAntivirus`, o dejan el servicio detenido o en manual. El panel lo explica («⚠ desactivado por directivas: el equipo está sin antivirus») y muestra qué directivas lo bloquean y cómo arranca el servicio.
+- **«Reanudar Defender» ahora lo restaura** en ese caso: quita esas directivas, pone el servicio en automático, lo arranca y después reanuda la protección en tiempo real. Si Windows no deja arrancarlo, pide reiniciar. Si Defender está apagado solo porque hay un antivirus de otra marca, no lo fuerza: eso es lo normal.
+
+## 1.22.4
+- Defender: **«Reanudar» y «Pausar» ya no muestran un bloque de XML** (`#< CLIXML…`) cuando el servicio de Defender tarda en responder (error 0x800106ba). Ahora esperan hasta unos 20 segundos a que responda y dan un mensaje claro. Los errores de PowerShell de todas las herramientas se muestran como texto legible, sin XML.
+
+## 1.22.3
+- **Ventanas mejor aprovechadas en Full HD:**
+  - Al abrirse, las ventanas crecen en alto lo que haga falta para mostrar todo sin barra de desplazamiento, sin pasarse de la pantalla y una sola vez. Antes muchas quedaban anchas y bajas, como Microsoft Store, que cortaba «Bloqueos».
+  - **Programas predeterminados** reparte las categorías **en dos columnas** (Imágenes junto a Video, Música junto a Comprimidos…). Ya no queda media ventana vacía y se ve todo de una vez.
+  - Herramientas de Windows y Quitar bloatware: **4 tarjetas por fila**. Editor de hosts: 3. Desinstalador de Office: ventana más estrecha, sin hueco a la derecha.
+- Info de Hardware: **N° de serie de la placa, BIOS y N° de serie del equipo se copian con un clic**. Llevan un icono de copiar a la derecha, y abajo se ve lo que se copió. De la BIOS se copia solo la versión, sin la fecha, lista para buscarla en internet. Las demás filas ya no se copian al hacer clic sin querer; «Copiar todo» sigue copiando el informe completo.
+- Control de Windows Update:
+  - Nuevo modo **«Solo drivers»**: Windows deja de descargar e instalar actualizaciones por su cuenta y se queda en su versión actual, pero **los drivers sí llegan**, solos al conectar un dispositivo nuevo. No usa la pausa ni excluye los drivers, porque las dos cosas los frenaban. Sin icono ni avisos junto a la hora.
+  - Nuevo botón **«Instalar drivers pendientes»**: le pide a Windows Update solo los drivers que faltan, los instala y avisa si hay que reiniciar. No instala parches de Windows. Funciona en cualquier modo menos en «Bloqueo total».
+  - **«Bloqueo total» ahora también bloquea los drivers** aunque Windows Update se vuelva a encender: los excluye y no los busca en internet al conectar un dispositivo. «Reactivar todo» lo deshace.
+  - **Arreglo importante:** la pausa de «Postergar 1/5/10 años» se guardaba en una clave del registro que Windows no lee, así que la pausa no tenía efecto (solo funcionaban el aplazamiento y la versión fijada). Ahora se guarda donde corresponde y se borra la clave equivocada. **En los equipos postergados con versiones anteriores, vuelve a aplicar la postergación.**
+  - Al postergar y al bloquear **desaparecen el icono de Windows Update junto a la hora y el aviso de «faltan actualizaciones importantes»**. «Quitar la postergación» y «Reactivar todo» los vuelven a mostrar.
+  - «Bloqueo total» también desactiva **Windows Update Medic** (`WaaSMedicSvc`), que volvía a encender los servicios por su cuenta, y cambia el inicio de los servicios en el registro además de con `sc.exe`. «Reactivar todo» los deja como vienen en Windows.
+- **«Bloqueo total» y «Reactivar todo» muestran una línea clara por servicio** («✔ Windows Update (wuauserv): desactivado y detenido») en vez de la salida cruda de `sc.exe`. Ya no sale «ERROR 1062» cuando el servicio ya estaba detenido, y se espera a que UsoSvc termine de detenerse (suele quedarse unos segundos en «Stop Pending»).
+
+## 1.22.2
+- Desinstalar programas: casilla **«Crear punto de restauración antes»**. Viene **desmarcada**, porque el punto tarda y casi nunca se usa, y recuerda lo que elijas. Sin ella se empieza a desinstalar directamente; la copia del registro de los restos borrados se sigue haciendo siempre.
+
+## 1.22.1
+- **Ventana de restos, rediseñada** con el mismo estilo que «Desinstalar programas»:
+  - Franja de resumen: cuántos restos hay marcados, cuántos son seguros, cuántos para revisar y cuánto disco ocupan. Avisa si marcaste alguno «Revisar».
+  - Barra lateral para filtrar: Todos / Seguros / Para revisar, por tipo (archivos, registro, servicios, tareas) y, si se limpiaron varios programas, por programa.
+  - Tarjetas **agrupadas por tema**: carpetas y archivos, accesos directos, registro del programa, tipos de archivo y clic derecho, objetos COM, Windows Installer, arranque, firewall, servicios, tareas, cachés de Windows, «anotado por el rastreo» y «creado a la misma hora». Cada grupo dice cuántos restos tiene y cuánto ocupa.
+  - Al pasar el ratón por una tarjeta se ve por qué se propone. Con clic derecho se abre su ubicación (Explorador o Editor del Registro, directamente en la clave) o se copia la ruta.
+  - El botón de borrar es rojo y dice cuántos va a eliminar.
+- Las tarjetas comparten las fuentes: las listas con cientos de elementos ya no gastan miles de recursos gráficos de Windows.
+
+## 1.22.0
+- **Desinstalar programas, rediseñado.** Barra lateral con **vistas** (Todos, Nuevos en 30 días, Grandes de más de 500 MB, Con rastro, Rotos o huérfanos, Sistema y actualizaciones) y **categorías** que se detectan solas por nombre y editor: Navegadores, Comunicación, Oficina y PDF, Multimedia, Diseño, Desarrollo, Juegos, Acceso remoto, Utilidades, Seguridad, Impresoras, Drivers, Runtimes, Herramientas GigaTech y Otros. Cada una lleva su contador.
+- Los programas salen como **tarjetas con su icono real**, editor, versión, fecha y tamaño, y una etiqueta: **Roto** (su desinstalador o carpeta ya no existen), **Rastro** o **Nuevo**. En «Todos» salen agrupados por categoría con el total de cada grupo.
+- Se marcan con un clic (ya no hace falta Ctrl o Mayús). Lo marcado se conserva al cambiar de vista. La franja de arriba muestra cuántos van y cuánto ocupan, y el botón dice «Desinstalar (3)».
+- Buscar por nombre o editor, ordenar por nombre, tamaño, fecha o editor, y botón «Desmarcar».
+- Clic derecho en un programa: desinstalar solo ese, abrir su carpeta o buscarlo en internet.
+
+## 1.21.1
+- **Instalar con rastreo, 4 veces más rápido:** la foto del registro (512 000 claves) baja de 12 s a menos de 3 s. Lee el registro con la API directa de Windows y en paralelo con todos los núcleos.
+- **Desinstalar varios programas a la vez, unas 4 veces más rápido:** primero se ejecutan todos los desinstaladores y después se lee una sola vez el registro de tipos de archivo y COM para buscar los restos de todos (10 programas: de unos 21 s a unos 5 s). Además, los destinos de los accesos directos y las tareas programadas se recuerdan mientras no cambien. Los restos encontrados son exactamente los mismos.
+
+## 1.21.0
+- Nueva herramienta **«Instalar con rastreo»** (Programas, y botón en «Desinstalar programas»). Antes de instalar toma una foto del registro y marca el diario NTFS de cada disco; al terminar compara las dos fotos y anota **exactamente** lo que creó el instalador: carpetas, archivos, claves, valores (arranque, firewall, «Abrir con»…), servicios y tareas programadas. Se guarda en `C:\ProgramData\GigaTech\Rastros`.
+- Al desinstalar un programa que tiene rastro (columna **«Rastro» ✔**), todo lo anotado sale como resto «Seguro». Lo que cae dentro de Windows (DLL en System32, drivers) sale como «Revisar», porque puede ser compartido.
+- Programas **sin rastro** (los que la Caja ve por primera vez, también en modo portable): ahora también se busca lo que se creó **a la misma hora** que la carpeta del programa (carpetas, accesos, claves, servicios, tareas y el diario NTFS si todavía llega). Encuentra restos con otro nombre, como la clave con GUID de las apps Electron. Sale como «Revisar», y se descarta lo que es de otros programas instalados. Si en esos minutos se instalaron varios programas a la vez (PC recién formateado), solo se propone lo que también coincide por nombre.
+
+## 1.20.0
+- **Una sola Caja abierta.** Si ya está abierta y la vuelves a abrir, sale al frente la que ya estaba en vez de abrir otra. Las herramientas sueltas del clic derecho siguen funcionando aparte.
+- Desinstalar programas, **búsqueda de restos mucho más completa**: además de buscar por el nombre, ahora busca todo lo que en Windows apunta a la carpeta del programa:
+  - objetos COM y bibliotecas de tipos;
+  - entradas y extensiones del clic derecho, como las de WinRAR o Git;
+  - tipos de archivo y protocolos propios (`VLC.mp4`, `tg://`, `teamviewer8`); si el programa solo le cambió las acciones a un tipo de Windows (por ejemplo `DVD`), se quita solo su acción y no la clave;
+  - «Abrir con», reglas del firewall, la caché de nombres de Explorer, el historial de compatibilidad y el estado de arranque del Administrador de tareas;
+  - registro de Windows Installer huérfano y tareas programadas, que se respaldan en XML antes de borrarlas;
+  - accesos en todo el menú Inicio, en la barra de tareas anclada y en la carpeta del menú que queda vacía.
+- Revisa también el registro de los **otros usuarios con sesión abierta**, no solo el del usuario actual.
+- Mejor detección de la carpeta del programa: usa la ruta de Windows Installer, la que guardan Inno Setup y otros instaladores, y sube un nivel si el desinstalador está en `uninst\` o `remove\`.
+- Desinstaladores **NSIS** (OBS, VLC, TeamViewer…): se ejecutan con `_?=` para que la Caja espere de verdad a que terminen. Con Inno y NSIS, además, se espera a las copias que lanzan en %TEMP% antes de buscar restos.
+- Antes de desinstalar se crea un **punto de restauración**, si Restaurar sistema está activo.
+- Los archivos en uso se reintentan un momento antes de dejarlos para borrar al reiniciar.
+
 ## 1.19.0
 - Buscador de archivos: **«Contraer» en lista o en árbol**. En lista, como antes: todas las carpetas una debajo de otra con su ruta completa. En árbol, por niveles: primero los discos o las carpetas de arriba, cada una con el total de lo que hay dentro; clic para ir abriendo solo la que interesa. Las carpetas que solo llevan a otra se juntan en una fila (`C:\Users\Win10\Pictures`) y, si arriba hay una sola rama, se abre sola. Viene en árbol por defecto.
 - Nuevo orden **«Agrupar por carpeta · más archivos primero»**: las carpetas con más resultados salen arriba (en el árbol, dentro de cada nivel).

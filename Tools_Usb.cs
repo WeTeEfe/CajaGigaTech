@@ -7,6 +7,7 @@ using System.Linq;
 using System.Management;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -19,7 +20,7 @@ namespace CajaGigaTech
     static class UsbFix
     {
         public class Threat { public string Path, Reason; }
-        public class StartItem { public string Display, Command, RegHive, RegKey, RegValue, FilePath; }
+        public class StartItem { public string Display, Command, RegHive, RegKey, RegValue, FilePath, TargetExe; }
         public class ProcItem { public int Pid; public string Name, Line; }
         public class Scan
         {
@@ -60,7 +61,7 @@ namespace CajaGigaTech
         static string X(string p) { return p.StartsWith(@"\\?\") ? p : @"\\?\" + p; }
         public static string D(string p) { return p.StartsWith(@"\\?\") ? p.Substring(4) : p; }
 
-        static bool Blank(string name)
+        public static bool Blank(string name)
         {
             // nombre sin letras ni números (espacios raros, U+00A0, U+3164, «_»…): la carpeta donde el virus esconde todo
             return name.Length > 0 && !name.Any(char.IsLetterOrDigit);
@@ -104,14 +105,185 @@ namespace CajaGigaTech
                     if (ext == ".lnk") { string why = BadShortcut(D(e), root); if (why != null) s.Threats.Add(new Threat { Path = e, Reason = why }); }
                     else if (dir == xr && ScriptExt.Contains(ext)) s.Threats.Add(new Threat { Path = e, Reason = "script en la raíz de la USB (" + ext + ")" });
                     else if (ext == ".exe" && dir == xr && HS(at)) s.Threats.Add(new Threat { Path = e, Reason = "programa escondido en la raíz" });
-                    else if (ext == ".exe" && folderNames.Contains(Path.GetFileNameWithoutExtension(e))) s.Threats.Add(new Threat { Path = e, Reason = "programa con el mismo nombre que una carpeta (se disfraza de carpeta)" });
                     else if (ScriptExt.Contains(ext) && HS(at)) s.Threats.Add(new Threat { Path = e, Reason = "script escondido (" + ext + ")" });
                 }
             }
+            RootDecoys(s, xr, folderNames);
             if (status != null) status("Revisando procesos y arranque de Windows…");
             s.Procs = Processes(root);
             s.Startup = StartupItems(root);
             return s;
+        }
+
+        // Gusano que se disfraza de carpetas: mete todo en una carpeta oculta+sistema (nombre en blanco o al azar, p. ej.
+        // «RpjLsDtaW») y deja en la raíz un .exe por cada carpeta o programa, con su nombre e icono. Cada copia cambia
+        // unos bytes (hash distinto) pero todas miden igual. Su cuerpo queda dentro de la carpeta con otro nombre al azar.
+        static void RootDecoys(Scan s, string xr, HashSet<string> folderNames)
+        {
+            var known = new HashSet<string>(s.Threats.Select(t => t.Path), StringComparer.OrdinalIgnoreCase);
+            Action<string, string> add = delegate (string p, string why) { if (known.Add(p)) s.Threats.Add(new Threat { Path = p, Reason = why }); };
+            string[] files, dirs;
+            try { files = Directory.GetFiles(xr); dirs = Directory.GetDirectories(xr); } catch { return; }
+            var exes = files.Where(f => Path.GetExtension(f).ToLower() == ".exe").ToList();
+
+            // nombres de lo que hay dentro de cada carpeta oculta+sistema de la raíz
+            var inside = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var d in dirs)
+            {
+                string n = Path.GetFileName(d);
+                if (Skip.Any(x => string.Equals(x, n, StringComparison.OrdinalIgnoreCase)) || string.Equals(n, "autorun.inf", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!HS(SafeAttr(d)) && !Blank(n)) continue;
+                var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                try { foreach (var c in Directory.GetFileSystemEntries(d)) { string cn = Path.GetFileName(c); set.Add(cn); set.Add(Path.GetFileNameWithoutExtension(cn)); } } catch { }
+                inside[d] = set;
+            }
+
+            var decoys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in exes)
+            {
+                string fn = Path.GetFileName(e), bn = Path.GetFileNameWithoutExtension(e);
+                // la carpeta escondida donde está el original se marca para rescatarla, sea cual sea la señal que delató la copia
+                var hit = inside.FirstOrDefault(kv => kv.Value.Contains(fn) || kv.Value.Contains(bn));
+                if (hit.Key != null && !s.BlankFolders.Contains(hit.Key, StringComparer.OrdinalIgnoreCase)) s.BlankFolders.Add(hit.Key);
+                string stamp = VirusStamp(e);
+                if (stamp != null) { decoys.Add(e); add(e, "copia del virus: lleva su marca en las propiedades (empresa «" + stamp + "», versión 0.0.0.0)"); }
+                else if (folderNames.Contains(bn)) { decoys.Add(e); add(e, "programa con el mismo nombre que una carpeta (se disfraza de carpeta)"); }
+                else if (hit.Key != null) { decoys.Add(e); add(e, "copia del virus con el nombre de «" + bn + "», que está escondido en «" + Path.GetFileName(hit.Key) + "»"); }
+            }
+
+            // varias copias del mismo tamaño creadas casi a la vez (el gusano se copia a sí mismo)
+            foreach (var g in exes.Select(e => new FileInfo(e)).GroupBy(f => f.Length).Where(g => g.Count() >= 3))
+            {
+                var t = g.Select(f => f.CreationTimeUtc).ToList();
+                if ((t.Max() - t.Min()).TotalMinutes > 10) continue;
+                foreach (var f in g) { decoys.Add(f.FullName); add(f.FullName, "una de " + g.Count() + " copias del mismo programa (" + Sys.Fmt(g.Key) + ") creadas a la vez: el virus copiándose"); }
+            }
+
+            // el cuerpo del virus dentro de la carpeta escondida: programa con nombre al azar que no tiene «disfraz» en la raíz
+            var decoyNames = new HashSet<string>(decoys.Select(Path.GetFileNameWithoutExtension), StringComparer.OrdinalIgnoreCase);
+            foreach (var c in s.BlankFolders)
+            {
+                string[] cf; try { cf = Directory.GetFiles(c); } catch { continue; }
+                foreach (var f in cf)
+                {
+                    string ext = Path.GetExtension(f).ToLower(), bn = Path.GetFileNameWithoutExtension(f);
+                    if ((ext == ".exe" || ext == ".scr" || ext == ".dll" || ScriptExt.Contains(ext)) && !decoyNames.Contains(bn) && RandomName(bn))
+                        add(f, "programa con nombre al azar dentro de la carpeta escondida: el cuerpo del virus");
+                }
+            }
+        }
+        // Los disfraces que fabrica el virus llevan versión 0.0.0.0 y como empresa un nombre al azar (con eso evita
+        // volver a infectar sus propias copias). Devuelve esa «empresa», o null si el programa no la tiene.
+        public static string VirusStamp(string exe)
+        {
+            try
+            {
+                var v = FileVersionInfo.GetVersionInfo(D(exe));
+                string co = (v.CompanyName ?? "").Trim();
+                return (v.FileVersion ?? "").Trim() == "0.0.0.0" && RandomName(co) ? co : null;
+            }
+            catch { return null; }
+        }
+
+        // Programa compilado con AutoIt (lo usan muchos virus de USB). Solo se lee el archivo, nunca se ejecuta.
+        public static bool IsAutoIt(string exe)
+        {
+            try
+            {
+                var fi = new FileInfo(exe);
+                if (!fi.Exists || fi.Length > 15 * 1024 * 1024) return false;
+                string t = Encoding.ASCII.GetString(File.ReadAllBytes(exe));
+                return t.Contains("AU3!EA06") || t.Contains("AU3!EA05");
+            }
+            catch { return false; }
+        }
+
+        // Programa que arranca desde AppData, Temp, ProgramData o Public y es un virus de AutoIt o una copia marcada
+        static bool UserDir(string p) { string l = (p ?? "").ToLower(); return l.Contains("\\appdata\\") || l.Contains("\\temp\\") || l.Contains("\\programdata\\") || l.Contains("\\users\\public\\"); }
+        public static bool SuspiciousExe(string exe)
+        {
+            if (string.IsNullOrEmpty(exe) || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(exe) || !UserDir(exe)) return false;
+            if (Path.GetFileName(exe).StartsWith("winlogoo", StringComparison.OrdinalIgnoreCase)) return true;     // nombre fijo del troyano de USB visto en 2026
+            return VirusStamp(exe) != null || IsAutoIt(exe);
+        }
+        // Primer programa de una línea de comandos: «"C:\a b\x.exe" -s» o «C:\x.exe /y»
+        static string CmdExe(string cmd)
+        {
+            cmd = (cmd ?? "").Trim();
+            if (cmd.StartsWith("\"")) { int q = cmd.IndexOf('"', 1); return q > 0 ? cmd.Substring(1, q - 1) : null; }
+            int i = cmd.IndexOf(".exe", StringComparison.OrdinalIgnoreCase); return i > 0 ? cmd.Substring(0, i + 4) : null;
+        }
+        static string LnkTarget(string lnk)
+        {
+            try
+            {
+                Type t = Type.GetTypeFromProgID("WScript.Shell"); object sh = Activator.CreateInstance(t);
+                object sc = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
+                string target = Convert.ToString(sc.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, sc, null));
+                Release(sc); Release(sh); return target;
+            }
+            catch { return null; }
+        }
+        // Acceso .url que abre un archivo local («URL=file:///C:/Users/…/winlogoo2.exe»)
+        static string UrlTarget(string url)
+        {
+            try
+            {
+                foreach (string line in File.ReadAllLines(url))
+                    if (line.StartsWith("URL=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string u = line.Substring(4).Trim();
+                        if (u.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return new Uri(u).LocalPath;
+                        if (u.Length > 2 && u[1] == ':') return u;
+                    }
+            }
+            catch { }
+            return null;
+        }
+
+        // Servidores de control de virus de USB ya analizados: se bloquean en el archivo hosts para que no reciban órdenes
+        public static readonly string[] KnownC2 = { "winmicrosoft.sytes.net" };
+        public static List<string> C2NotBlocked()
+        {
+            var r = new List<string>(KnownC2);
+            try
+            {
+                if (File.Exists(HostsForm.HostsPath))
+                    foreach (string line in File.ReadAllLines(HostsForm.HostsPath))
+                    {
+                        string l = line.Trim(); int h = l.IndexOf('#'); if (h >= 0) l = l.Substring(0, h);
+                        var parts = l.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1"))
+                            r.RemoveAll(x => parts.Skip(1).Contains(x, StringComparer.OrdinalIgnoreCase));
+                    }
+            }
+            catch { }
+            return r;
+        }
+        public static void BlockC2(Action<string> log)
+        {
+            var add = C2NotBlocked(); if (add.Count == 0) { log("   ✔ los servidores del virus ya estaban bloqueados"); return; }
+            try
+            {
+                string hp = HostsForm.HostsPath;
+                if (File.Exists(hp)) { File.Copy(hp, hp + ".gigatech_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".bak", true); File.SetAttributes(hp, FileAttributes.Normal); }
+                string cur = File.Exists(hp) ? File.ReadAllText(hp, Encoding.UTF8) : "";
+                var sb = new StringBuilder(cur); if (cur.Length > 0 && !cur.EndsWith("\n")) sb.Append("\r\n");
+                foreach (var h in add) sb.Append("0.0.0.0 " + h + "    # GigaTech: servidor de control de un virus de USB\r\n");
+                File.WriteAllText(hp, sb.ToString(), new UTF8Encoding(false));
+                log("   ✔ bloqueado en el archivo hosts: " + string.Join(", ", add.ToArray()));
+            }
+            catch (Exception ex) { log("   ✖ no se pudo escribir el archivo hosts: " + ex.Message + " (el antivirus puede protegerlo)"); }
+        }
+
+        // «lzAXrNifF», «RpjLsDtaW»: solo letras, mayúsculas y minúsculas mezcladas sin forma de palabra
+        static bool RandomName(string n)
+        {
+            if (n.Length < 5 || n.Length > 16 || !n.All(char.IsLetter)) return false;
+            if (Regex.IsMatch(n, "^[A-Z]?[a-z]+([A-Z][a-z]{2,})*$")) return false;     // palabras normales: «CajaGigaTech», «setupTool»
+            int up = n.Count(char.IsUpper), lo = n.Count(char.IsLower), flips = 0;
+            for (int i = 1; i < n.Length; i++) if (char.IsUpper(n[i]) != char.IsUpper(n[i - 1])) flips++;
+            return up >= 2 && lo >= 2 && flips >= 4;
         }
 
         // Acceso directo falso: lanza cmd/wscript/rundll32…, o un script/programa de la propia USB
@@ -153,7 +325,8 @@ namespace CajaGigaTech
                         bool fromUsb = exe.ToLower().StartsWith(drv);
                         bool script = (nm == "wscript.exe" || nm == "cscript.exe" || nm == "mshta.exe") &&
                                       (ln.Contains(drv + "\\") || ln.Contains("\\appdata\\") || ln.Contains("\\temp\\"));
-                        if (fromUsb || script) r.Add(new ProcItem { Pid = pid, Name = name, Line = line });
+                        bool trojan = !fromUsb && !script && SuspiciousExe(exe);      // la copia que el virus deja en AppData
+                        if (fromUsb || script || trojan) r.Add(new ProcItem { Pid = pid, Name = name, Line = line });
                     }
             }
             catch { }
@@ -184,8 +357,9 @@ namespace CajaGigaTech
                         if (rk != null)
                             foreach (string v in rk.GetValueNames())
                             {
-                                string cmd = Convert.ToString(rk.GetValue(v));
-                                if (BadCommand(cmd, root)) r.Add(new StartItem { Display = k.N + "\\…\\" + Path.GetFileName(k.K) + "  «" + v + "»", Command = cmd, RegHive = k.N, RegKey = k.K, RegValue = v });
+                                string cmd = Convert.ToString(rk.GetValue(v)), exe = CmdExe(cmd);
+                                bool trojan = SuspiciousExe(exe);
+                                if (BadCommand(cmd, root) || trojan) r.Add(new StartItem { Display = k.N + "\\…\\" + Path.GetFileName(k.K) + "  «" + v + "»", Command = cmd, RegHive = k.N, RegKey = k.K, RegValue = v, TargetExe = trojan ? exe : null });
                             }
                 }
                 catch { }
@@ -194,15 +368,24 @@ namespace CajaGigaTech
                 {
                     foreach (var f in Directory.GetFiles(dir))
                     {
-                        string ext = Path.GetExtension(f).ToLower(), cmd = f;
+                        string ext = Path.GetExtension(f).ToLower(), cmd = f, target = null;
                         if (ext == ".ini") continue;
                         if (ext == ".lnk")
                         {
-                            string why = BadShortcut(f, root); if (why == null) continue; cmd = why;
+                            string why = BadShortcut(f, root);
+                            if (why == null) { string t = LnkTarget(f); if (!SuspiciousExe(t)) continue; target = t; why = "abre " + t + " (virus de AutoIt escondido en el perfil)"; }
+                            cmd = why;
+                        }
+                        else if (ext == ".url")
+                        {
+                            // el troyano de USB se pone en Inicio como «winlogoo.url» apuntando a su copia en AppData
+                            string t = UrlTarget(f);
+                            if (t == null || !(SuspiciousExe(t) || t.StartsWith(root, StringComparison.OrdinalIgnoreCase))) continue;
+                            target = SuspiciousExe(t) ? t : null; cmd = "abre " + t;
                         }
                         else if (!ScriptExt.Contains(ext) && ext != ".exe") continue;
-                        else if (ext == ".exe") continue;      // un .exe en Inicio suele ser legítimo: no se toca
-                        r.Add(new StartItem { Display = "Inicio: " + Path.GetFileName(f), Command = cmd, FilePath = f });
+                        else if (ext == ".exe") { if (!SuspiciousExe(f)) continue; cmd = "virus de AutoIt en la carpeta de Inicio"; }   // un .exe en Inicio suele ser legítimo: solo si es claramente el virus
+                        r.Add(new StartItem { Display = "Inicio: " + Path.GetFileName(f), Command = cmd, FilePath = f, TargetExe = target });
                     }
                 }
                 catch { }
@@ -244,6 +427,14 @@ namespace CajaGigaTech
                         Note(q, "REGISTRO  " + it.RegHive + "\\" + it.RegKey + "  «" + it.RegValue + "» = " + it.Command);
                     }
                     n++; log("   ✔ quitado del arranque: " + it.Display);
+                    // y el programa del virus al que apuntaba (ya detenido en el paso anterior)
+                    if (it.TargetExe != null && File.Exists(it.TargetExe))
+                    {
+                        string dst = Path.Combine(q, "PC - " + Path.GetFileName(it.TargetExe) + ".cuarentena");
+                        try { File.SetAttributes(it.TargetExe, FileAttributes.Normal); } catch { }
+                        File.Move(it.TargetExe, dst); Note(q, "PROGRAMA  " + it.TargetExe + "  ->  " + dst);
+                        log("   ✔ a cuarentena: " + it.TargetExe);
+                    }
                 }
                 catch (Exception ex) { log("   ✖ " + it.Display + ": " + ex.Message); }
             return n;
@@ -366,9 +557,9 @@ namespace CajaGigaTech
     {
         CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Label st; Button bGo, bScan, bQ; ComboBox drive; volatile bool busy;
         UsbFix.Scan scan; List<DriveInfo> drives = new List<DriveInfo>();
-        SelCard cProc, cStart, cThreat, cBlank, cUnhide, cVac, cAuto, cDef;
+        SelCard cProc, cStart, cThreat, cBlank, cUnhide, cVac, cAuto, cHosts, cDef;
 
-        public UsbFixForm() : base("Recuperar USB", "Quita el virus de accesos directos: lo detiene, limpia el PC, pone en cuarentena lo sospechoso y devuelve tus archivos", 1180, 780)
+        public UsbFixForm() : base("Recuperar USB", "Quita el virus de accesos directos y de carpetas disfrazadas: lo detiene, limpia el PC, pone en cuarentena lo sospechoso y devuelve tus archivos", 1180, 780)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "elige la USB", "", Brand.Green);
             var top = new Panel { Dock = DockStyle.Top, Height = Sc(46), BackColor = Brand.Bg };
@@ -438,7 +629,12 @@ namespace CajaGigaTech
             foreach (var t in s.Threats) L("  ⚠ " + UsbFix.Rel(s, t.Path) + "  — " + t.Reason);
             foreach (var p in s.Procs) L("  ⚠ proceso " + p.Name + " (" + p.Pid + ")  " + (p.Line ?? ""));
             foreach (var it in s.Startup) L("  ⚠ arranque: " + it.Display + "  →  " + it.Command);
-            foreach (var b in s.BlankFolders) L("  ⚠ carpeta escondida sin nombre (" + string.Join(" ", Path.GetFileName(b).Select(ch => "U+" + ((int)ch).ToString("X4")).ToArray()) + ")");
+            foreach (var b in s.BlankFolders)
+            {
+                string bn = Path.GetFileName(b);
+                L(UsbFix.Blank(bn) ? "  ⚠ carpeta escondida sin nombre (" + string.Join(" ", bn.Select(ch => "U+" + ((int)ch).ToString("X4")).ToArray()) + ")"
+                            : "  ⚠ carpeta escondida «" + bn + "»: el virus metió ahí tus archivos");
+            }
             if (s.Hidden.Count > 0) L("  · " + s.Hidden.Count + " archivos o carpetas ocultos");
 
             list.SuspendLayout(); list.Clear();
@@ -448,7 +644,7 @@ namespace CajaGigaTech
             cThreat = Card(s.Threats.Count > 0, "Mover a cuarentena lo sospechoso", s.Threats.Count > 0 ? "Accesos directos falsos, scripts, autorun.inf y programas disfrazados (no se borra: se puede recuperar)" : "No hay accesos directos falsos ni scripts", "", s.Threats.Count);
             list.Header("Recuperar los archivos");
             int inside = 0; foreach (var b in s.BlankFolders) try { inside += Directory.GetFileSystemEntries(b).Length; } catch { }
-            cBlank = Card(s.BlankFolders.Count > 0, "Sacar los archivos de la carpeta escondida", s.BlankFolders.Count > 0 ? inside + " elementos dentro de una carpeta sin nombre: se pasan a la raíz" : "No hay carpeta escondida sin nombre", "", s.BlankFolders.Count);
+            cBlank = Card(s.BlankFolders.Count > 0, "Sacar los archivos de la carpeta escondida", s.BlankFolders.Count > 0 ? inside + " elementos dentro de la carpeta escondida por el virus: se pasan a la raíz" : "No hay carpeta escondida por el virus", "", s.BlankFolders.Count);
             cUnhide = Card(s.Hidden.Count > 0, "Mostrar los archivos ocultos", s.Hidden.Count > 0 ? s.Hidden.Count + " archivos o carpetas con atributo oculto/sistema" : "No hay archivos ocultos", "", s.Hidden.Count);
             list.Header("Proteger");
             cVac = Card(!s.Vaccinated, "Vacunar la USB", s.Vaccinated ? "Ya está vacunada" : "Carpeta autorun.inf protegida: el virus ya no puede crear ese archivo", "", -1);
@@ -456,6 +652,9 @@ namespace CajaGigaTech
             bool ap = UsbFix.AutoplayOff();
             cAuto = Card(!ap, "Desactivar la reproducción automática en este PC", ap ? "Ya está desactivada" : "Así una USB infectada no se ejecuta sola al conectarla", "", -1);
             if (ap) cAuto.SetRight("✔ desactivada", 1);
+            var c2 = UsbFix.C2NotBlocked();
+            cHosts = Card(c2.Count > 0, "Bloquear los servidores de virus conocidos", c2.Count > 0 ? "Si el PC ya está infectado, el virus no podrá recibir órdenes de su dueño (" + string.Join(", ", c2.ToArray()) + ")" : "Ya están bloqueados en el archivo hosts", "", -1);
+            if (c2.Count == 0) cHosts.SetRight("✔ bloqueados", 1);
             bool def = UsbFix.DefenderExe() != null;
             cDef = Card(false, "Analizar la USB con Windows Defender", def ? "Busca otros virus además del de accesos directos. Tarda según el tamaño" : "Windows Defender no está disponible en este equipo", "", -1);
             cDef.Enabled = def;
@@ -480,13 +679,13 @@ namespace CajaGigaTech
         void Go()
         {
             if (busy || scan == null) return;
-            var s = scan; bool proc = cProc.Checked, start = cStart.Checked, thr = cThreat.Checked, blank = cBlank.Checked, unh = cUnhide.Checked, vac = cVac.Checked, auto = cAuto.Checked, def = cDef.Checked && cDef.Enabled;
-            if (!(proc || start || thr || blank || unh || vac || auto || def)) { st.Text = "Marca al menos una opción."; return; }
+            var s = scan; bool proc = cProc.Checked, start = cStart.Checked, thr = cThreat.Checked, blank = cBlank.Checked, unh = cUnhide.Checked, vac = cVac.Checked, auto = cAuto.Checked, hosts = cHosts.Checked, def = cDef.Checked && cDef.Enabled;
+            if (!(proc || start || thr || blank || unh || vac || auto || hosts || def)) { st.Text = "Marca al menos una opción."; return; }
             busy = true; bGo.Enabled = false; bScan.Enabled = false; log.Clear();
             var th = Brand.Work(this, delegate ()
             {
                 string q = (thr && s.Threats.Count > 0) || (start && s.Startup.Count > 0) ? UsbFix.NewQuarantine() : null;
-                int steps = 8, i = 0; Action<string> step = delegate (string t) { Brand.Percent(this, i++ * 100 / steps); Brand.Status(this, t); L("▶ " + t); };
+                int steps = 9, i = 0; Action<string> step = delegate (string t) { Brand.Percent(this, i++ * 100 / steps); Brand.Status(this, t); L("▶ " + t); };
                 if (proc && s.Procs.Count > 0) { step("Deteniendo el virus"); UsbFix.KillProcs(s, L); }
                 if (start && s.Startup.Count > 0) { step("Limpiando el arranque del PC"); UsbFix.CleanStartup(s, q, L); }
                 if (thr && s.Threats.Count > 0) { step("Moviendo a cuarentena"); UsbFix.QuarantineThreats(s, q, L); }
@@ -494,6 +693,7 @@ namespace CajaGigaTech
                 if (unh) { step("Mostrando los archivos ocultos"); UsbFix.Unhide(s.Root, s.Vaccinated, L, delegate (string t) { Brand.Status(this, t); }); }
                 if (vac) { step("Vacunando la USB"); UsbFix.Vaccinate(s.Root, L); }
                 if (auto) { step("Desactivando la reproducción automática"); UsbFix.DisableAutoplay(L); }
+                if (hosts) { step("Bloqueando los servidores de virus conocidos"); UsbFix.BlockC2(L); }
                 if (def) { step("Analizando con Windows Defender (puede tardar)"); UsbFix.DefenderScan(s.Root, L); }
                 Brand.Percent(this, 100);
                 if (q != null) L("Cuarentena: " + q);

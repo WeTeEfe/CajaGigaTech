@@ -21,7 +21,8 @@ namespace CajaGigaTech
     // Para no borrar de más, solo se marcan por defecto los restos «seguros» (están dentro de la carpeta de instalación o se llaman
     // exactamente como el programa); el resto sale desmarcado como «Revisar». Nunca se tocan carpetas del sistema ni de Microsoft.
 
-    enum LeftKind { Dir, File, RegKey, RegValue, Service }
+    // Task = tarea programada (Path = «\Carpeta\Nombre» como la muestra el Programador de tareas)
+    enum LeftKind { Dir, File, RegKey, RegValue, Service, Task }
 
     class Leftover
     {
@@ -100,15 +101,68 @@ namespace CajaGigaTech
         // ---------------------------------------------------- carpeta de instalación (se llama ANTES de desinstalar, mientras todo existe)
         public static void Prepare(ProgInfo p)
         {
+            FindLocation(p);
+            // hora de instalación: cuándo se creó la carpeta del programa (para el rastro retroactivo; se anota ahora porque el desinstalador la borra)
+            p.InstallTime = null;
+            try { if (p.Location.Length > 0 && Directory.Exists(p.Location)) p.InstallTime = Directory.GetCreationTime(p.Location); } catch { }
+        }
+
+        static void FindLocation(ProgInfo p)
+        {
             var ex = ProtectedExact();
             if (p.Location.Length > 0 && Directory.Exists(p.Location) && !IsProtected(p.Location, ex)) return;
             p.Location = "";
-            foreach (string cand in new[] { DirOfCommand(p.Icon), DirOfCommand(p.Uninstall) })
+            // orden: lo que registró Windows Installer → el icono → el desinstalador (subiendo un nivel si está en «uninst\», «remove\»…)
+            // Si el icono está en una subcarpeta de la del desinstalador (OBS: «obs-studio\bin\64bit\obs64.exe» y «obs-studio\uninstall.exe»), manda la de arriba.
+            string iconDir = UpFromUninstDir(T(DirOfCommand(p.Icon))), unDir = UpFromUninstDir(T(DirOfCommand(p.Uninstall)));
+            if (iconDir.Length > 0 && unDir.Length > 0 && Under(iconDir, unDir)) iconDir = unDir;
+            foreach (string c0 in new[] { MsiLocation(p), iconDir, unDir })
             {
+                string cand = UpFromUninstDir(T(c0));
                 if (string.IsNullOrEmpty(cand) || !Directory.Exists(cand) || IsProtected(cand, ex)) continue;
-                if (Regex.IsMatch(cand, @"\\(Package Cache|Installer|Temp|Windows)\\", RegexOptions.IgnoreCase)) continue;
+                if (Regex.IsMatch(cand + "\\", @"\\(Package Cache|Installer|Temp|Windows)\\", RegexOptions.IgnoreCase)) continue;
                 p.Location = cand; return;
             }
+        }
+
+        // «C:\Prog\Foo\uninst» → «C:\Prog\Foo» (Wise usa uninst\unwise.exe, otros remove\remove.exe, uninstall\…)
+        static string UpFromUninstDir(string d)
+        {
+            if (string.IsNullOrEmpty(d)) return d;
+            if (Regex.IsMatch(Path.GetFileName(d), @"^_?(uninst|uninstall|uninstaller|remove|unins)$", RegexOptions.IgnoreCase)) return T(Path.GetDirectoryName(d));
+            return d;
+        }
+
+        // ---------------------------------------------------- Windows Installer (MSI)
+        // Código de producto {GUID}: la clave de «Uninstall» de un MSI se llama así; si no, se busca en el comando msiexec
+        public static string ProductCode(ProgInfo p)
+        {
+            if (Regex.IsMatch(p.Key ?? "", @"^\{[0-9A-Fa-f\-]{36}\}$")) return p.Key;
+            if ((p.Uninstall ?? "").IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) >= 0) { var m = Regex.Match(p.Uninstall, @"\{[0-9A-Fa-f\-]{36}\}"); if (m.Success) return m.Value; }
+            return "";
+        }
+
+        // Windows Installer guarda los GUID «comprimidos»: {AAAAAAAA-BBBB-CCCC-DDEE-FF0011223344} → AAAAAAAA invertido, BBBB invertido, CCCC invertido, y cada par de bytes restante volteado
+        public static string Squish(string guid)
+        {
+            string g = Regex.Replace(guid ?? "", "[{}-]", ""); if (g.Length != 32) return "";
+            Func<string, string> rev = delegate (string s) { var a = s.ToCharArray(); Array.Reverse(a); return new string(a); };
+            var sb = new StringBuilder(rev(g.Substring(0, 8)) + rev(g.Substring(8, 4)) + rev(g.Substring(12, 4)));
+            for (int i = 16; i < 32; i += 2) { sb.Append(g[i + 1]); sb.Append(g[i]); }
+            return sb.ToString().ToUpperInvariant();
+        }
+
+        static string MsiLocation(ProgInfo p)
+        {
+            string sq = Squish(ProductCode(p)); if (sq.Length == 0) return "";
+            try
+            {
+                using (var b = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                using (var k = b.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\" + sq + @"\InstallProperties"))
+                    if (k != null) return Convert.ToString(k.GetValue("InstallLocation"));
+            }
+            catch { }
+            return "";
         }
 
         static string DirOfCommand(string cmd)
@@ -137,9 +191,433 @@ namespace CajaGigaTech
                 foreach (string n in Names) if (n.Length >= 6 && leafNorm.Length >= 6 && (leafNorm.Contains(n) || n.Contains(leafNorm))) return 1;
                 return 0;
             }
+            // ¿el texto (un comando, una ruta, un valor) apunta a algo DENTRO de la carpeta del programa?
+            // Se exige que tras la carpeta venga «\», comillas, coma, espacio o el final: «C:\Prog\Foo» no casa con «C:\Prog\FooBar».
+            // También se prueba la forma corta 8.3 (PROGRA~1) y con variables de entorno expandidas.
+            public bool Refs(string text)
+            {
+                if (Loc.Length == 0 || string.IsNullOrEmpty(text)) return false;
+                string t = text.IndexOf('%') >= 0 ? Environment.ExpandEnvironmentVariables(text) : text;
+                foreach (string loc in Locs)
+                {
+                    int i = 0;
+                    while ((i = t.IndexOf(loc, i, StringComparison.OrdinalIgnoreCase)) >= 0)
+                    {
+                        int e = i + loc.Length;
+                        if (e == t.Length || "\\\"', ;|".IndexOf(t[e]) >= 0) return true;
+                        i = e;
+                    }
+                }
+                return false;
+            }
+            List<string> locs;
+            List<string> Locs
+            {
+                get
+                {
+                    if (locs != null) return locs;
+                    locs = new List<string> { Loc };
+                    try { var sb = new StringBuilder(520); if (GetShortPathName(Loc, sb, sb.Capacity) > 0 && !sb.ToString().Equals(Loc, StringComparison.OrdinalIgnoreCase)) locs.Add(T(sb.ToString())); } catch { }
+                    return locs;
+                }
+            }
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetShortPathName(string longPath, StringBuilder shortPath, int size);
+
+        // ---------------------------------------------------- referencias a la carpeta del programa
+        // Contenedores del sistema en «Classes»: de ellos solo se quita el verbo o el manejador del programa, nunca la clave entera
+        static readonly HashSet<string> ShellContainers = new HashSet<string>(new[] { "*", "Directory", @"Directory\Background", "Folder", "Drive", "AllFilesystemObjects", "DesktopBackground", "LibraryFolder", @"LibraryFolder\background" }, StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> ClassesSkip = new HashSet<string>(new[] { "CLSID", "TypeLib", "Interface", "Installer", "WOW6432Node", "AppID", "Local Settings", "Extensions", "ActivatableClasses", "PackagedCom", "SystemFileAssociations" }, StringComparer.OrdinalIgnoreCase);
+
+        static string Def(RegistryKey k, string sub)
+        {
+            try { using (var s = k.OpenSubKey(sub)) return s == null ? "" : Convert.ToString(s.GetValue("")); } catch { return ""; }
         }
 
-        public static List<Leftover> Scan(ProgInfo p, Action<string> say)
+        // ---------------------------------------------------- índice de «Classes» (se lee UNA vez; con varios programas se reutiliza)
+        // Recorrer HKLM\SOFTWARE\Classes (~300 000 claves) es lo más lento de la búsqueda de restos. Se guarda en memoria solo lo que
+        // importa (servidores COM, rutas de TypeLib, comandos e iconos de cada tipo de archivo, manejadores del clic derecho y «Abrir con»)
+        // y cada programa se compara contra eso sin volver a tocar el registro.
+        public class RefIndex
+        {
+            public class Cls { public string Path, Guid; public string[] Servers; }
+            public class Tlb { public string Path; public List<string> Files = new List<string>(); }
+            public class Verb { public string Name, Command, Icon; }
+            public class ProgId { public string Root, Name, DefaultIcon; public bool UrlProtocol, Container; public List<Verb> Verbs = new List<Verb>(); public List<KeyValuePair<string, string>> Handlers = new List<KeyValuePair<string, string>>(); }
+            public class OpenWith { public string Path, Ext; public string[] Values; }
+            public List<Cls> Clsids = new List<Cls>();
+            public List<Tlb> TypeLibs = new List<Tlb>();
+            public List<ProgId> ProgIds = new List<ProgId>();
+            public List<OpenWith> OpenWiths = new List<OpenWith>();
+            public List<string> Roots;
+            public List<ProgInfo> Programs;          // programas instalados (para el rastro por hora: lo que es de otros no se propone)
+        }
+
+        public static RefIndex BuildIndex()
+        {
+            var ix = new RefIndex { Roots = Roots() };
+            var classes = new List<string> { @"HKLM\SOFTWARE\Classes" };
+            foreach (string r in ix.Roots) if (r != "HKLM") classes.Add(r + @"\SOFTWARE\Classes");
+            foreach (string cr in classes)
+                using (var ck = OpenKey(cr, false))
+                {
+                    if (ck == null) continue;
+                    foreach (string clsRoot in new[] { "CLSID", @"WOW6432Node\CLSID" })
+                        try
+                        {
+                            using (var cl = ck.OpenSubKey(clsRoot))
+                                if (cl != null)
+                                    foreach (string g in cl.GetSubKeyNames())
+                                        using (var k = cl.OpenSubKey(g))
+                                        {
+                                            if (k == null) continue;
+                                            var sv = new[] { Def(k, "InprocServer32"), Def(k, "LocalServer32"), Def(k, "InprocHandler32") }.Where(s => s.Length > 0).ToArray();
+                                            if (sv.Length > 0) ix.Clsids.Add(new RefIndex.Cls { Path = cr + "\\" + clsRoot + "\\" + g, Guid = g, Servers = sv });
+                                        }
+                        }
+                        catch { }
+                    foreach (string tlRoot in new[] { "TypeLib", @"WOW6432Node\TypeLib" })
+                        try
+                        {
+                            using (var tl = ck.OpenSubKey(tlRoot))
+                                if (tl != null)
+                                    foreach (string g in tl.GetSubKeyNames())
+                                        using (var gk = tl.OpenSubKey(g))
+                                        {
+                                            if (gk == null) continue; var t = new RefIndex.Tlb { Path = cr + "\\" + tlRoot + "\\" + g };
+                                            foreach (string ver in gk.GetSubKeyNames())
+                                                using (var vk = gk.OpenSubKey(ver))
+                                                    if (vk != null) foreach (string lcid in vk.GetSubKeyNames()) foreach (string w in new[] { @"\win32", @"\win64" }) { string f = Def(vk, lcid + w); if (f.Length > 0) t.Files.Add(f); }
+                                            if (t.Files.Count > 0) ix.TypeLibs.Add(t);
+                                        }
+                        }
+                        catch { }
+                    try
+                    {
+                        var names = ck.GetSubKeyNames().Where(n => !n.StartsWith(".") && !ClassesSkip.Contains(n)).ToList();
+                        names.Add(@"Directory\Background"); names.Add(@"LibraryFolder\background");
+                        using (var apps = ck.OpenSubKey("Applications")) if (apps != null) names.AddRange(apps.GetSubKeyNames().Select(a => @"Applications\" + a));
+                        foreach (string n in names)
+                            using (var pk = ck.OpenSubKey(n))
+                            {
+                                if (pk == null) continue;
+                                var pi = new RefIndex.ProgId { Root = cr, Name = n, DefaultIcon = Def(pk, "DefaultIcon"), UrlProtocol = pk.GetValue("URL Protocol") != null, Container = ShellContainers.Contains(n) };
+                                using (var sh = pk.OpenSubKey("shell"))
+                                    if (sh != null)
+                                        foreach (string v in sh.GetSubKeyNames())
+                                            using (var vk = sh.OpenSubKey(v))
+                                                if (vk != null) pi.Verbs.Add(new RefIndex.Verb { Name = v, Command = Def(vk, "command"), Icon = Convert.ToString(vk.GetValue("Icon")) });
+                                if (pi.Container)
+                                    foreach (string hx in new[] { "ContextMenuHandlers", "DragDropHandlers", "PropertySheetHandlers", "CopyHookHandlers" })
+                                        using (var hk = pk.OpenSubKey(@"shellex\" + hx))
+                                            if (hk != null)
+                                                foreach (string h in hk.GetSubKeyNames())
+                                                    pi.Handlers.Add(new KeyValuePair<string, string>(@"shellex\" + hx + "\\" + h, Regex.IsMatch(h, @"^\{[0-9A-Fa-f\-]{36}\}$") ? h : Def(hk, h)));
+                                // solo se guarda lo que puede apuntar a un programa (con verbos, icono o manejadores)
+                                if (pi.Verbs.Count > 0 || pi.DefaultIcon.Length > 0 || pi.Handlers.Count > 0) ix.ProgIds.Add(pi);
+                            }
+                        foreach (string ext in ck.GetSubKeyNames().Where(x => x.StartsWith(".")))
+                            using (var ow = ck.OpenSubKey(ext + @"\OpenWithProgids"))
+                                if (ow != null) { var v = ow.GetValueNames(); if (v.Length > 0) ix.OpenWiths.Add(new RefIndex.OpenWith { Path = cr + "\\" + ext + @"\OpenWithProgids", Ext = ext, Values = v }); }
+                    }
+                    catch { }
+                }
+            ix.Programs = ProgCore.List(false);
+            return ix;
+        }
+
+        static string ExeToken(string cmd)
+        {
+            try { string e = Norm(Path.GetFileNameWithoutExtension(Regex.Replace(ProgCore.ExePath(cmd), @",\s*-?\d+$", ""))); return e.Length >= 3 ? e : null; } catch { return null; }
+        }
+
+        static void ScanReferences(Ctx c, List<Leftover> res, RefIndex ix)
+        {
+            if (c.Loc.Length == 0) return;
+            var roots = ix.Roots;
+            var deadClsid = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var deadProgId = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // 1) objetos COM (CLSID) cuyo servidor es un archivo del programa: se borra la clave del CLSID
+            foreach (var x in ix.Clsids)
+                if (x.Servers.Any(c.Refs)) { deadClsid.Add(x.Guid); res.Add(new Leftover { Kind = LeftKind.RegKey, Path = x.Path, Why = "objeto COM del programa", Sure = true }); }
+            // 2) bibliotecas de tipos (TypeLib) del programa
+            foreach (var t in ix.TypeLibs)
+                if (t.Files.Any(c.Refs)) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = t.Path, Why = "biblioteca de tipos COM del programa", Sure = true });
+            // 3) tipos de archivo (ProgID), «Applications\x.exe» y entradas del clic derecho que abren el programa
+            foreach (var pi in ix.ProgIds)
+            {
+                var hitVerbs = pi.Verbs.Where(v => c.Refs(v.Command) || c.Refs(v.Icon)).ToList();
+                bool icon = c.Refs(pi.DefaultIcon);
+                string cr = pi.Root, n = pi.Name;
+                if (pi.Container)
+                {
+                    // contenedor del sistema: solo el verbo del programa y los manejadores que son objetos COM del programa
+                    foreach (var v in hitVerbs) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = cr + "\\" + n + @"\shell\" + v.Name, Why = "entrada del clic derecho del programa", Sure = true });
+                    foreach (var h in pi.Handlers) if (deadClsid.Contains(h.Value)) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = cr + "\\" + n + "\\" + h.Key, Why = "extensión del clic derecho del programa", Sure = true });
+                    continue;
+                }
+                if (hitVerbs.Count == 0 && !icon) continue;
+                if (hitVerbs.Count == pi.Verbs.Count)
+                {
+                    // todos sus comandos abren el programa. ¿Es SUYO el tipo de archivo, o es de Windows y el programa solo le cambió los verbos
+                    // (p. ej. «DVD» o «AudioCD», que VLC secuestra)? Es suyo si: «Applications\x.exe», protocolo propio (URL Protocol),
+                    // o el nombre empieza como su ejecutable o como el programa («VLC.mp4» → vlc.exe, «WinRAR.ZIP» → WinRAR).
+                    var exes = hitVerbs.Select(v => ExeToken(v.Command)).Concat(icon ? new[] { ExeToken(pi.DefaultIcon) } : new string[0]).Where(e => e != null).ToList();
+                    string nn = Norm(n);
+                    bool owned = n.StartsWith(@"Applications\", StringComparison.OrdinalIgnoreCase) || pi.UrlProtocol || exes.Any(e => nn.StartsWith(e)) || c.Match(nn) > 0;
+                    if (owned)
+                    {
+                        deadProgId.Add(n);
+                        res.Add(new Leftover { Kind = LeftKind.RegKey, Path = cr + "\\" + n, Sure = true, Why = n.StartsWith(@"Applications\", StringComparison.OrdinalIgnoreCase) ? "registro de la aplicación en «Abrir con»" : "tipo de archivo del programa" });
+                    }
+                    else foreach (var v in hitVerbs) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = cr + "\\" + n + @"\shell\" + v.Name, Why = "acción del programa en un tipo de archivo de Windows", Sure = true });   // la clave (p. ej. «DVD») es de Windows: solo el verbo
+                }
+                else foreach (var v in hitVerbs) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = cr + "\\" + n + @"\shell\" + v.Name, Why = "acción del programa en un tipo de archivo ajeno", Sure = true });
+            }
+            // 4) extensiones (.xyz) que ofrecían «Abrir con» ese tipo de archivo
+            if (deadProgId.Count > 0)
+                foreach (var ow in ix.OpenWiths)
+                    foreach (string vn in ow.Values)
+                        if (deadProgId.Contains(vn)) res.Add(new Leftover { Kind = LeftKind.RegValue, Path = ow.Path, ValueName = vn, Why = "«Abrir con» del programa para " + ow.Ext, Sure = true });
+
+            // 5) listas de rutas donde el NOMBRE del valor es la ruta de un archivo del programa
+            var byName = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>(@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs", "biblioteca compartida registrada"),
+                new KeyValuePair<string, string>(@"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\SharedDLLs", "biblioteca compartida registrada"),
+                new KeyValuePair<string, string>(@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\Folders", "carpeta registrada en Windows Installer"),
+                new KeyValuePair<string, string>(@"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", "modo de compatibilidad del programa"),
+            };
+            foreach (string r in roots.Where(x => x != "HKLM"))
+            {
+                byName.Add(new KeyValuePair<string, string>(r + @"\SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache", "nombre del programa en la caché de Explorer"));
+                byName.Add(new KeyValuePair<string, string>(r + @"\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store", "historial del Asistente de compatibilidad"));
+                byName.Add(new KeyValuePair<string, string>(r + @"\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers", "modo de compatibilidad del programa"));
+            }
+            foreach (var kv in byName)
+                try
+                {
+                    using (var k = OpenKey(kv.Key, false))
+                        if (k != null)
+                            foreach (string vn in k.GetValueNames())
+                                if (c.Refs(vn)) res.Add(new Leftover { Kind = LeftKind.RegValue, Path = kv.Key, ValueName = vn, Why = kv.Value, Sure = true });
+                }
+                catch { }
+
+            // 6) reglas del firewall de Windows para ejecutables del programa («…|App=C:\…\foo.exe|…»)
+            try
+            {
+                const string fw = @"HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules";
+                using (var k = OpenKey(fw, false))
+                    if (k != null)
+                        foreach (string vn in k.GetValueNames())
+                        {
+                            var m = Regex.Match(Convert.ToString(k.GetValue(vn)), @"\|App=([^|]+)", RegexOptions.IgnoreCase);
+                            if (m.Success && c.Refs(m.Groups[1].Value)) res.Add(new Leftover { Kind = LeftKind.RegValue, Path = fw, ValueName = vn, Why = "regla del firewall para " + Path.GetFileName(m.Groups[1].Value), Sure = true });
+                        }
+            }
+            catch { }
+        }
+
+        // ---------------------------------------------------- registro de Windows Installer que quedó huérfano (MSI ya desinstalado o roto)
+        static void ScanMsi(ProgInfo p, List<Leftover> res)
+        {
+            string sq = Squish(ProductCode(p)); if (sq.Length == 0) return;
+            var keys = new List<string>
+            {
+                @"HKLM\SOFTWARE\Classes\Installer\Products\" + sq, @"HKLM\SOFTWARE\Classes\Installer\Features\" + sq,
+                @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\Products\" + sq,
+            };
+            foreach (string r in Roots().Where(x => x != "HKLM")) { keys.Add(r + @"\SOFTWARE\Microsoft\Installer\Products\" + sq); keys.Add(r + @"\SOFTWARE\Microsoft\Installer\Features\" + sq); }
+            foreach (string k in keys)
+                try { using (var o = OpenKey(k, false)) if (o != null) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = k, Why = "registro de Windows Installer del programa", Sure = true }); } catch { }
+            // códigos de actualización: un valor con el producto dentro de cada UpgradeCode (si el código queda vacío, se borra entero)
+            foreach (string uc in new[] { @"HKLM\SOFTWARE\Classes\Installer\UpgradeCodes" })
+                try
+                {
+                    using (var u = OpenKey(uc, false))
+                        if (u != null)
+                            foreach (string g in u.GetSubKeyNames())
+                                using (var gk = u.OpenSubKey(g))
+                                    if (gk != null && gk.GetValue(sq) != null)
+                                    {
+                                        if (gk.ValueCount == 1 && gk.SubKeyCount == 0) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = uc + "\\" + g, Why = "código de actualización de Windows Installer", Sure = true });
+                                        else res.Add(new Leftover { Kind = LeftKind.RegValue, Path = uc + "\\" + g, ValueName = sq, Why = "código de actualización de Windows Installer", Sure = true });
+                                    }
+                }
+                catch { }
+        }
+
+        // ---------------------------------------------------- tareas programadas (se leen los XML de System32\Tasks)
+        static void ScanTasks(Ctx c, List<Leftover> res)
+        {
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "Tasks");
+            if (!Directory.Exists(root)) return;
+            var files = new List<string>();
+            try { files = LnkDirs(root).SelectMany(d => { try { return Directory.GetFiles(d); } catch { return new string[0]; } }).ToList(); } catch { }
+            foreach (string f in files)
+            {
+                string rel = f.Substring(root.Length);                                    // «\Carpeta\Nombre»
+                if (rel.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase)) continue;
+                string xml = TaskXml(f); if (xml == null) continue;
+                var cmds = Regex.Matches(xml, @"<Command>([^<]*)</Command>").Cast<Match>().Select(m => System.Net.WebUtility.HtmlDecode(m.Groups[1].Value.Trim().Trim('"'))).ToList();
+                var args = Regex.Matches(xml, @"<Arguments>([^<]*)</Arguments>").Cast<Match>().Select(m => System.Net.WebUtility.HtmlDecode(m.Groups[1].Value));
+                bool inLoc = cmds.Any(c.Refs) || args.Any(c.Refs);
+                bool byName = c.Match(Norm(Path.GetFileName(f))) == 2;
+                bool broken = cmds.Count > 0 && cmds.All(x => { string e = Environment.ExpandEnvironmentVariables(x); return e.IndexOf('\\') >= 0 && !File.Exists(e); });
+                if (inLoc) res.Add(new Leftover { Kind = LeftKind.Task, Path = rel, Why = "tarea programada que ejecuta el programa", Sure = true });
+                else if (byName) res.Add(new Leftover { Kind = LeftKind.Task, Path = rel, Why = broken ? "tarea programada con el nombre del programa (su ejecutable ya no existe)" : "tarea programada con el nombre del programa", Sure = broken });
+            }
+        }
+
+        // ---------------------------------------------------- rastro retroactivo (programas instalados sin rastreo)
+        // La carpeta del programa dice CUÁNDO se instaló. Lo que se creó en esos mismos minutos (carpetas, accesos, claves, servicios, tareas,
+        // archivos del diario USN) es muy probablemente del mismo instalador aunque se llame distinto. Como no se sabe QUÉ proceso lo creó
+        // (si se instalaron dos cosas a la vez se mezclan), sale como «Revisar», salvo que además coincida por nombre.
+        static void ScanByTime(ProgInfo p, Ctx c, List<Leftover> res, List<ProgInfo> programs)
+        {
+            if (!p.InstallTime.HasValue) return;
+            if (programs == null) programs = ProgCore.List(false);
+            DateTime t = p.InstallTime.Value, a = t.AddMinutes(-2), b = t.AddMinutes(10);
+            Func<DateTime, bool> inW = delegate (DateTime d) { return d >= a && d <= b; };
+
+            // Lo que es de OTRO programa instalado no se propone (en un PC recién formateado se instala todo en el mismo minuto):
+            // dentro de su carpeta o conteniéndola («VideoLAN» contiene la de VLC), o con su nombre / el de su carpeta / el de su editor.
+            var otherLocs = new List<string>(); var otherNames = new HashSet<string>(); var crowd = new List<string>();
+            foreach (var o in programs)
+            {
+                if (o.RegPath.Equals(p.RegPath, StringComparison.OrdinalIgnoreCase)) continue;
+                string ol = T(o.Location);
+                if (ol.Length < 8) { string ud = UpFromUninstDir(T(DirOfCommand(o.Uninstall))), id = UpFromUninstDir(T(DirOfCommand(o.Icon))); ol = ud.Length >= 8 && !Regex.IsMatch(ud, @"\\(Package Cache|Installer|Temp|Windows)(\\|$)", RegexOptions.IgnoreCase) ? ud : id; }
+                if (ol.Length >= 8 && !IsProtected(ol, c.Ex) && Directory.Exists(ol))
+                {
+                    otherLocs.Add(ol);
+                    try { if (inW(Directory.GetCreationTime(ol))) crowd.Add(o.Name); } catch { }
+                    foreach (string lf in new[] { Path.GetFileName(ol), Path.GetFileName(T(Path.GetDirectoryName(ol))) })
+                    { string n = Norm(lf); if (n.Length >= 3 && !GenericLeaf.Contains(n)) otherNames.Add(n); }     // 3 letras («vlc») solo casan exactas (ver otherName)
+                }
+                string on = CleanName(o.Name); if (on.Length >= 4) otherNames.Add(on);
+                string op = CleanPublisher(o.Publisher); if (op.Length >= 4) otherNames.Add(op);
+            }
+            foreach (string n in c.Names) otherNames.Remove(n); if (c.PubN.Length > 0) otherNames.Remove(c.PubN);
+            Func<string, bool> otherPath = delegate (string path) { return otherLocs.Any(o => path.Equals(o, StringComparison.OrdinalIgnoreCase) || Under(path, o) || Under(o, path)); };
+            Func<string, bool> otherName = delegate (string leaf)
+            {
+                string n = Norm(leaf); if (n.Length < 3) return false;
+                return otherNames.Any(o => n == o || (o.Length >= 5 && n.Contains(o)) || (n.Length >= 5 && o.Contains(n)));
+            };
+
+            string why = "creado a la misma hora que el programa (" + t.ToString("dd/MM/yyyy HH:mm") + ")" +
+                (crowd.Count > 0 ? " · ojo: a la vez se instaló " + string.Join(", ", crowd.Take(3).ToArray()) + (crowd.Count > 3 ? " y " + (crowd.Count - 3) + " más" : "") : "");
+            var have = new HashSet<string>(res.Select(l => l.Path), StringComparer.OrdinalIgnoreCase);
+            var haveDirs = res.Where(l => l.Kind == LeftKind.Dir).Select(l => l.Path).ToList();
+            Func<string, bool> skip = delegate (string path)
+            {
+                return have.Contains(path) || haveDirs.Any(d => Under(path, d)) || (c.Loc.Length > 0 && (path.Equals(c.Loc, StringComparison.OrdinalIgnoreCase) || Under(path, c.Loc))) || IsProtected(path, c.Ex) || Usn.Noise(path)
+                    || otherPath(path) || (c.Match(Norm(Path.GetFileName(path))) == 0 && otherName(Path.GetFileName(path)));
+            };
+            // si en esos minutos se instalaron 2 o más programas más (PC recién formateado, Kit post-formateo), la hora ya no distingue nada:
+            // solo se propone lo que además coincide por nombre
+            bool crowded = crowd.Count >= 2;
+            Action<LeftKind, string, string, string> add = delegate (LeftKind k, string path, string value, string name)
+            {
+                if (crowded && c.Match(Norm(name)) == 0) return;
+                if (k == LeftKind.RegKey && c.Match(Norm(name)) == 0 && otherName(name)) return;
+                if (!have.Add(path + "|" + value)) return;
+                res.Add(new Leftover { Kind = k, Path = path, ValueName = value, Why = why, Sure = c.Match(Norm(name)) > 0 });
+                if (k == LeftKind.Dir) haveDirs.Add(path);
+            };
+            Func<string, DateTime> created = delegate (string path) { try { return File.GetCreationTime(path); } catch { return DateTime.MinValue; } };
+
+            // 1) carpetas de primer nivel (y de segundo, dentro de las que ya existían: «editor\programa»)
+            List<string> roots, desktops, startMenus; Places(out roots, out desktops, out startMenus);
+            foreach (string root in roots)
+                foreach (string d in SafeDirs(root))
+                {
+                    DateTime cr = created(d);
+                    if (inW(cr)) { if (!skip(d)) add(LeftKind.Dir, d, null, Path.GetFileName(d)); }
+                    else if (cr < a && !IsProtected(d, c.Ex))
+                        foreach (string x in SafeDirs(d)) if (inW(created(x)) && !skip(x)) add(LeftKind.Dir, x, null, Path.GetFileName(x));
+                }
+            // 2) accesos directos creados en esa ventana (no los anclados a la barra: Windows los rehace solo), salvo los que abren otro programa
+            foreach (string dir in startMenus.Where(s => s.EndsWith(@"\Start Menu\Programs", StringComparison.OrdinalIgnoreCase)).SelectMany(LnkDirs).Concat(desktops).Distinct(StringComparer.OrdinalIgnoreCase))
+                foreach (string f in Lnks(dir))
+                {
+                    if (!inW(created(f)) || skip(f)) continue;
+                    string target = LnkTarget(f); if (target.Length > 0 && otherPath(target)) continue;
+                    string folder = Path.GetFileName(T(Path.GetDirectoryName(f)));                       // «…\Programs\K-Lite Codec Pack\Configuration\x.lnk»
+                    if (Path.GetDirectoryName(f).Split('\\').SkipWhile(s => !s.Equals("Programs", StringComparison.OrdinalIgnoreCase)).Skip(1).Any(otherName)) continue;
+                    add(LeftKind.File, f, null, Path.GetFileNameWithoutExtension(f));
+                }
+
+            // 3) registro: claves de primer nivel escritas en esa ventana. Si la clave ya existía (editor con otros productos: alguna subclave
+            //    es más vieja), solo se proponen las subclaves de la ventana, nunca la del editor entera
+            foreach (string par in new[] { @"HKLM\SOFTWARE", @"HKLM\SOFTWARE\WOW6432Node", @"HKCU\SOFTWARE" })
+                try
+                {
+                    using (var pk = OpenKey(par, false))
+                        if (pk != null)
+                            foreach (string sub in pk.GetSubKeyNames())
+                            {
+                                if (RegBlock.Contains(Norm(sub))) continue;
+                                using (var k = pk.OpenSubKey(sub))
+                                {
+                                    if (k == null || !inW(InstallTracker.LastWrite(k))) continue;
+                                    bool older = false; var hits = new List<string>();
+                                    foreach (string s2 in k.GetSubKeyNames())
+                                        using (var k2 = k.OpenSubKey(s2))
+                                        {
+                                            if (k2 == null) continue; DateTime lw2 = InstallTracker.LastWrite(k2);
+                                            if (lw2 < a) older = true; else if (inW(lw2)) hits.Add(s2);
+                                        }
+                                    if (!older) add(LeftKind.RegKey, par + "\\" + sub, null, sub);
+                                    else foreach (string h in hits) add(LeftKind.RegKey, par + "\\" + sub + "\\" + h, null, h);
+                                }
+                            }
+                }
+                catch { }
+            // 4) servicios y drivers cuya clave se escribió en esa ventana y cuyo ejecutable no es de Windows
+            try
+            {
+                string win = T(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+                using (var sv = OpenKey(@"HKLM\SYSTEM\CurrentControlSet\Services", false))
+                    if (sv != null)
+                        foreach (string s in sv.GetSubKeyNames())
+                            using (var k = sv.OpenSubKey(s))
+                            {
+                                if (k == null || !inW(InstallTracker.LastWrite(k))) continue;
+                                string img = Environment.ExpandEnvironmentVariables(Convert.ToString(k.GetValue("ImagePath"))).Replace(@"\??\", "");
+                                if (img.Length == 0 || img.IndexOf(win + "\\", StringComparison.OrdinalIgnoreCase) >= 0 || img.StartsWith(@"\SystemRoot\", StringComparison.OrdinalIgnoreCase) || img.StartsWith(@"System32\", StringComparison.OrdinalIgnoreCase)) continue;
+                                // el ejecutable del servicio también tiene que ser de esa hora (la clave se reescribe con cualquier cambio de configuración)
+                                string exe = ProgCore.ExePath(img); if (exe.Length == 0 || otherPath(exe) || !inW(created(exe))) continue;
+                                if (!have.Add("svc|" + s)) continue;
+                                res.Add(new Leftover { Kind = LeftKind.Service, Path = s, Why = "servicio " + why, Sure = c.Match(Norm(s)) == 2 });
+                            }
+            }
+            catch { }
+            // 5) tareas programadas creadas en esa ventana
+            try
+            {
+                string troot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "Tasks");
+                foreach (string d in LnkDirs(troot))
+                    foreach (string f in Directory.GetFiles(d))
+                    {
+                        string rel = f.Substring(troot.Length);
+                        if (rel.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase) || !inW(created(f))) continue;
+                        add(LeftKind.Task, rel, null, Path.GetFileName(f));
+                    }
+            }
+            catch { }
+            // 6) diario USN: si todavía llega a esa fecha, los archivos y carpetas creados en esa ventana en cualquier sitio
+            bool covered;
+            foreach (var kv in Usn.CreatedBetween(a, b, out covered))
+                if (!skip(kv.Key)) add(kv.Value ? LeftKind.Dir : LeftKind.File, kv.Key, null, Path.GetFileNameWithoutExtension(kv.Key));
+        }
+
+        public static List<Leftover> Scan(ProgInfo p, Action<string> say) { return Scan(p, say, null); }
+
+        // ix: índice de «Classes» ya leído (con varios programas se construye una vez y se pasa a todos); null = se lee aquí si hace falta
+        public static List<Leftover> Scan(ProgInfo p, Action<string> say, RefIndex ix)
         {
             var res = new List<Leftover>();
             var c = new Ctx { Ex = ProtectedExact() };
@@ -147,12 +625,31 @@ namespace CajaGigaTech
             string loc = T(p.Location);
             if (loc.Length >= 8 && !IsProtected(loc, c.Ex)) { c.Loc = loc; string ln = Norm(Path.GetFileName(loc)); if (ln.Length >= 4 && !GenericLeaf.Contains(ln)) c.Names.Add(ln); }
             string pub = CleanPublisher(p.Publisher); if (pub.Length >= 4 && !c.Names.Contains(pub)) c.PubN = pub;
-            if (c.Names.Count == 0 && c.Loc.Length == 0) return res;
+            // 0) rastro de instalación: si el programa se instaló con «Instalar con rastreo», está anotado TODO lo que creó
+            var tr = InstallTracker.ForProgram(p);
+            if (tr != null)
+            {
+                if (say != null) say("Usando el rastro de instalación…");
+                foreach (var it in tr.Items)
+                    if (InstallTracker.Exists(it))
+                        res.Add(new Leftover { Kind = it.Kind, Path = it.Path, ValueName = it.Value, Sure = it.Sure, Why = "anotado al instalarlo (rastreo del " + tr.Start.ToString("dd/MM/yyyy HH:mm") + ")" });
+            }
+            if (c.Names.Count == 0 && c.Loc.Length == 0) { Prune(res); foreach (var l in res) l.Owner = p.Name; return Sorted(res); }
 
             if (say != null) say("Buscando carpetas y accesos directos…");
             ScanFiles(p, c, res);
             if (say != null) say("Buscando en el registro…");
             ScanRegistry(p, c, res);
+            // Además del nombre, se busca POR RUTA: todo lo que en el sistema apunte a la carpeta del programa (COM, menús del clic derecho,
+            // asociaciones, firewall, cachés de Explorer, tareas programadas…). Es lo que más restos encuentra y lo más seguro.
+            if (say != null) say("Buscando referencias a la carpeta del programa…");
+            if (ix == null && c.Loc.Length > 0) ix = BuildIndex();
+            if (ix != null) ScanReferences(c, res, ix);
+            ScanMsi(p, res);
+            if (say != null) say("Buscando tareas programadas…");
+            ScanTasks(c, res);
+            // sin rastro: lo que se creó a la misma hora que el programa (fechas NTFS, registro, servicios, tareas, diario USN)
+            if (tr == null) { if (say != null) say("Buscando lo creado a la misma hora que el programa…"); ScanByTime(p, c, res, ix != null ? ix.Programs : null); }
             Prune(res);
 
             if (say != null) say("Calculando tamaños…");
@@ -171,7 +668,7 @@ namespace CajaGigaTech
 
         static List<Leftover> Sorted(IEnumerable<Leftover> res)
         {
-            return res.OrderBy(l => l.Kind == LeftKind.Dir || l.Kind == LeftKind.File ? 0 : l.Kind == LeftKind.Service ? 2 : 1).ThenBy(l => l.Path, StringComparer.OrdinalIgnoreCase).ToList();
+            return res.OrderBy(l => l.Kind == LeftKind.Dir || l.Kind == LeftKind.File ? 0 : l.Kind == LeftKind.Service ? 2 : l.Kind == LeftKind.Task ? 3 : 1).ThenBy(l => l.Path, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         // Junta los restos de varios programas en una sola lista: lo repetido se une (con todos sus dueños) y se quita lo que ya cae dentro de otra carpeta o clave
@@ -197,6 +694,21 @@ namespace CajaGigaTech
 
         static bool Under(string path, string root) { return root.Length > 0 && path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase); }
 
+        // Dónde suelen quedar los restos: carpetas raíz (se mira su primer nivel), escritorios y menús Inicio (con anclados)
+        static void Places(out List<string> roots, out List<string> desktops, out List<string> startMenus)
+        {
+            roots = new List<string> { Env("ProgramFiles"), Env("ProgramFiles(x86)"), Env("CommonProgramFiles"), Env("CommonProgramFiles(x86)"), Env("ProgramData"), Env("ProgramData") + @"\Microsoft\Windows\Start Menu\Programs" };
+            desktops = new List<string> { Env("Public") + @"\Desktop" };
+            startMenus = new List<string> { Env("ProgramData") + @"\Microsoft\Windows\Start Menu\Programs" };
+            foreach (var pr in ProfileDirs())
+            {
+                roots.AddRange(new[] { pr + @"\AppData\Roaming", pr + @"\AppData\Local", pr + @"\AppData\Local\Programs", pr + @"\AppData\LocalLow", pr + @"\AppData\Roaming\Microsoft\Windows\Start Menu\Programs" });
+                desktops.Add(pr + @"\Desktop"); startMenus.Add(pr + @"\AppData\Roaming\Microsoft\Windows\Start Menu\Programs");
+                startMenus.Add(pr + @"\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch");      // incluye «User Pinned\TaskBar» (anclados a la barra de tareas)
+            }
+            roots = roots.Where(r => r.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
         static void ScanFiles(ProgInfo p, Ctx c, List<Leftover> res)
         {
             // 1) la propia carpeta de instalación
@@ -206,14 +718,7 @@ namespace CajaGigaTech
                 res.Add(new Leftover { Kind = LeftKind.Dir, Path = c.Loc, Why = "carpeta de instalación del programa", Sure = known || c.Match(Norm(Path.GetFileName(c.Loc))) > 0 });
             }
             // 2) carpetas con el nombre del programa (o del editor / programa) en los lugares habituales
-            var roots = new List<string> { Env("ProgramFiles"), Env("ProgramFiles(x86)"), Env("ProgramData"), Env("ProgramData") + @"\Microsoft\Windows\Start Menu\Programs" };
-            var desktops = new List<string> { Env("Public") + @"\Desktop" };
-            var startMenus = new List<string> { Env("ProgramData") + @"\Microsoft\Windows\Start Menu\Programs" };
-            foreach (var pr in ProfileDirs())
-            {
-                roots.AddRange(new[] { pr + @"\AppData\Roaming", pr + @"\AppData\Local", pr + @"\AppData\Local\Programs", pr + @"\AppData\LocalLow", pr + @"\AppData\Roaming\Microsoft\Windows\Start Menu\Programs" });
-                desktops.Add(pr + @"\Desktop"); startMenus.Add(pr + @"\AppData\Roaming\Microsoft\Windows\Start Menu\Programs");
-            }
+            List<string> roots, desktops, startMenus; Places(out roots, out desktops, out startMenus);
             foreach (string root in roots.Where(r => r.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
                 foreach (string d in SafeDirs(root))
                 {
@@ -228,28 +733,77 @@ namespace CajaGigaTech
                         try { if (inner.Count > 0 && Directory.GetFileSystemEntries(d).Length == inner.Count) res.Add(new Leftover { Kind = LeftKind.Dir, Path = d, Why = "carpeta del editor (queda vacía al borrar el programa)", Sure = true }); } catch { }
                     }
                 }
-            // 3) accesos directos (menú Inicio y escritorio): los que apuntan a la carpeta del programa o se llaman como él
-            foreach (string dir in startMenus.Concat(desktops).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+            // 3) accesos directos (menú Inicio con TODAS sus subcarpetas, anclados y escritorio): los que apuntan a la carpeta del programa o se llaman como él
+            var lnkHits = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string dir in startMenus.Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).SelectMany(LnkDirs).Concat(desktops.Where(x => x.Length > 0)).Distinct(StringComparer.OrdinalIgnoreCase))
                 foreach (string f in Lnks(dir))
                 {
+                    int before = res.Count;
                     int m = c.Match(Norm(Path.GetFileNameWithoutExtension(f)));
                     string target = LnkTarget(f); bool inLoc = c.Loc.Length > 0 && target.Length > 0 && (Under(target, c.Loc) || target.Equals(c.Loc, StringComparison.OrdinalIgnoreCase));
                     bool broken = target.Length > 0 && !File.Exists(target) && !Directory.Exists(target);
                     if (inLoc) res.Add(new Leftover { Kind = LeftKind.File, Path = f, Why = "acceso directo a la carpeta del programa", Sure = true });
                     else if (m > 0 && broken) res.Add(new Leftover { Kind = LeftKind.File, Path = f, Why = "acceso directo roto con el nombre del programa", Sure = m == 2 });
                     else if (m == 2) res.Add(new Leftover { Kind = LeftKind.File, Path = f, Why = "acceso directo con el nombre del programa (apunta a otro sitio)", Sure = false });
+                    if (res.Count > before && res[res.Count - 1].Sure) lnkHits.Add(f);
                 }
+            // 4) subcarpeta del menú Inicio que se queda vacía al quitar esos accesos (p. ej. «Inicio\Programas\Foo» con «Foo.lnk» y «Desinstalar Foo.lnk»)
+            var smRoots = new HashSet<string>(startMenus.Select(T).Where(s => s.EndsWith(@"\Start Menu\Programs", StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);   // nunca Quick Launch / anclados
+            foreach (var g in lnkHits.GroupBy(f => T(Path.GetDirectoryName(f)), StringComparer.OrdinalIgnoreCase))
+            {
+                if (smRoots.Contains(g.Key) || !smRoots.Any(r => Under(g.Key, r)) || IsProtected(g.Key, c.Ex)) continue;
+                try
+                {
+                    var rest = Directory.GetFileSystemEntries(g.Key).Where(e => !Path.GetFileName(e).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) && !g.Contains(e, StringComparer.OrdinalIgnoreCase)).ToList();
+                    if (rest.Count == 0) res.Add(new Leftover { Kind = LeftKind.Dir, Path = g.Key, Why = "carpeta del menú Inicio del programa (queda vacía)", Sure = true });
+                }
+                catch { }
+            }
+        }
+
+        // La carpeta y todas sus subcarpetas (sin seguir enlaces); para recorrer el menú Inicio entero
+        static IEnumerable<string> LnkDirs(string root)
+        {
+            var r = new List<string>(); var st = new Stack<string>(); if (Directory.Exists(root)) st.Push(root);
+            while (st.Count > 0 && r.Count < 3000)
+            {
+                string d = st.Pop(); r.Add(d);
+                try { foreach (string s in Directory.GetDirectories(d)) { try { if ((File.GetAttributes(s) & FileAttributes.ReparsePoint) == 0) st.Push(s); } catch { } } } catch { }
+            }
+            return r;
         }
 
         static object wsh;
+        // destino de cada acceso directo, recordado mientras el .lnk no cambie (resolverlo por COM es lento y el menú Inicio tiene cientos)
+        static readonly Dictionary<string, KeyValuePair<DateTime, string>> lnkCache = new Dictionary<string, KeyValuePair<DateTime, string>>(StringComparer.OrdinalIgnoreCase);
         public static string LnkTarget(string f)
         {
-            try
+            DateTime mt; try { mt = File.GetLastWriteTimeUtc(f); } catch { return ""; }
+            lock (lnkCache)
             {
-                if (wsh == null) wsh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                dynamic sh = wsh; dynamic l = sh.CreateShortcut(f); return Convert.ToString(l.TargetPath);
+                KeyValuePair<DateTime, string> c; if (lnkCache.TryGetValue(f, out c) && c.Key == mt) return c.Value;
+                string t = "";
+                try
+                {
+                    if (wsh == null) wsh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                    dynamic sh = wsh; dynamic l = sh.CreateShortcut(f); t = Convert.ToString(l.TargetPath);
+                }
+                catch { }
+                lnkCache[f] = new KeyValuePair<DateTime, string>(mt, t); return t;
             }
-            catch { return ""; }
+        }
+
+        // texto de cada tarea programada, recordado mientras el archivo no cambie
+        static readonly Dictionary<string, KeyValuePair<DateTime, string>> taskCache = new Dictionary<string, KeyValuePair<DateTime, string>>(StringComparer.OrdinalIgnoreCase);
+        static string TaskXml(string f)
+        {
+            DateTime mt; try { mt = File.GetLastWriteTimeUtc(f); } catch { return null; }
+            lock (taskCache)
+            {
+                KeyValuePair<DateTime, string> c; if (taskCache.TryGetValue(f, out c) && c.Key == mt) return c.Value;
+                string x; try { x = File.ReadAllText(f); } catch { x = null; }
+                taskCache[f] = new KeyValuePair<DateTime, string>(mt, x); return x;
+            }
         }
 
         static void ScanRegistry(ProgInfo p, Ctx c, List<Leftover> res)
@@ -257,13 +811,15 @@ namespace CajaGigaTech
             // 1) la entrada de «Programas y características», si todavía está
             try { using (var k = OpenKey(p.RegPath, false)) if (k != null) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = p.RegPath, Why = "entrada en Programas y características", Sure = true }); } catch { }
 
-            foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+            foreach (var root in Roots())
             {
-                string hn = hive == RegistryHive.LocalMachine ? "HKLM" : "HKCU";
-                using (var bk = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64))
+                string hn = root; bool lm = hn == "HKLM";
+                string dummy;
+                using (var bk = OpenRoot(hn + "\\x", out dummy))
                 {
+                    if (bk == null) continue;
                     // 2) HKLM|HKCU\SOFTWARE[\WOW6432Node]\<programa> y \<editor>\<programa>
-                    var parents = hive == RegistryHive.LocalMachine ? new[] { "SOFTWARE", @"SOFTWARE\WOW6432Node" } : new[] { "SOFTWARE" };
+                    var parents = lm ? new[] { "SOFTWARE", @"SOFTWARE\WOW6432Node" } : new[] { "SOFTWARE" };
                     foreach (string par in parents)
                         try
                         {
@@ -297,16 +853,21 @@ namespace CajaGigaTech
                                 foreach (string vn in k.GetValueNames())
                                 {
                                     string data = Convert.ToString(k.GetValue(vn));
-                                    bool inLoc = c.Loc.Length > 0 && data.IndexOf(c.Loc, StringComparison.OrdinalIgnoreCase) >= 0;
+                                    bool inLoc = c.Refs(data);
                                     bool byName = c.Match(Norm(vn)) == 2;
-                                    if (inLoc || byName) res.Add(new Leftover { Kind = LeftKind.RegValue, Path = hn + "\\" + rp, ValueName = vn, Why = inLoc ? "arranque automático desde la carpeta del programa" : "arranque automático con el nombre del programa", Sure = inLoc });
+                                    if (!inLoc && !byName) continue;
+                                    res.Add(new Leftover { Kind = LeftKind.RegValue, Path = hn + "\\" + rp, ValueName = vn, Why = inLoc ? "arranque automático desde la carpeta del programa" : "arranque automático con el nombre del programa", Sure = inLoc });
+                                    // el interruptor «activado/desactivado» que guarda el Administrador de tareas para esa misma entrada
+                                    foreach (string sa in new[] { "Run", "Run32" })
+                                        using (var ak = bk.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\" + sa))
+                                            if (ak != null && ak.GetValue(vn) != null) res.Add(new Leftover { Kind = LeftKind.RegValue, Path = hn + @"\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\" + sa, ValueName = vn, Why = "estado de arranque (Administrador de tareas)", Sure = inLoc });
                                 }
                             }
                         }
                         catch { }
 
-                    // 4) «App Paths» que apuntan a la carpeta del programa
-                    if (hive == RegistryHive.LocalMachine && c.Loc.Length > 0)
+                    // 4) «App Paths» que apuntan a la carpeta del programa (de equipo y de cada usuario)
+                    if (c.Loc.Length > 0)
                         try
                         {
                             using (var ap = bk.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"))
@@ -314,14 +875,15 @@ namespace CajaGigaTech
                                     foreach (string s in ap.GetSubKeyNames())
                                         using (var k = ap.OpenSubKey(s))
                                         {
+                                            if (k == null) continue;
                                             string d = Convert.ToString(k.GetValue("")) + "|" + Convert.ToString(k.GetValue("Path"));
-                                            if (d.IndexOf(c.Loc, StringComparison.OrdinalIgnoreCase) >= 0) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + s, Why = "ruta de aplicación del programa", Sure = true });
+                                            if (c.Refs(d)) res.Add(new Leftover { Kind = LeftKind.RegKey, Path = hn + @"\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + s, Why = "ruta de aplicación del programa", Sure = true });
                                         }
                         }
                         catch { }
 
                     // 5) servicios cuyo ejecutable está en la carpeta del programa
-                    if (hive == RegistryHive.LocalMachine && c.Loc.Length > 0)
+                    if (lm && c.Loc.Length > 0)
                         try
                         {
                             using (var sv = bk.OpenSubKey(@"SYSTEM\CurrentControlSet\Services"))
@@ -331,7 +893,7 @@ namespace CajaGigaTech
                                         {
                                             if (k == null) continue;
                                             string img = Convert.ToString(k.GetValue("ImagePath"));
-                                            if (img.IndexOf(c.Loc, StringComparison.OrdinalIgnoreCase) >= 0) res.Add(new Leftover { Kind = LeftKind.Service, Path = s, Why = "servicio: " + Convert.ToString(k.GetValue("DisplayName")), Sure = true });
+                                            if (c.Refs(img)) res.Add(new Leftover { Kind = LeftKind.Service, Path = s, Why = "servicio: " + Convert.ToString(k.GetValue("DisplayName")), Sure = true });
                                         }
                         }
                         catch { }
@@ -355,13 +917,40 @@ namespace CajaGigaTech
             });
         }
 
-        // ---------------------------------------------------- registro por ruta completa («HKLM\...», «HKCU\...»)
+        // ---------------------------------------------------- registro por ruta completa («HKLM\...», «HKCU\...», «HKU\S-1-5-21-…\...»)
+        // Devuelve la raíz abierta (vista de 64 bits) y en «sub» el resto de la ruta. Para HKU la raíz ya es la del usuario.
+        public static RegistryKey OpenRoot(string full, out string sub)
+        {
+            sub = ""; int i = full.IndexOf('\\'); if (i < 0) return null;
+            string h = full.Substring(0, i); sub = full.Substring(i + 1);
+            if (h.Equals("HKLM", StringComparison.OrdinalIgnoreCase)) return RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            if (h.Equals("HKCU", StringComparison.OrdinalIgnoreCase)) return RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+            if (h.Equals("HKU", StringComparison.OrdinalIgnoreCase))
+            {
+                int j = sub.IndexOf('\\'); string sid = j < 0 ? sub : sub.Substring(0, j); sub = j < 0 ? "" : sub.Substring(j + 1);
+                using (var u = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64)) return u.OpenSubKey(sid, true) ?? u.OpenSubKey(sid);
+            }
+            return null;
+        }
+
         public static RegistryKey OpenKey(string full, bool write)
         {
-            int i = full.IndexOf('\\'); if (i < 0) return null;
-            string h = full.Substring(0, i), sub = full.Substring(i + 1);
-            var hive = h.Equals("HKLM", StringComparison.OrdinalIgnoreCase) ? RegistryHive.LocalMachine : RegistryHive.CurrentUser;
-            using (var b = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64)) return b.OpenSubKey(sub, write);
+            string sub; using (var b = OpenRoot(full, out sub)) return b == null ? null : (sub.Length == 0 ? null : b.OpenSubKey(sub, write));
+        }
+
+        // Raíces que se revisan: el equipo, el usuario actual y los DEMÁS perfiles con sesión cargada (HKU\S-1-5-21-…)
+        static List<string> Roots()
+        {
+            var r = new List<string> { "HKLM", "HKCU" };
+            try
+            {
+                string me = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+                using (var u = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64))
+                    foreach (string s in u.GetSubKeyNames())
+                        if (Regex.IsMatch(s, @"^S-1-5-21-[\d\-]+$") && !s.Equals(me, StringComparison.OrdinalIgnoreCase)) r.Add(@"HKU\" + s);
+            }
+            catch { }
+            return r;
         }
 
         // Procesos en marcha que se ejecutan desde alguna de esas carpetas (el desinstalador no puede borrar archivos en uso)
@@ -406,7 +995,8 @@ namespace CajaGigaTech
             Action<string> step = delegate (string what) { done++; if (progress != null) progress(done, total, what); };
             // 1) copia de seguridad de las claves de registro que se van a tocar
             var keys = items.Where(l => l.Kind == LeftKind.RegKey || l.Kind == LeftKind.RegValue).Select(l => l.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if (keys.Count > 0)
+            var tasks = items.Where(l => l.Kind == LeftKind.Task).ToList();
+            if (keys.Count > 0 || tasks.Count > 0)
             {
                 try
                 {
@@ -414,9 +1004,19 @@ namespace CajaGigaTech
                     backupDir = Path.Combine(pd, @"GigaTech\RespaldoDesinstalar\" + Safe(progName) + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
                     Directory.CreateDirectory(backupDir); int n = 0;
                     foreach (string k in keys) Sys.Run("reg.exe", "export \"" + k + "\" \"" + Path.Combine(backupDir, (++n).ToString("00") + ".reg") + "\" /y", null, 60000, false);
-                    log("Copia de seguridad del registro (para deshacer): " + backupDir);
+                    // tareas: se guarda su XML (se pueden volver a importar con «schtasks /create /xml»)
+                    string tdir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "Tasks");
+                    foreach (var t in tasks) try { File.Copy(tdir + t.Path, Path.Combine(backupDir, "Tarea_" + Safe(t.Path.Trim('\\')) + ".xml"), true); } catch { }
+                    log("Copia de seguridad (registro y tareas, para deshacer): " + backupDir);
                 }
-                catch (Exception ex) { log("No se pudo hacer la copia del registro: " + ex.Message); backupDir = null; }
+                catch (Exception ex) { log("No se pudo hacer la copia de seguridad: " + ex.Message); backupDir = null; }
+            }
+            // 1b) tareas programadas (antes que los archivos: así no vuelven a lanzar el programa)
+            foreach (var l in tasks)
+            {
+                step("Tarea: " + l.Path);
+                int rc = Sys.Run("schtasks.exe", "/delete /tn \"" + l.Path + "\" /f", null, 30000, false);
+                log((rc == 0 ? "✔ Tarea programada eliminada: " : "✖ No se pudo eliminar la tarea: ") + l.Path);
             }
             // 2) servicios (primero, para que suelten sus archivos)
             foreach (var l in items.Where(x => x.Kind == LeftKind.Service))
@@ -430,8 +1030,8 @@ namespace CajaGigaTech
             foreach (var l in items.Where(x => x.Kind == LeftKind.File))
             {
                 step(l.Path);
-                try { ClearAttr(l.Path); File.Delete(l.Path); log("✔ " + l.Path); }
-                catch { if (MoveFileEx(l.Path, null, DelayUntilReboot)) { reboot = true; log("⏳ En uso, se borrará al reiniciar: " + l.Path); } else log("✖ No se pudo borrar: " + l.Path); }
+                if (TryDelete(l.Path)) log("✔ " + l.Path);
+                else { if (MoveFileEx(l.Path, null, DelayUntilReboot)) { reboot = true; log("⏳ En uso, se borrará al reiniciar: " + l.Path); } else log("✖ No se pudo borrar: " + l.Path); }
             }
             foreach (var l in items.Where(x => x.Kind == LeftKind.Dir))
             {
@@ -445,9 +1045,8 @@ namespace CajaGigaTech
                 step(l.Path);
                 try
                 {
-                    int i = l.Path.IndexOf('\\'); var hive = l.Path.Substring(0, i).Equals("HKLM", StringComparison.OrdinalIgnoreCase) ? RegistryHive.LocalMachine : RegistryHive.CurrentUser;
-                    string sub = l.Path.Substring(i + 1);
-                    using (var b = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64)) b.DeleteSubKeyTree(sub, false);
+                    string sub;
+                    using (var b = LeftoverScanner.OpenRoot(l.Path, out sub)) { if (b == null || sub.Length == 0) throw new Exception("ruta de registro no válida"); b.DeleteSubKeyTree(sub, false); }
                     log("✔ Clave de registro: " + l.Path);
                 }
                 catch (Exception ex) { log("✖ " + l.Path + ": " + ex.Message); }
@@ -462,6 +1061,21 @@ namespace CajaGigaTech
         }
         static void ClearAttr(string p) { try { File.SetAttributes(p, FileAttributes.Normal); } catch { } }
 
+        // Borra un archivo; si está en uso, reintenta un momento (un proceso recién cerrado tarda en soltarlo), como hace Uninstall Tool
+        static bool TryDelete(string f)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                try { ClearAttr(f); File.Delete(f); return true; }
+                catch (FileNotFoundException) { return true; }
+                catch (DirectoryNotFoundException) { return true; }
+                catch (UnauthorizedAccessException) { if (i == 0) ClearAttr(f); else return false; }      // sin permiso: reintentar no sirve
+                catch (IOException) { }
+                Thread.Sleep(150);
+            }
+            return false;
+        }
+
         // Borra una carpeta entera. Si algo está en uso, lo programa para el próximo reinicio (rb = true) y devuelve false.
         static bool DeleteDir(string dir, Action<string> log, Action<string> step, out bool rb)
         {
@@ -474,8 +1088,8 @@ namespace CajaGigaTech
                 foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).ToList())
                 {
                     step(f);
-                    try { ClearAttr(f); File.Delete(f); log("  ✔ " + f); }
-                    catch { left.Add(f); log("  ⏳ en uso: " + f); }
+                    if (TryDelete(f)) log("  ✔ " + f);
+                    else { left.Add(f); log("  ⏳ en uso: " + f); }
                 }
                 var dirs = Directory.GetDirectories(dir, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length).ToList(); dirs.Add(dir);
                 foreach (string d in dirs) { try { Directory.Delete(d, false); } catch { left.Add(d); } }
@@ -486,322 +1100,6 @@ namespace CajaGigaTech
             foreach (string x in left) { if (MoveFileEx(x, null, DelayUntilReboot)) rb = true; }
             if (rb) MoveFileEx(dir, null, DelayUntilReboot);
             return false;
-        }
-    }
-    // ============================================================ DESINSTALAR PROGRAMAS (lista + asistente)
-    class UninstallForm : ToolBase
-    {
-        ListView lv; TextBox filter; ComboBox cCat; Label st; List<ProgInfo> all = new List<ProgInfo>(); int sortCol = 0; bool desc, busy;
-        Button bU, bQ, bF, bE, bX, bR; PBar wiz;
-
-        public UninstallForm() : base("Desinstalar programas", "Desinstala y limpia los restos que deja cada programa: carpetas, accesos directos y registro", 980, 620)
-        {
-            var top = new Panel { Dock = DockStyle.Top, Height = Sc(44) };
-            top.Controls.Add(new Label { Text = "Buscar", AutoSize = true, ForeColor = Brand.Muted, Location = new Point(Sc(12), Sc(14)) });
-            filter = new TextBox { Location = new Point(Sc(62), Sc(10)), Width = Sc(260) }; top.Controls.Add(filter);
-            top.Controls.Add(new Label { Text = "Mostrar", AutoSize = true, ForeColor = Brand.Muted, Location = new Point(Sc(346), Sc(14)) });
-            cCat = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(404), Sc(10)), Width = Sc(300) };
-            cCat.Items.AddRange(new object[] { "Programas instalados", "Instalados en los últimos 30 días", "Actualizaciones, componentes y ocultos" }); cCat.SelectedIndex = 0; top.Controls.Add(cCat);
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false, MultiSelect = true };       // Ctrl / Mayús = varios programas a la vez
-            lv.Columns.Add("Programa", Sc(380)); lv.Columns.Add("Versión", Sc(110)); lv.Columns.Add("Editor", Sc(200)); lv.Columns.Add("Instalado", Sc(90)); lv.Columns.Add("Tamaño", Sc(90));
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), 0, Sc(12), Sc(4)) }; host.Controls.Add(lv);
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
-            bU = Btn("Desinstalar", true, 120); bQ = Btn("Silenciosa", false, 100); bF = Btn("Forzar borrado", false, 120); bE = Btn("Quitar de la lista", false, 130); bX = Btn("Exportar", false, 90); bR = Btn("Actualizar", false, 90);
-            st = new Label { AutoSize = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
-            bar.Controls.AddRange(new Control[] { bU, bQ, bF, bE, bX, bR, st });
-            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bR, bX, bE, bF, bQ, bU }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } };
-            bar.Resize += delegate { place(); };
-            wiz = new PBar(Sc) { Visible = false };
-            Compose(host, bar, wiz, top); place();
-            var tt = new ToolTip();
-            tt.SetToolTip(bU, "Ejecuta el desinstalador del programa y luego busca los restos que deje para que elijas qué borrar");
-            tt.SetToolTip(bQ, "Igual, pero sin ventanas del desinstalador (si el programa lo permite)");
-            tt.SetToolTip(bF, "NO ejecuta el desinstalador: busca y borra lo que pertenece al programa. Para programas rotos o ya borrados a mano");
-            tt.SetToolTip(bE, "Solo quita la entrada de esta lista (no borra archivos). Para entradas rotas");
-            lv.ColumnClick += delegate (object s, ColumnClickEventArgs e) { if (e.Column == sortCol) desc = !desc; else { sortCol = e.Column; desc = false; } Fill(); };
-            filter.TextChanged += delegate { Fill(); };
-            cCat.SelectedIndexChanged += delegate { Fill(); };
-            bR.Click += delegate { Load(); };
-            bU.Click += delegate { Uninstall(false); };
-            bQ.Click += delegate { Uninstall(true); };
-            bF.Click += delegate { Force(); };
-            bE.Click += delegate { RemoveEntry(); };
-            lv.DoubleClick += delegate { Uninstall(false); };
-            bX.Click += delegate
-            {
-                using (var d = new SaveFileDialog { Filter = "CSV|*.csv", FileName = "Programas_" + Environment.MachineName + ".csv" })
-                    if (d.ShowDialog() == DialogResult.OK)
-                        File.WriteAllLines(d.FileName, new[] { "Programa;Versión;Editor;Instalado;Tamaño KB" }.Concat(all.Where(p => !p.IsSystem).Select(p => p.Name + ";" + p.Version + ";" + p.Publisher + ";" + p.Date + ";" + p.SizeKb)).ToArray(), Encoding.UTF8);
-            };
-            Shown += delegate { Load(); };
-        }
-
-        void SetBusy(bool b) { busy = b; foreach (var x in new[] { bU, bQ, bF, bE, bR }) x.Enabled = !b; }
-
-        void Load()
-        {
-            st.Text = "Leyendo…";
-            var th = Brand.Work(this, delegate () { var l = ProgCore.List(true); UI(delegate { all = l; Fill(); }); });
-            th.IsBackground = true; th.Start();
-        }
-
-        void Fill()
-        {
-            string f = filter.Text.Trim().ToLowerInvariant(); int cat = Math.Max(0, cCat.SelectedIndex); var limit = DateTime.Today.AddDays(-30);
-            IEnumerable<ProgInfo> q = all.Where(p => cat == 2 ? p.IsSystem : (!p.IsSystem && (cat == 0 || (p.Installed.HasValue && p.Installed.Value >= limit))));
-            q = q.Where(p => f == "" || p.Name.ToLowerInvariant().Contains(f) || p.Publisher.ToLowerInvariant().Contains(f));
-            Func<ProgInfo, object> key = delegate (ProgInfo p) { switch (sortCol) { case 1: return p.Version; case 2: return p.Publisher; case 3: return p.Installed.HasValue ? p.Installed.Value : DateTime.MinValue; case 4: return p.SizeKb; default: return p.Name; } };
-            q = desc ? q.OrderByDescending(key) : q.OrderBy(key);
-            lv.BeginUpdate(); lv.Items.Clear();
-            foreach (var p in q)
-            {
-                var it = new ListViewItem(new[] { p.Name, p.Version, p.Publisher, p.Date, p.SizeKb > 0 ? Sys.Fmt(p.SizeKb * 1024) : "" }) { Tag = p };
-                if (cat == 0 && p.Installed.HasValue && p.Installed.Value >= limit) it.BackColor = Color.FromArgb(232, 244, 232);       // recién instalados, resaltados
-                lv.Items.Add(it);
-            }
-            lv.EndUpdate(); st.Text = lv.Items.Count + " programas  ·  Ctrl o Mayús para elegir varios";
-        }
-
-        List<ProgInfo> SelectedProgs()
-        {
-            var l = lv.SelectedItems.Cast<ListViewItem>().Select(i => (ProgInfo)i.Tag).ToList();
-            if (l.Count == 0) st.Text = "Selecciona uno o más programas de la lista (Ctrl o Mayús para elegir varios).";
-            return l;
-        }
-
-        static string Names(List<ProgInfo> l) { return string.Join("\n", l.Take(12).Select(p => "  • " + p.Name).ToArray()) + (l.Count > 12 ? "\n  … y " + (l.Count - 12) + " más" : ""); }
-
-        void Uninstall(bool quiet)
-        {
-            if (busy) return; var sel = SelectedProgs(); if (sel.Count == 0) return;
-            if (sel.Count == 1)
-            {
-                var p = sel[0];
-                if (string.IsNullOrEmpty(p.Uninstall)) { GigaBox.Show(this, "«" + p.Name + "» no tiene desinstalador.\n\nSi quieres limpiarlo igualmente, usa «Forzar borrado».", "Desinstalar"); return; }
-                if (quiet && ProgCore.Command(p, true) == null) { GigaBox.Show(this, "Este programa no tiene desinstalación silenciosa conocida. Usa «Desinstalar».", "Silenciosa"); return; }
-                if (GigaBox.Show(this, "¿Desinstalar «" + p.Name + "»?\n\nPrimero se ejecuta su desinstalador. Después se buscan los restos que deje (carpetas, accesos directos, registro) y tú eliges qué borrar.", "Desinstalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                Wizard(sel, quiet, false); return;
-            }
-            // varios a la vez
-            var ok = sel.Where(p => !string.IsNullOrEmpty(p.Uninstall)).ToList(); int sin = sel.Count - ok.Count;
-            if (ok.Count == 0) { GigaBox.Show(this, "Ninguno de los programas elegidos tiene desinstalador. Usa «Forzar borrado».", "Desinstalar"); return; }
-            string msg = "Se desinstalarán " + ok.Count + " programas, uno tras otro:\n\n" + Names(ok) + (sin > 0 ? "\n\nSe omiten " + sin + " sin desinstalador (para esos usa «Forzar borrado»)." : "") + "\n\n" +
-                (quiet ? "Se usa la desinstalación silenciosa cuando el programa la tiene; los demás mostrarán su ventana." : "Cada desinstalador mostrará su ventana: ve contestándolas una a una.") +
-                "\n\nAl terminar verás UNA sola lista con los restos de todos, con los seguros ya marcados. Los que se cancelen o fallen se saltan. ¿Continuar?";
-            if (GigaBox.Show(this, msg, "Desinstalar varios programas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            Wizard(ok, quiet, false);
-        }
-
-        void Force()
-        {
-            if (busy) return; var sel = SelectedProgs(); if (sel.Count == 0) return;
-            string que = sel.Count == 1 ? "«" + sel[0].Name + "»" : sel.Count + " programas:\n\n" + Names(sel) + "\n";
-            if (GigaBox.Show(this, "Forzar el borrado de " + que + " NO ejecuta " + (sel.Count == 1 ? "su desinstalador" : "sus desinstaladores") + ": solo busca lo que pertenece " + (sel.Count == 1 ? "al programa" : "a esos programas") + " (carpetas, accesos directos, registro) y te lo muestra para borrarlo.\n\nÚsalo solo con programas rotos, que no se desinstalan o que ya se borraron a mano.\n\n¿Continuar?", "Forzar borrado", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            Wizard(sel, false, true);
-        }
-
-        void RemoveEntry()
-        {
-            if (busy) return; var sel = SelectedProgs(); if (sel.Count == 0) return;
-            string que = sel.Count == 1 ? "«" + sel[0].Name + "»" : sel.Count + " programas:\n\n" + Names(sel) + "\n";
-            if (GigaBox.Show(this, "Se quitará " + que + " de esta lista (de Programas y características).\n\nNO se borra ningún archivo del programa. Úsalo solo con entradas rotas. Se guarda una copia de las claves para deshacerlo. ¿Continuar?", "Quitar de la lista", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            string bk; LeftoverRemover.Run(sel.Select(p => new Leftover { Kind = LeftKind.RegKey, Path = p.RegPath }).ToList(), sel.Count == 1 ? sel[0].Name : sel.Count + " programas", delegate (string s) { }, out bk);
-            st.Text = (sel.Count == 1 ? "Entrada quitada" : sel.Count + " entradas quitadas") + (bk != null ? " (copia en " + bk + ")" : ""); Load();
-        }
-
-        // Para cada programa: desinstalador (si no es «forzar») → buscar restos. Al final, UNA sola lista de restos para revisar y borrar.
-        // En una sola desinstalación, si el programa sigue en la lista al terminar (¿se canceló?) se pregunta; en masa simplemente se salta
-        // ese programa y se avisa al final, para no proponer borrar algo cuya desinstalación el usuario canceló.
-        void Wizard(List<ProgInfo> progs, bool quiet, bool force)
-        {
-            SetBusy(true); bool batch = progs.Count > 1; wiz.Visible = true; wiz.Active = true; wiz.Set(-1, "Preparando…", "");
-            Action<int, string> stage = delegate (int pct, string text) { UI(delegate { wiz.Set(pct, text, batch ? "" : ""); st.Text = text; }); Brand.Percent(this, pct); Brand.Status(this, text); };
-            var th = Brand.Work(this, delegate ()
-            {
-                var found = new List<Leftover>(); var skipped = new List<string>(); bool skipAll = false; int n = 0;
-                try
-                {
-                    foreach (var p in progs)
-                    {
-                        n++; string tag = batch ? " (" + n + " de " + progs.Count + ")" : ""; int basePct = batch ? (n - 1) * 100 / progs.Count : -1;
-                        LeftoverScanner.Prepare(p);                                                 // se anota la carpeta de instalación mientras todo existe
-                        if (!force)
-                        {
-                            string silent = quiet ? ProgCore.Command(p, true) : null; string cmd = silent ?? ProgCore.Command(p, false);
-                            if (cmd == null) { skipped.Add(p.Name + " (sin desinstalador)"); continue; }
-                            stage(basePct, "Desinstalando " + p.Name + tag + "  (usa la ventana del desinstalador)");
-                            try { var ps = Process.Start(new ProcessStartInfo("cmd.exe", "/c \"" + cmd + "\"") { UseShellExecute = false, CreateNoWindow = silent != null }); ps.WaitForExit(30 * 60 * 1000); } catch { }
-                            // algunos desinstaladores se relanzan y terminan antes de acabar: se espera a que su entrada desaparezca
-                            for (int i = 0; i < 30; i++) { using (var k = LeftoverScanner.OpenKey(p.RegPath, false)) if (k == null) break; stage(basePct, "Esperando a que termine el desinstalador de " + p.Name + "… " + (i + 1) + " s"); Thread.Sleep(1000); }
-                            bool stillThere; using (var k = LeftoverScanner.OpenKey(p.RegPath, false)) stillThere = k != null;
-                            if (batch) { if (stillThere) { skipped.Add(p.Name + " (sigue instalado: se canceló o falló)"); continue; } }
-                            else
-                            {
-                                string q = stillThere
-                                    ? "El desinstalador terminó pero «" + p.Name + "» sigue en la lista. Puede que lo hayas cancelado o que falle.\n\n¿Buscar restos de todas formas? (se propondría borrar también su carpeta)"
-                                    : "«" + p.Name + "» se desinstaló.\n\n¿Buscar ahora los restos que haya dejado en el equipo?";
-                                bool go = (bool)Invoke(new Func<bool>(delegate { return GigaBox.Show(this, q, "Buscar restos", MessageBoxButtons.YesNo, stillThere ? MessageBoxIcon.Warning : MessageBoxIcon.Question, stillThere ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) == DialogResult.Yes; }));
-                                if (!go) { skipAll = true; continue; }
-                            }
-                        }
-                        stage(batch ? basePct + 50 / progs.Count : -1, "Buscando restos de " + p.Name + tag + ": carpetas, accesos directos y registro…");
-                        found.AddRange(LeftoverScanner.Scan(p, null));
-                    }
-                }
-                catch (Exception ex) { UI(delegate { GigaBox.Show(this, "Error: " + ex.Message, "Desinstalar"); }); }
-                UI(delegate
-                {
-                    SetBusy(false); wiz.Active = false; wiz.Visible = false;
-                    if (skipped.Count > 0) GigaBox.Show(this, "No se buscaron restos de estos programas:\n\n" + string.Join("\n", skipped.Take(15).Select(s => "  • " + s).ToArray()), "Programas omitidos", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    if (!skipAll)
-                    {
-                        var items = batch ? LeftoverScanner.Merge(found) : found;
-                        if (items.Count == 0) { if (skipped.Count < progs.Count) Brand.Done(this, batch ? "Desinstalación terminada" : "«" + progs[0].Name + "» desinstalado", batch ? "No quedaron restos de los programas procesados." : "No quedaron restos del programa.", true); }
-                        else using (var dlg = new LeftoversDialog(batch ? progs.Count + " programas" : progs[0].Name, items, batch)) dlg.ShowDialog(this);
-                    }
-                    Load();
-                });
-            });
-            th.IsBackground = true; th.Start();
-        }
-    }
-
-    // ---------------------------------------------------- ventana de revision de restos
-    class LeftoversDialog : ToolBase
-    {
-        ListView lv; Label info, cur; RichTextBox log; Panel logHost; PBar pb; Button bSure, bAll, bNone, bDel, bClose; string label; bool busy; bool updating, multi;
-        // borrado en vivo: el hilo de trabajo anota líneas y progreso; un temporizador los pinta por tandas (así miles de archivos no bloquean la ventana)
-        readonly System.Collections.Concurrent.ConcurrentQueue<string> q = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        volatile int pDone, pTotal; volatile string pCur = ""; System.Windows.Forms.Timer flush; Stopwatch swRemove;
-
-        // label = nombre del programa, o «N programas» cuando es una limpieza en masa (entonces se añade la columna «Programa»)
-        public LeftoversDialog(string label, List<Leftover> items, bool multi) : base("Restos de " + label, multi ? "Revisa lo que dejaron los programas y borra solo lo que quieras" : "Revisa lo que dejó el programa y borra solo lo que quieras", 1060, 660)
-        {
-            this.label = label; this.multi = multi;
-            info = new Label { Dock = DockStyle.Top, Height = Sc(48), Padding = new Padding(Sc(14), Sc(6), Sc(14), 0), ForeColor = Brand.Dark };
-            lv = new ListView { BackColor = Brand.Panel, View = View.Details, FullRowSelect = true, CheckBoxes = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, HideSelection = false, ShowGroups = true };
-            lv.Columns.Add("Elemento", Sc(multi ? 430 : 520)); lv.Columns.Add("Por qué", Sc(multi ? 220 : 250)); lv.Columns.Add("Tamaño", Sc(80)); lv.Columns.Add("Confianza", Sc(80)); if (multi) lv.Columns.Add("Programa", Sc(190));
-            var gF = new ListViewGroup("Archivos y carpetas"); var gR = new ListViewGroup("Registro de Windows"); var gS = new ListViewGroup("Servicios");
-            lv.Groups.AddRange(new[] { gF, gR, gS });
-            foreach (var l in items)
-            {
-                var cols = new List<string> { l.Show, l.Why, l.Size > 0 ? Sys.Fmt(l.Size) : "", l.Sure ? "Segura" : "Revisar" }; if (multi) cols.Add(l.Owner);
-                var it = new ListViewItem(cols.ToArray()) { Tag = l, Checked = l.Sure };
-                it.Group = l.Kind == LeftKind.Dir || l.Kind == LeftKind.File ? gF : l.Kind == LeftKind.Service ? gS : gR;
-                if (!l.Sure) it.ForeColor = Color.FromArgb(150, 90, 0);
-                lv.Items.Add(it);
-            }
-            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Sc(12), 0, Sc(12), Sc(4)) }; host.Controls.Add(lv);
-            log = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 8.5f), WordWrap = false };
-            var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
-            logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(240), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(6)), BackColor = Brand.Bg, Visible = false }; logHost.Controls.Add(logFrame);      // el registro en vivo aparece al borrar
-            pb = new PBar(Sc) { Visible = false };
-            cur = new Label { Dock = DockStyle.Top, Height = Sc(22), Visible = false, AutoEllipsis = true, Font = new Font("Consolas", 8.5f), ForeColor = Color.FromArgb(70, 78, 72), Padding = new Padding(Sc(16), Sc(2), Sc(16), 0), BackColor = Brand.Bg };
-            flush = new System.Windows.Forms.Timer { Interval = 100 }; flush.Tick += delegate { Flush(); };
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(46) };
-            bSure = Btn("Marcar las seguras", false, 140); bAll = Btn("Marcar todo", false, 100); bNone = Btn("Desmarcar todo", false, 120); bDel = Btn("Eliminar lo marcado", true, 160); bClose = Btn("Cerrar", false, 90);
-            bar.Controls.AddRange(new Control[] { bSure, bAll, bNone, bDel, bClose });
-            bSure.Location = new Point(Sc(12), Sc(8)); bAll.Location = new Point(Sc(160), Sc(8)); bNone.Location = new Point(Sc(268), Sc(8));
-            Action place = delegate { bClose.Location = new Point(bar.ClientSize.Width - Sc(12) - bClose.Width, Sc(8)); bDel.Location = new Point(bClose.Left - Sc(8) - bDel.Width, Sc(8)); };
-            bar.Resize += delegate { place(); };
-            Compose(host, logHost, bar, cur, pb, info); place();
-            bSure.Click += delegate { Mark(delegate (Leftover l) { return l.Sure; }); };
-            bAll.Click += delegate { Mark(delegate (Leftover l) { return true; }); };
-            bNone.Click += delegate { Mark(delegate (Leftover l) { return false; }); };
-            bClose.Click += delegate { Close(); };
-            bDel.Click += delegate { DoRemove(); };
-            lv.ItemChecked += delegate { if (!updating) Refresh2(); };
-            Refresh2();
-        }
-
-        void Mark(Func<Leftover, bool> f)
-        {
-            updating = true; foreach (ListViewItem it in lv.Items) it.Checked = f((Leftover)it.Tag); updating = false; Refresh2();
-        }
-
-        void Refresh2()
-        {
-            int n = lv.CheckedItems.Count, dudosos = lv.CheckedItems.Cast<ListViewItem>().Count(i => !((Leftover)i.Tag).Sure);
-            long sz = lv.CheckedItems.Cast<ListViewItem>().Sum(i => ((Leftover)i.Tag).Size);
-            info.Text = lv.Items.Count == 0 ? "No quedan restos." : "Se encontraron " + lv.Items.Count + " restos posibles. Marcados para borrar: " + n + (sz > 0 ? " (" + Sys.Fmt(sz) + ")" : "") +
-                (dudosos > 0 ? "\n⚠ " + dudosos + " marcados son de confianza «Revisar»: confírmalos antes de borrar." : "\nLos de confianza «Revisar» salen desmarcados: míralos antes de marcarlos.");
-            bDel.Enabled = n > 0 && !busy;
-        }
-
-        void L(string s) { q.Enqueue(s); }
-
-        // pinta por tandas lo que el hilo de borrado va anotando, y mueve la barra con el porcentaje real
-        void Flush()
-        {
-            var sb = new StringBuilder(); string s; int n = 0;
-            while (n < 500 && q.TryDequeue(out s)) { sb.AppendLine(s); n++; }
-            if (n > 0)
-            {
-                log.AppendText(sb.ToString());
-                if (log.TextLength > 600000) { log.Select(0, 300000); log.SelectedText = ""; }         // no crece sin límite
-                log.SelectionStart = log.TextLength; log.ScrollToCaret();
-            }
-            int d = pDone, t = pTotal; int pct = t > 0 ? (int)(Math.Min(d, t) * 100L / t) : -1;
-            pb.Set(pct, t > 0 ? "Borrando " + d.ToString("N0") + " de " + t.ToString("N0") + " elementos" : "Preparando…", swRemove != null ? swRemove.Elapsed.ToString(@"mm\:ss") : "");
-            cur.Text = "  " + pCur; Brand.Percent(this, pct); Brand.Status(this, "Borrando restos");
-        }
-
-        void DoRemove()
-        {
-            if (busy) return;
-            var chosen = lv.CheckedItems.Cast<ListViewItem>().Select(i => (Leftover)i.Tag).ToList(); if (chosen.Count == 0) return;
-            int dud = chosen.Count(l => !l.Sure);
-            string msg = "Se borrarán " + chosen.Count + " elementos de " + label + ". Esto no va a la Papelera." + (dud > 0 ? "\n\n⚠ " + dud + " de ellos son de confianza «Revisar»." : "") + "\n\nDe las claves de registro se guarda una copia para poder deshacer. ¿Continuar?";
-            if (GigaBox.Show(this, msg, "Eliminar restos", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            // procesos que usan esas carpetas: se cierran antes (un archivo en uso no se puede borrar)
-            var run = LeftoverScanner.RunningFrom(chosen.Where(l => l.Kind == LeftKind.Dir).Select(l => l.Path));
-            if (run.Count > 0)
-            {
-                string lst = string.Join("\n", run.Take(12).Select(r => "  • " + Path.GetFileName(r.Value)).ToArray()) + (run.Count > 12 ? "\n  … y " + (run.Count - 12) + " más" : "");
-                if (GigaBox.Show(this, "Estos procesos del programa siguen abiertos:\n\n" + lst + "\n\nSe recomienda cerrarlos ahora para poder borrar todo. ¿Cerrarlos?", "Procesos en ejecución", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                    foreach (var r in run) { try { Process.GetProcessById(r.Key).Kill(); } catch { } }
-                Thread.Sleep(800);
-            }
-            busy = true; bDel.Enabled = bSure.Enabled = bAll.Enabled = bNone.Enabled = false; log.Clear(); logHost.Visible = true; pb.Visible = cur.Visible = true; pb.Active = true;
-            pDone = 0; pTotal = 0; pCur = ""; swRemove = Stopwatch.StartNew(); flush.Start(); L("Eliminando " + chosen.Count + " elementos…");
-            var th = Brand.Work(this, delegate ()
-            {
-                bool reboot = false; string bk = null;
-                var all = new List<string>();
-                try { reboot = LeftoverRemover.Run(chosen, label, delegate (string s) { all.Add(s); L(s); }, delegate (int d, int t, string c) { pDone = d; pTotal = t; pCur = c; }, out bk); } catch (Exception ex) { L("ERROR: " + ex.Message); all.Add("ERROR: " + ex.Message); }
-                try { File.WriteAllLines(Path.Combine(bk ?? Path.GetTempPath(), "RegistroDeBorrado_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt"), all.ToArray(), Encoding.UTF8); } catch { }
-                UI(delegate
-                {
-                    flush.Stop(); Flush(); swRemove.Stop(); pb.Set(100, "Borrado terminado", swRemove.Elapsed.ToString(@"mm\:ss")); pb.Active = false; cur.Text = "";
-                    busy = false; bSure.Enabled = bAll.Enabled = bNone.Enabled = true;
-                    updating = true; var gone = new List<ListViewItem>();
-                    foreach (ListViewItem it in lv.Items) { var l = (Leftover)it.Tag; if (chosen.Contains(l) && Gone(l)) gone.Add(it); }
-                    foreach (var it in gone) lv.Items.Remove(it); updating = false; Refresh2();
-                    L(""); L(lv.Items.Count == 0 ? "✔ Listo: no quedan restos." : "Terminado. Los que siguen en la lista no se pudieron borrar (míralos arriba).");
-                    Brand.Done(this, lv.Items.Count == 0 ? "Restos borrados" : "Restos borrados, con avisos",
-                        gone.Count + " de " + chosen.Count + " elementos borrados en " + swRemove.Elapsed.ToString(@"mm\:ss") + "." + (lv.Items.Count > 0 ? "\nLos que siguen en la lista no se pudieron borrar." : "") + (reboot ? "\nAlgunos archivos se borrarán al reiniciar." : ""), lv.Items.Count == 0);
-                    if (reboot && GigaBox.Show(this, "Algunos archivos estaban en uso y se borrarán al reiniciar el equipo.\n\n¿Reiniciar ahora?", "Reiniciar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                        Sys.Run("shutdown.exe", "/r /t 10", null, 10000, false);
-                });
-            });
-            th.IsBackground = true; th.Start();
-        }
-
-        // ¿ya no existe?
-        static bool Gone(Leftover l)
-        {
-            try
-            {
-                switch (l.Kind)
-                {
-                    case LeftKind.Dir: return !Directory.Exists(l.Path);
-                    case LeftKind.File: return !File.Exists(l.Path);
-                    case LeftKind.RegKey: using (var k = LeftoverScanner.OpenKey(l.Path, false)) return k == null;
-                    case LeftKind.RegValue: using (var k = LeftoverScanner.OpenKey(l.Path, false)) return k == null || k.GetValue(l.ValueName) == null;
-                    default: using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + l.Path)) return k == null;
-                }
-            }
-            catch { return false; }
         }
     }
 }

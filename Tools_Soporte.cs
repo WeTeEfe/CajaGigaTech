@@ -38,7 +38,25 @@ namespace CajaGigaTech
                 }
             }
             catch (Exception ex) { se.AppendLine("No se pudo ejecutar PowerShell: " + ex.Message); }
-            err = se.ToString().Trim(); return so.ToString();
+            err = Clixml(se.ToString().Trim()); return so.ToString();
+        }
+        // PowerShell manda los errores como XML («#< CLIXML») cuando stderr está redirigido: se deja solo el mensaje legible
+        static string Clixml(string err)
+        {
+            if (err.IndexOf("#< CLIXML", StringComparison.Ordinal) < 0) return err;
+            var sb = new StringBuilder();
+            foreach (Match m in Regex.Matches(err, "<S S=\"Error\">(.*?)</S>", RegexOptions.Singleline)) sb.Append(m.Groups[1].Value);
+            string t = Regex.Replace(sb.ToString(), "_x([0-9A-Fa-f]{4})_", m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
+            t = System.Net.WebUtility.HtmlDecode(t);
+            var lines = new List<string>();
+            foreach (string s in t.Split('\n'))
+            {
+                string x = s.Trim('\r', ' ', '\t');
+                if (x.Length == 0 || x.StartsWith("+") || x.StartsWith("~") || x.StartsWith("En l", StringComparison.OrdinalIgnoreCase) && x.Contains(":")
+                    || x.StartsWith("At line", StringComparison.OrdinalIgnoreCase) || x.StartsWith("Car", StringComparison.OrdinalIgnoreCase) && x.Contains(":") && x.Length < 20) continue;
+                if (!lines.Contains(x)) lines.Add(x);
+            }
+            return string.Join("\n", lines.ToArray());
         }
         // Ejecuta y manda cada linea (salida y errores) al registro
         public static void Log(string script, Action<string> l) { Log(script, l, 600000); }
@@ -129,11 +147,66 @@ namespace CajaGigaTech
 
         const string Pol = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
         const string PolAU = Pol + @"\AU";
-        const string UX = @"SOFTWARE\Microsoft\Windows\WindowsUpdate\UX\Settings";
+        const string UX = @"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
+        const string UXViejo = @"SOFTWARE\Microsoft\Windows\WindowsUpdate\UX\Settings";   // ruta equivocada que usaban las versiones hasta la 1.22.3 (Windows no la lee)
         const string RebootTask = @"\Microsoft\Windows\UpdateOrchestrator\Reboot";
 
-        static readonly string[] UxValues = { "FlightSettingsMaxPauseDays", "PauseFeatureUpdatesStartTime", "PauseFeatureUpdatesEndTime", "PauseQualityUpdatesStartTime", "PauseQualityUpdatesEndTime", "PauseUpdatesStartTime", "PauseUpdatesExpiryTime" };
-        static readonly string[] PolValues = { "DeferFeatureUpdates", "DeferFeatureUpdatesPeriodInDays", "DeferQualityUpdates", "DeferQualityUpdatesPeriodInDays", "ExcludeWUDriversInQualityUpdate", "TargetReleaseVersion", "ProductVersion", "TargetReleaseVersionInfo" };
+        static readonly string[] UxValues = { "FlightSettingsMaxPauseDays", "PauseFeatureUpdatesStartTime", "PauseFeatureUpdatesEndTime", "PauseQualityUpdatesStartTime", "PauseQualityUpdatesEndTime", "PauseUpdatesStartTime", "PauseUpdatesExpiryTime", "PauseFeatureUpdates", "PauseQualityUpdates", "TrayIconVisibility" };
+        static readonly string[] PolValues = { "DeferFeatureUpdates", "DeferFeatureUpdatesPeriodInDays", "DeferQualityUpdates", "DeferQualityUpdatesPeriodInDays", "ExcludeWUDriversInQualityUpdate", "TargetReleaseVersion", "ProductVersion", "TargetReleaseVersionInfo", "SetUpdateNotificationLevel", "UpdateNotificationLevel" };
+
+        const string DrvSearch = @"SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching";   // «Configuración de instalación de dispositivos» del Panel de control
+
+        // on: sin drivers por Windows Update (aunque el servicio vuelva a encenderse) ni búsqueda en internet al conectar un dispositivo
+        public static void NoDrivers(bool on, Action<string> l)
+        {
+            using (var k = Hive.CreateSubKey(P(Pol))) { if (on) k.SetValue("ExcludeWUDriversInQualityUpdate", 1, RegistryValueKind.DWord); else k.DeleteValue("ExcludeWUDriversInQualityUpdate", false); }
+            using (var k = Hive.CreateSubKey(P(DrvSearch))) k.SetValue("SearchOrderConfig", on ? 0 : 1, RegistryValueKind.DWord);
+            l(on ? "✔ Drivers bloqueados: no llegan por Windows Update ni se buscan en internet al conectar un dispositivo (se usan los que ya tiene el equipo)."
+                 : "✔ Drivers permitidos: Windows los busca en internet al conectar un dispositivo.");
+        }
+
+        // Modo «solo drivers»: Windows no descarga ni instala nada por su cuenta y la versión queda fijada, pero los drivers sí llegan.
+        // Sin pausa ni ExcludeWUDrivers, porque las dos cosas frenan también los drivers.
+        public static void DriversOnly(Action<string> l)
+        {
+            using (var k = Hive.OpenSubKey(P(UX), true)) { if (k != null) foreach (string n in UxValues) if (n != "TrayIconVisibility") k.DeleteValue(n, false); }
+            if (!Test) try { Registry.LocalMachine.DeleteSubKeyTree(UXViejo, false); } catch { }
+            string prod, ver; WinVersion(out prod, out ver);
+            using (var k = Hive.CreateSubKey(P(Pol)))
+            {
+                k.SetValue("DeferFeatureUpdates", 1, RegistryValueKind.DWord); k.SetValue("DeferFeatureUpdatesPeriodInDays", 365, RegistryValueKind.DWord);
+                k.SetValue("DeferQualityUpdates", 1, RegistryValueKind.DWord); k.SetValue("DeferQualityUpdatesPeriodInDays", 30, RegistryValueKind.DWord);
+                if (ver != "") { k.SetValue("TargetReleaseVersion", 1, RegistryValueKind.DWord); k.SetValue("ProductVersion", prod); k.SetValue("TargetReleaseVersionInfo", ver); }
+            }
+            using (var k = Hive.CreateSubKey(P(PolAU)))
+            {
+                k.SetValue("NoAutoUpdate", 1, RegistryValueKind.DWord);
+                k.SetValue("NoAutoRebootWithLoggedOnUsers", 1, RegistryValueKind.DWord);
+                k.DeleteValue("AUOptions", false);
+            }
+            l("✔ Windows ya no descarga ni instala actualizaciones por su cuenta" + (ver != "" ? "; versión fijada en " + prod + " " + ver : "") + ".");
+            NoDrivers(false, l);
+            Silence(l);
+            if (!Test) Sys.Run("schtasks.exe", "/Change /TN \"" + RebootTask + "\" /Disable", null, 30000, false);
+        }
+
+        // Solo drivers = actualización automática apagada pero sin excluir drivers (el bloqueo total sí los excluye)
+        public static bool IsDriversOnly()
+        {
+            object na = Get(PolAU, "NoAutoUpdate"), dr = Get(Pol, "ExcludeWUDriversInQualityUpdate");
+            return na != null && Convert.ToInt32(na) == 1 && (dr == null || Convert.ToInt32(dr) == 0);
+        }
+
+        // Quita el icono de Windows Update junto a la hora y los avisos de «faltan actualizaciones importantes»
+        public static void Silence(Action<string> l)
+        {
+            using (var k = Hive.CreateSubKey(P(UX))) k.SetValue("TrayIconVisibility", 0, RegistryValueKind.DWord);
+            using (var k = Hive.CreateSubKey(P(Pol))) { k.SetValue("SetUpdateNotificationLevel", 1, RegistryValueKind.DWord); k.SetValue("UpdateNotificationLevel", 2, RegistryValueKind.DWord); }
+            if (!Test)
+                foreach (string pn in new[] { "MusNotifyIcon", "MusNotification", "MusNotificationUx" })
+                    foreach (var p in Process.GetProcessesByName(pn)) try { p.Kill(); } catch { } finally { p.Dispose(); }
+            l("Sin icono de Windows Update junto a la hora ni avisos de actualizaciones pendientes.");
+        }
         static readonly string[] AuValues = { "NoAutoRebootWithLoggedOnUsers", "AUOptions" };      // NoAutoUpdate lo gestiona el bloqueo total
 
         static string P(string s) { return Prefix + s; }
@@ -164,7 +237,9 @@ namespace CajaGigaTech
                 k.SetValue("PauseFeatureUpdatesStartTime", a); k.SetValue("PauseFeatureUpdatesEndTime", b);
                 k.SetValue("PauseQualityUpdatesStartTime", a); k.SetValue("PauseQualityUpdatesEndTime", b);
                 k.SetValue("PauseUpdatesStartTime", a); k.SetValue("PauseUpdatesExpiryTime", b);
+                k.SetValue("PauseFeatureUpdates", 1, RegistryValueKind.DWord); k.SetValue("PauseQualityUpdates", 1, RegistryValueKind.DWord);
             }
+            if (!Test) try { Registry.LocalMachine.DeleteSubKeyTree(UXViejo, false); } catch { }
             l("Pausa de actualizaciones hasta el " + end.ToLocalTime().ToString("dd/MM/yyyy") + " (" + days + " días).");
             string prod, ver; WinVersion(out prod, out ver);
             using (var k = Hive.CreateSubKey(P(Pol)))
@@ -186,7 +261,8 @@ namespace CajaGigaTech
                 k.SetValue("NoAutoUpdate", 0, RegistryValueKind.DWord);
             }
             l("Sin reinicios automáticos con una sesión abierta; Windows solo avisa, no descarga ni instala solo.");
-            if (!Test) Sys.Run("schtasks.exe", "/Change /TN \"" + RebootTask + "\" /Disable", l);
+            Silence(l);
+            if (!Test) Sys.Run("schtasks.exe", "/Change /TN \"" + RebootTask + "\" /Disable", null, 30000, false);
         }
 
         public static void Remove(Action<string> l)
@@ -196,8 +272,9 @@ namespace CajaGigaTech
                 using (var k = Hive.OpenSubKey(P(path), true)) { if (k != null) foreach (string n in names) k.DeleteValue(n, false); }
             };
             del(UX, UxValues); del(Pol, PolValues); del(PolAU, AuValues);
-            l("Postergación quitada: pausa, aplazamientos, versión fijada y modo «avisar».");
-            if (!Test) Sys.Run("schtasks.exe", "/Change /TN \"" + RebootTask + "\" /Enable", l);
+            if (!Test) try { Registry.LocalMachine.DeleteSubKeyTree(UXViejo, false); } catch { }
+            l("Postergación quitada: pausa, aplazamientos, versión fijada, modo «avisar» y avisos ocultos.");
+            if (!Test) Sys.Run("schtasks.exe", "/Change /TN \"" + RebootTask + "\" /Enable", null, 30000, false);
         }
 
         static object Get(string path, string name)
@@ -233,21 +310,37 @@ namespace CajaGigaTech
             object nr = Get(PolAU, "NoAutoRebootWithLoggedOnUsers");
             r.Add(new Item("Postergación", "Reinicio automático con sesión abierta", nr != null && Convert.ToInt32(nr) == 1 ? "✔ bloqueado" : "permitido"));
             object ao = Get(PolAU, "AUOptions"), na = Get(PolAU, "NoAutoUpdate");
-            string modo = na != null && Convert.ToInt32(na) == 1 ? "⚠ desactivado del todo (bloqueo total)" : ao != null && Convert.ToInt32(ao) == 2 ? "✔ solo avisar" : "automático (predeterminado de Windows)";
-            r.Add(new Item("Postergación", "Instalación automática", modo));
             object dr = Get(Pol, "ExcludeWUDriversInQualityUpdate");
-            r.Add(new Item("Postergación", "Drivers por Windows Update", dr != null && Convert.ToInt32(dr) == 1 ? "✔ excluidos" : "incluidos"));
+            bool sinDrv = dr != null && Convert.ToInt32(dr) == 1;
+            string modo = na != null && Convert.ToInt32(na) == 1 ? (sinDrv ? "⚠ desactivada del todo (bloqueo total)" : "✔ desactivada · solo drivers") : ao != null && Convert.ToInt32(ao) == 2 ? "✔ solo avisar" : "automática (predeterminado de Windows)";
+            r.Add(new Item("Postergación", "Instalación automática", modo));
+            r.Add(new Item("Postergación", "Drivers por Windows Update", sinDrv ? "✔ excluidos" : "permitidos"));
+            object so = Get(DrvSearch, "SearchOrderConfig");
+            r.Add(new Item("Postergación", "Buscar drivers al conectar un dispositivo", so != null && Convert.ToInt32(so) == 0 ? "no" : "sí"));
+            object ti = Get(UX, "TrayIconVisibility"), un = Get(Pol, "UpdateNotificationLevel");
+            r.Add(new Item("Postergación", "Icono junto a la hora y avisos", (ti != null && Convert.ToInt32(ti) == 0) || (un != null && Convert.ToInt32(un) == 2) ? "✔ ocultos" : "visibles"));
             return r;
         }
     }
 
     class UpdateControlForm : ActionForm
     {
-        static readonly string[] Svcs = { "wuauserv", "UsoSvc", "BITS" };
+        static readonly string[] Svcs = { "wuauserv", "UsoSvc", "WaaSMedicSvc", "BITS" };
+        // WaaSMedicSvc (Medic) vuelve a encender los otros dos si lo dejamos activo; BITS no se toca porque lo usan otros programas
+        static readonly string[] SvcsBloqueo = { "wuauserv", "UsoSvc", "WaaSMedicSvc" };
 
         public UpdateControlForm() : base("Control de Windows Update", "Pospone las actualizaciones automáticas por meses o años", 900, 640, 270)
         {
             StateProvider = State;
+            var bDrv = AddAction("Solo drivers", delegate (Action<string> l)
+            {
+                foreach (string s in SvcsBloqueo) if (SvcDisabled(s)) SvcOn(s, false, l);     // si venía de un bloqueo total
+                WuPolicy.DriversOnly(l);
+                l("Listo. Windows no se actualizará solo, pero los drivers sí llegan: al conectar un dispositivo nuevo o con «Instalar drivers pendientes».");
+            }, "Windows dejará de descargar e instalar actualizaciones por su cuenta (incluidos parches de seguridad) y se quedará en su versión actual. " +
+               "Los drivers sí se seguirán instalando. ¿Continuar?", true, 170);
+            Current(bDrv, delegate { return WuPolicy.IsDriversOnly() && !Blocked(); });
+            AddAction("Instalar drivers pendientes", delegate (Action<string> l) { InstallDrivers(l); }, null, false, 210);
             string warn = "Windows no instalará actualizaciones (incluidos parches de seguridad) hasta que termine el plazo o quites la postergación. " +
                           "Conviene instalar las actualizaciones a mano de vez en cuando. ¿Continuar?";
             Action<string, int, bool> plazo = delegate (string txt, int dias, bool main)
@@ -257,23 +350,123 @@ namespace CajaGigaTech
             };
             plazo("Postergar 1 año", 365, true); plazo("Postergar 5 años", 1825, true); plazo("Postergar 10 años", 3650, true);
             var bNone = AddAction("Quitar la postergación", delegate (Action<string> l) { WuPolicy.Remove(l); l("Listo."); }, null, false, 200);
-            Current(bNone, delegate { return WuPolicy.ActiveDays() == 0 && !Blocked(); });
+            Current(bNone, delegate { return WuPolicy.ActiveDays() == 0 && !Blocked() && !WuPolicy.IsDriversOnly(); });
             var bBlock = AddAction("Bloqueo total (apaga los servicios)", delegate (Action<string> l)
             {
-                foreach (string s in Svcs.Take(2)) { Sys.Run("sc.exe", "config " + s + " start= disabled", l); Sys.Run("sc.exe", "stop " + s, l); }
-                try { using (var k = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU")) k.SetValue("NoAutoUpdate", 1, RegistryValueKind.DWord); l("Política NoAutoUpdate = 1"); } catch (Exception ex) { l(ex.Message); }
-                l("Servicios de Windows Update apagados. Ya no se podrá actualizar ni desde Configuración hasta reactivarlos.");
-            }, "Se apagan los servicios de Windows Update. Es lo más fuerte, pero Microsoft Store y Defender tampoco se actualizarán. ¿Continuar?", false, 250);
+                foreach (string s in SvcsBloqueo) SvcOff(s, l);
+                try { using (var k = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU")) k.SetValue("NoAutoUpdate", 1, RegistryValueKind.DWord); l("✔ Política «no actualizar automáticamente» activada"); } catch (Exception ex) { l(ex.Message); }
+                try { WuPolicy.NoDrivers(true, l); } catch (Exception ex) { l(ex.Message); }
+                try { WuPolicy.Silence(l); } catch (Exception ex) { l(ex.Message); }
+                l("Servicios de Windows Update apagados. Ya no se podrá actualizar, ni siquiera drivers ni desde Configuración, hasta reactivarlos.");
+            }, "Se apagan los servicios de Windows Update. Es lo más fuerte: tampoco llegarán drivers, ni se actualizarán Microsoft Store y Defender. ¿Continuar?", false, 250);
             Current(bBlock, Blocked);
             AddAction("Reactivar todo", delegate (Action<string> l)
             {
-                foreach (string s in Svcs) Sys.Run("sc.exe", "config " + s + " start= demand", l);
-                Sys.Run("sc.exe", "start wuauserv", l); Sys.Run("sc.exe", "start UsoSvc", l);
+                foreach (string s in Svcs) SvcOn(s, s == "wuauserv" || s == "UsoSvc", l);
                 try { using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU", true)) if (k != null) k.DeleteValue("NoAutoUpdate", false); } catch (Exception ex) { l(ex.Message); }
-                WuPolicy.Remove(l); l("Windows Update vuelve a funcionar con normalidad.");
+                WuPolicy.Remove(l);
+                try { WuPolicy.NoDrivers(false, l); } catch (Exception ex) { l(ex.Message); }
+                l("Windows Update vuelve a funcionar con normalidad.");
             }, null, false, 170);
             AddAction("Buscar actualizaciones ahora", delegate (Action<string> l) { Sys.Run("usoclient.exe", "StartScan", l); l("Búsqueda iniciada (mira Configuración > Windows Update)."); }, null, false, 210);
             AddAction("Abrir Windows Update", delegate (Action<string> l) { try { Process.Start("ms-settings:windowsupdate"); } catch { } });
+        }
+
+        static string SvcState(string s)
+        {
+            try { foreach (ManagementObject m in new ManagementObjectSearcher("SELECT State FROM Win32_Service WHERE Name='" + s + "'").Get()) return Convert.ToString(m["State"]); } catch { }
+            return "";
+        }
+
+        static string SvcName(string s)
+        {
+            try { foreach (ManagementObject m in new ManagementObjectSearcher("SELECT DisplayName FROM Win32_Service WHERE Name='" + s + "'").Get()) return Convert.ToString(m["DisplayName"]) + " (" + s + ")"; } catch { }
+            return s;
+        }
+
+        // espera hasta que el servicio llegue al estado pedido (UsoSvc suele quedar unos segundos en «Stop Pending»)
+        static bool SvcWait(string s, string want, int secs)
+        {
+            for (int i = 0; i < secs * 2; i++) { if (SvcState(s) == want) return true; System.Threading.Thread.Sleep(500); }
+            return SvcState(s) == want;
+        }
+
+        // desactiva y detiene un servicio, con una sola línea de resultado en vez de la salida cruda de sc.exe
+        // Start en el registro: 2 automático, 3 manual, 4 desactivado. Medic no deja que sc.exe lo cambie, pero el registro sí
+        static bool SvcStartReg(string s, int start)
+        {
+            try { using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + s, true)) { if (k == null) return false; k.SetValue("Start", start, RegistryValueKind.DWord); return true; } } catch { return false; }
+        }
+
+        static void SvcOff(string s, Action<string> l)
+        {
+            if (SvcState(s) == "") return;     // no existe en esta versión de Windows
+            string n = SvcName(s);
+            bool okSc = Sys.Run("sc.exe", "config " + s + " start= disabled", null, 30000, false) == 0;
+            if (!SvcStartReg(s, 4) && !okSc) { l("✖ " + n + ": no se pudo desactivar"); return; }
+            if (SvcState(s) == "Stopped") { l("✔ " + n + ": desactivado (ya estaba detenido)"); return; }
+            Sys.Run("sc.exe", "stop " + s, null, 30000, false);
+            if (SvcWait(s, "Stopped", 20)) l("✔ " + n + ": desactivado y detenido");
+            else l("✔ " + n + ": desactivado; se terminará de detener solo en unos segundos (o al reiniciar)");
+        }
+
+        static void SvcOn(string s, bool start, Action<string> l)
+        {
+            if (SvcState(s) == "") return;
+            string n = SvcName(s);
+            // como viene Windows: UsoSvc automático (inicio retrasado), los demás manuales
+            string modo = s == "UsoSvc" ? "delayed-auto" : "demand";
+            bool okSc = Sys.Run("sc.exe", "config " + s + " start= " + modo, null, 30000, false) == 0;
+            if (!SvcStartReg(s, s == "UsoSvc" ? 2 : 3) && !okSc) { l("✖ " + n + ": no se pudo reactivar"); return; }
+            if (!start) { l("✔ " + n + ": reactivado (se inicia cuando haga falta)"); return; }
+            if (SvcState(s) != "Running") Sys.Run("sc.exe", "start " + s, null, 30000, false);
+            l(SvcWait(s, "Running", 15) ? "✔ " + n + ": reactivado e iniciado" : "✔ " + n + ": reactivado (Windows lo iniciará cuando lo necesite)");
+        }
+
+        static bool SvcDisabled(string s)
+        {
+            try { foreach (ManagementObject m in new ManagementObjectSearcher("SELECT StartMode FROM Win32_Service WHERE Name='" + s + "'").Get()) return Convert.ToString(m["StartMode"]) == "Disabled"; } catch { }
+            return false;
+        }
+
+        // Pide a Windows Update solo los drivers que faltan y los instala (los parches de Windows no se tocan)
+        static void InstallDrivers(Action<string> l)
+        {
+            if (SvcDisabled("wuauserv")) { l("✖ Windows Update está apagado (bloqueo total). Usa «Solo drivers» primero."); return; }
+            try
+            {
+                dynamic session = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.Session"));
+                session.ClientApplicationID = "Caja GigaTech";
+                l("Buscando drivers en Windows Update (puede tardar un par de minutos)…");
+                dynamic res = session.CreateUpdateSearcher().Search("IsInstalled=0 and Type='Driver' and IsHidden=0");
+                int count = res.Updates.Count;
+                if (count == 0) { l("✔ No hay drivers pendientes: el equipo ya tiene los últimos que ofrece Windows Update."); return; }
+                dynamic coll = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.UpdateColl"));
+                l("Encontrados " + count + ":");
+                for (int i = 0; i < count; i++)
+                {
+                    dynamic u = res.Updates[i];
+                    try { if (!(bool)u.EulaAccepted) u.AcceptEula(); } catch { }
+                    coll.Add(u); l("   • " + (string)u.Title);
+                }
+                l("Descargando…");
+                dynamic dl = session.CreateUpdateDownloader(); dl.Updates = coll; dl.Download();
+                l("Instalando…");
+                dynamic inst = session.CreateUpdateInstaller(); inst.Updates = coll;
+                dynamic r = inst.Install();
+                int ok = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    int rc = (int)r.GetUpdateResult(i).ResultCode;
+                    if (rc == 2 || rc == 3) ok++; else l("   ✖ No se instaló: " + (string)coll[i].Title);
+                }
+                l((ok == count ? "✔ " : "⚠ ") + ok + " de " + count + " drivers instalados." + ((bool)r.RebootRequired ? " Hay que reiniciar para terminar." : ""));
+            }
+            catch (Exception ex)
+            {
+                var com = ex as System.Runtime.InteropServices.COMException;
+                l("✖ No se pudieron instalar los drivers: " + ex.Message + (com != null ? " (0x" + com.ErrorCode.ToString("X8") + ")" : ""));
+            }
         }
 
         // bloqueo total = el servicio de Windows Update está desactivado

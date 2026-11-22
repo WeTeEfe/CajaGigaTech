@@ -545,7 +545,7 @@ namespace CajaGigaTech
 
         public QuickToolsForm() : base("Herramientas de Windows", "Accesos rápidos y acciones de un clic para soporte: pulsa una tarjeta y se abre o se hace al instante", 1180, 720)
         {
-            var list = new CardList(Sc) { MinCardWidth = 300 };
+            var list = new CardList(Sc) { MinCardWidth = 260, MaxColumns = 4 };     // tarjetas de texto corto: 4 por fila, menos desplazamiento
             string[] glyph = { "", "", "", "", "" };       // por grupo: ajustes, sistema, red, disco, consola
             var groups = Tools.Select(t => t.Group).Distinct().ToList();
             for (int gi = 0; gi < groups.Count; gi++)

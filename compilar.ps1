@@ -23,10 +23,20 @@ if ((Test-Path $calc) -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 }
 $marca += Get-ChildItem "$p\assets\apps\*.exe" -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),app_$($_.Name)" }      # programas nuestros incluidos (Calculadora)
 New-Item -ItemType Directory -Force "$p\build" | Out-Null
-& $csc /nologo /target:winexe /codepage:65001 /platform:anycpu /win32icon:"$p\icono.ico" /win32manifest:"$p\app.manifest" $refs $marca /out:"$p\build\CajaGigaTech.exe" "$p\Program.cs" "$p\Brand.cs" "$p\InfoHardware.cs" "$p\OfficeRemover.cs" "$p\DiskTools.cs" "$p\DiskHealthView.cs" "$p\Treemap.cs" "$p\FileSearch.cs" "$p\Tools_Base.cs" "$p\ItemsView.cs" "$p\Cards.cs" "$p\Tools_Cards.cs" "$p\Tools_Kit.cs" "$p\Tools_Net.cs" "$p\Tools_Maint.cs" "$p\UninstallWizard.cs" "$p\StartupTools.cs" "$p\Tools_Misc.cs" "$p\Tools_Soporte.cs" "$p\Tools_Seguridad.cs" "$p\Tools_Identidad.cs" "$p\ContextMenu.cs" "$p\Installer.cs" "$p\Tools_Assoc.cs" "$p\Tools_Usb.cs" "$p\LongPaths.cs" "$p\Tools_DrvClean.cs" "$p\AllToolsView.cs" "$p\Tools_Integradas.cs" "$p\GigaBox.cs"
+& $csc /nologo /target:winexe /codepage:65001 /platform:anycpu /win32icon:"$p\icono.ico" /win32manifest:"$p\app.manifest" $refs $marca /out:"$p\build\CajaGigaTech.exe" "$p\Program.cs" "$p\Brand.cs" "$p\InfoHardware.cs" "$p\OfficeRemover.cs" "$p\DiskTools.cs" "$p\DiskHealthView.cs" "$p\Treemap.cs" "$p\FileSearch.cs" "$p\Tools_Base.cs" "$p\ItemsView.cs" "$p\Cards.cs" "$p\Tools_Cards.cs" "$p\Tools_Kit.cs" "$p\Tools_Net.cs" "$p\Tools_Maint.cs" "$p\UninstallWizard.cs" "$p\UninstallForm.cs" "$p\LeftoversView.cs" "$p\InstallTracker.cs" "$p\StartupTools.cs" "$p\Tools_Misc.cs" "$p\Tools_Soporte.cs" "$p\Tools_Seguridad.cs" "$p\Tools_Identidad.cs" "$p\ContextMenu.cs" "$p\Installer.cs" "$p\Tools_Assoc.cs" "$p\Tools_Usb.cs" "$p\LongPaths.cs" "$p\Tools_DrvClean.cs" "$p\AllToolsView.cs" "$p\Tools_Integradas.cs" "$p\GigaBox.cs"
 if ($LASTEXITCODE -ne 0) { throw "fallo la compilacion" }
 Copy-Item "$p\build\CajaGigaTech.exe" "$rel\CajaGigaTech.exe" -Force
-Get-Item "$rel\CajaGigaTech.exe" | Select Name,Length | Format-Table -AutoSize
+
+# Lanzador para Windows 7 (.NET 3.5, viene de fábrica): instala .NET 4.8 desde KitCache si falta y abre la Caja
+$csc35 = "C:\Windows\Microsoft.NET\Framework64\v3.5\csc.exe"
+$lz = "Abrir Caja (Windows 7).exe"
+& $csc35 /nologo /target:winexe /codepage:65001 /platform:anycpu /win32icon:"$p\icono.ico" /win32manifest:"$p\Lanzador7\app.manifest" `
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:"$p\assets\logo_icono.png,logo_icono.png" /resource:"$p\assets\MicRooCerAut2011.cer,MicRooCerAut2011.cer" `
+    /out:"$p\build\$lz" "$p\Lanzador7\Lanzador7.cs"
+if ($LASTEXITCODE -ne 0) { throw "fallo la compilacion del lanzador de Windows 7" }
+Copy-Item "$p\build\$lz" "$rel\$lz" -Force
+
+Get-Item "$rel\CajaGigaTech.exe", "$rel\$lz" | Select Name,Length | Format-Table -AutoSize
 
 
 

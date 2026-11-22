@@ -355,7 +355,7 @@ namespace CajaGigaTech
     // ------------------------------------------------------------ panel visual: resumen arriba y tarjetas por seccion
     class HwView : Control
     {
-        class Row { public string Label, Value, Note; public int Pill; public Row(string l, string v, int pill = 0, string note = null) { Label = l; Value = v; Pill = pill; Note = note; } }
+        class Row { public string Label, Value, Note, Copy; public int Pill; public Row(string l, string v, int pill = 0, string note = null) { Label = l; Value = v; Pill = pill; Note = note; } }
         class Dev { public string Title = "", Sub = "", Right = ""; public string[] Chips = new string[0]; }
         class Card { public string Glyph, Title; public int Col; public Func<Graphics, bool, int, int, int, int> Body; }
         class Hit { public Rectangle R; public string Value; }
@@ -424,10 +424,12 @@ namespace CajaGigaTech
             // ---- Placa base y BIOS
             var rb = new List<Row>();
             Action<List<Row>, string, string> add = delegate (List<Row> l, string a, string b) { if (!string.IsNullOrWhiteSpace(b)) l.Add(new Row(a, b.Trim())); };
-            add(rb, "Fabricante", h.BoardMaker); add(rb, "Modelo", h.BoardModel); add(rb, "Revisión", h.BoardVer); add(rb, "N° de serie placa", h.BoardSerial);
+            // los que más se buscan en internet: clic = copiar (de la BIOS solo la versión, sin la fecha)
+            Action<string, string, string> addCopy = delegate (string a, string b, string copy) { if (!string.IsNullOrWhiteSpace(b)) rb.Add(new Row(a, b.Trim()) { Copy = (copy ?? b).Trim() }); };
+            add(rb, "Fabricante", h.BoardMaker); add(rb, "Modelo", h.BoardModel); add(rb, "Revisión", h.BoardVer); addCopy("N° de serie placa", h.BoardSerial, null);
             if (h.Branded) add(rb, "Equipo", Join(" ", h.SysMaker, h.SysModel));
-            add(rb, "Producto / SKU", h.Sku); add(rb, "N° de serie equipo", h.SysSerial);
-            add(rb, "BIOS", Join("  ·  ", h.BiosVer, h.BiosDate)); add(rb, "Fabricante BIOS", h.BiosMaker);
+            add(rb, "Producto / SKU", h.Sku); addCopy("N° de serie equipo", h.SysSerial, null);
+            addCopy("BIOS", Join("  ·  ", h.BiosVer, h.BiosDate), string.IsNullOrWhiteSpace(h.BiosVer) ? null : h.BiosVer); add(rb, "Fabricante BIOS", h.BiosMaker);
             rb.Add(new Row("Modo de arranque", h.Uefi ? "UEFI" : "BIOS heredado (Legacy)", h.Uefi ? 1 : 4));
             cards.Add(new Card { Glyph = "", Title = "Placa base y BIOS", Col = 0, Body = delegate (Graphics g, bool p, int x, int y, int w) { return Rows(g, p, rb, x, y, w); } });
 
@@ -598,15 +600,21 @@ namespace CajaGigaTech
             int y0 = y, lw = Math.Min(Sc(150), w * 42 / 100), vw = w - lw, padY = Sc(5);
             foreach (var r in rows)
             {
-                int vh = r.Pill > 0 ? Sc(20) : MH(g, r.Value, fVal, vw);
+                int iw = r.Copy != null ? Sc(22) : 0;     // hueco para el icono de copiar
+                int vh = r.Pill > 0 ? Sc(20) : MH(g, r.Value, fVal, vw - iw);
                 int nh = r.Note != null ? MH(g, r.Note, fSmall, vw) + Sc(2) : 0;
                 int rh = Math.Max(MH(g, r.Label, fLab, lw - Sc(6)), vh + nh) + 2 * padY;
                 if (paint)
                 {
-                    AddHit(g, new Rectangle(x - Sc(6), y, w + Sc(12), rh), r.Value);
+                    if (r.Copy != null)
+                    {
+                        bool hot = hits.Count == hover;
+                        AddHit(g, new Rectangle(x - Sc(6), y, w + Sc(12), rh), r.Copy);
+                        T(g, "", fIcon, hot ? Brand.Green : Soft, x + w - iw, y + padY - Sc(1), iw, Sc(20), sfRight);
+                    }
                     T(g, r.Label, fLab, LabelC, x, y + padY, lw - Sc(6), rh, sfWrap);
                     if (r.Pill > 0) Pill(g, r.Value, r.Pill, x + lw, y + padY, Math.Min(vw, PillW(g, r.Value)));
-                    else T(g, r.Value, fVal, Brand.Dark, x + lw, y + padY, vw, vh + Sc(2), sfWrap);
+                    else T(g, r.Value, fVal, Brand.Dark, x + lw, y + padY, vw - iw, vh + Sc(2), sfWrap);
                     if (r.Note != null) T(g, r.Note, fSmall, Soft, x + lw, y + padY + vh + Sc(2), vw, nh + Sc(2), sfWrap);
                 }
                 y += rh;
@@ -624,7 +632,6 @@ namespace CajaGigaTech
                 if (paint)
                 {
                     if (i > 0) using (var pen = new Pen(Sep)) g.DrawLine(pen, x, y, x + w, y);
-                    AddHit(g, new Rectangle(x - Sc(6), y + 1, w + Sc(12), rh - 1), d.Title);
                     int right = x + w;
                     if (d.Right != "") { int rw = Math.Max(Sc(58), MW(g, d.Right, fVal)); T(g, d.Right, fVal, Brand.Dark, right - rw, y + Sc(8), rw, Sc(20), sfRight); right -= rw + Sc(8); }
                     foreach (string ch in d.Chips.Reverse()) { int pw = PillW(g, ch); Pill(g, ch, ch == "SSD" || ch == "NVMe" ? 1 : 4, right - pw, y + Sc(6), pw); right -= pw + Sc(6); }

@@ -128,7 +128,7 @@ namespace CajaGigaTech
         public BloatForm() : base("Quitar bloatware", "Desinstala apps de la Microsoft Store que vienen de fábrica. Las «Recomendadas» suelen sobrar en un equipo de trabajo", 1180, 720)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "leyendo las apps instaladas", "", Brand.Green);
-            list = new CardList(Sc);
+            list = new CardList(Sc) { MinCardWidth = 260, MaxColumns = 4 };
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
             bGo = Btn("Quitar las marcadas", true, 170); bReco = Btn("Marcar recomendadas", false, 170); bNone = Btn("Desmarcar todo", false, 130); bRef = Btn("Actualizar", false, 100);
             st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };

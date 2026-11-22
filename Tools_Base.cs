@@ -129,6 +129,20 @@ namespace CajaGigaTech
             var b = new Button { Text = text, Size = new Size(Sc(w), Sc(30)) }; Brand.StyleButton(b, primary); return b;
         }
 
+        // Crece en alto (una sola vez, al abrir) lo que le falte al contenido, sin pasarse de la pantalla, y se vuelve a centrar.
+        // Así las ventanas no quedan anchas y bajas con barra de desplazamiento cuando en Full HD sobra alto.
+        bool grown;
+        public void GrowToFit(int missing)
+        {
+            if (grown) return;
+            grown = true;     // solo con lo primero que se muestra: después no se mueve mientras se usa
+            if (missing <= 0 || WindowState != FormWindowState.Normal) return;
+            var wa = Screen.FromControl(this).WorkingArea;
+            int h = Math.Min(Height + missing + Sc(8), wa.Height - Sc(40));
+            if (h <= Height) return;
+            Bounds = new Rectangle(Left, Math.Max(wa.Top + Sc(20), wa.Top + (wa.Height - h) / 2), Width, h);
+        }
+
         protected void UI(Action a)
         {
             if (IsDisposed) return;
@@ -300,7 +314,13 @@ namespace CajaGigaTech
             {
                 List<Item> items; try { items = StateProvider(); } catch (Exception ex) { items = new List<Item> { new Item("", "No se pudo leer el estado", ex.Message) }; }
                 foreach (var m in marks) { try { m.Now = m.On(); } catch { m.Now = false; } }   // después del estado: puede usar lo que este leyó
-                UI(delegate { state.Set(items); ApplyMarks(); });
+                UI(delegate
+                {
+                    state.Set(items); ApplyMarks();
+                    // lo que falta para ver todo el estado o todos los botones (lo que sea más)
+                    int btnsH = 0; foreach (Control c in btns.Controls) btnsH = Math.Max(btnsH, c.Bottom + c.Margin.Bottom - btns.AutoScrollPosition.Y);
+                    GrowToFit(Math.Max(state.Visible ? state.MissingHeight : 0, btnsH + btns.Padding.Bottom - btns.ClientSize.Height));
+                });
             });
             th.IsBackground = true; th.Start();
         }
@@ -340,7 +360,7 @@ namespace CajaGigaTech
             var th = Brand.Work(this, delegate ()
             {
                 List<Item> r; try { r = collect(); } catch (Exception ex) { r = new List<Item> { new Item("Error", "No se pudo leer", ex.Message) }; }
-                UI(delegate { items = r; box.Set(items); st.Text = "Listo"; });
+                UI(delegate { items = r; box.Set(items); st.Text = "Listo"; GrowToFit(box.MissingHeight); });
             });
             th.IsBackground = true; th.Start();
         }

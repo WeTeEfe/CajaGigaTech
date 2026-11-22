@@ -28,7 +28,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.19.0";
+        public const string Version = "1.22.9";
 
         public static void About(IWin32Window owner)
         {
@@ -66,6 +66,7 @@ namespace CajaGigaTech
             new Tool("assoc", "Programas", "Programas predeterminados", "Que fotos, videos, música y comprimidos abran con el programa correcto", delegate { return new AssocForm(); }),
             new Tool("cacheupd", "Programas", "Actualizar caché del Kit", "Descarga los instaladores del Kit para usar sin internet", delegate { return new CacheUpdaterForm(); }),
             new Tool("uninstall", "Programas", "Desinstalar programas", "Lista completa, normal o silenciosa", delegate { return new UninstallForm(); }),
+            new Tool("insttrack", "Programas", "Instalar con rastreo", "Anota todo lo que instala un programa para quitarlo sin restos", delegate { return new TrackerForm(); }),
             new Tool("office", "Programas", "Desinstalador de Office", "Quita Office y sus restos (C2R y MSI)", delegate { return new OfficeForm(); }),
             new Tool("startup", "Programas", "Programas de inicio", "Qué arranca con Windows, activar o quitar", delegate { return new StartupForm(); }),
             new Tool("bloat", "Programas", "Quitar bloatware", "Desinstala apps de fábrica de la Store", delegate { return new BloatForm(); }),
@@ -336,6 +337,13 @@ namespace CajaGigaTech
             if (args.Length >= 1 && args[0] == "--menu-on") { try { ShellMenu.Enable(); } catch { } return; }
             if (args.Length >= 1 && args[0] == "--menu-off") { try { ShellMenu.Disable(); } catch { } return; }
             if (args.Length >= 1 && args[0] == "--uninstall") { Installer.DoUninstall(null); return; }
+            // Una sola Caja (el lanzador): si ya hay una abierta, se le pide que salga al frente y esta copia se cierra.
+            // Las llamadas con argumentos de arriba (--run, --ctx, vigilante…) sí pueden convivir: son ventanas sueltas o acciones rápidas.
+            // El mutex se toma DESPUÉS del aviso de instalación: ese aviso puede abrir la Caja instalada y esta copia no debe bloquearla.
+            const string MutexName = @"Local\CajaGigaTech_Lanzador";
+            var showEvent = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, @"Local\CajaGigaTech_Mostrar");
+            System.Threading.Mutex probe;
+            if (System.Threading.Mutex.TryOpenExisting(MutexName, out probe)) { probe.Dispose(); try { showEvent.Set(); } catch { } return; }
             if (!Installer.RunningInstalled && !(args.Length >= 1 && args[0] == "--portable"))
             {
                 using (var d = new InstallPromptForm())
@@ -350,9 +358,31 @@ namespace CajaGigaTech
                     }
                 }
             }
+            bool firstInstance;
+            var single = new System.Threading.Mutex(true, MutexName, out firstInstance);
+            if (!firstInstance) { try { showEvent.Set(); } catch { } return; }      // otra se abrió mientras se mostraba el aviso
             var lanzador = new Launcher();
             lanzador.Shown += delegate { lanzador.BeginInvoke((Action)delegate { Cambios.AvisarSiCambio(lanzador); }); };   // «se actualizó: esto es lo nuevo» (una vez)
+            // otra copia pidió abrirse: traer esta ventana al frente (restaurándola si estaba minimizada)
+            var waiter = new System.Threading.Thread(delegate ()
+            {
+                while (true)
+                {
+                    try { showEvent.WaitOne(); } catch { return; }
+                    try
+                    {
+                        lanzador.BeginInvoke((Action)delegate
+                        {
+                            if (lanzador.WindowState == FormWindowState.Minimized) lanzador.WindowState = FormWindowState.Normal;
+                            lanzador.Show(); lanzador.TopMost = true; lanzador.Activate(); lanzador.TopMost = false;
+                        });
+                    }
+                    catch { return; }
+                }
+            }) { IsBackground = true };
+            waiter.Start();
             Application.Run(lanzador);
+            GC.KeepAlive(single);
         }
     }
 }

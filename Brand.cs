@@ -98,6 +98,17 @@ namespace CajaGigaTech
             apply();
         }
 
+        // Botón principal de una acción destructiva (borrar, desinstalar): rojo, como en los cuadros de mensaje
+        public static readonly Color Danger = Color.FromArgb(185, 45, 40), DangerHover = Color.FromArgb(205, 60, 52);
+        public static void StyleDanger(Button b)
+        {
+            StyleButton(b, true);
+            b.FlatAppearance.MouseOverBackColor = DangerHover; b.FlatAppearance.MouseDownBackColor = Color.FromArgb(160, 35, 30);
+            Action apply = delegate { if (b.Enabled) { b.BackColor = Danger; b.ForeColor = Color.White; } };
+            b.EnabledChanged += delegate { apply(); };
+            apply();
+        }
+
         // ---- Progreso: la linea lima bajo la cabecera se convierte en barra de progreso mientras hay trabajo en segundo plano
         static ProgressStrip FindStrip(Control c)
         {
