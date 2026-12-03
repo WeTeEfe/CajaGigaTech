@@ -2,6 +2,10 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.30.1
+- **Salud de discos: vida útil correcta en los SSD SATA.** Antes salía «Vida usada 0 %» en discos como el Hikvision E100 porque se tomaba el contador de Windows. Ahora se lee del SMART del propio disco (E7 vida restante, E9 de Intel, A9, B1 de Samsung o CA de Crucial), igual que ya se hacía con los NVMe.
+- **Sin falsos amarillos en los atributos SMART:** un atributo ya no se marca «cerca del umbral» si sigue en su valor inicial (100/200) o si es un contador de errores que está en 0 (por ejemplo, «Errores de extremo a extremo» con umbral 90).
+
 ## 1.30.0
 - **La Caja se actualiza sola desde internet.** La copia instalada revisa a los 20 segundos de abrir y cada 6 horas si hay una versión nueva; si la hay, muestra qué cambió y con «Actualizar» la descarga, se cierra y se abre ya actualizada (conserva todo lo tuyo).
 - **Acerca de > Buscar actualizaciones** para revisar a pedido.

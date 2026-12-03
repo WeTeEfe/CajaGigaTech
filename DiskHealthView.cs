@@ -117,10 +117,25 @@ namespace CajaGigaTech
                 a.RawHex = raw.ToString("X12");
                 if (a.Thresh > 0 && a.Cur > 0 && a.Cur <= a.Thresh) a.Level = 2;
                 else if (Critical.Contains(id) && raw > 0) a.Level = (id == 0x05 && raw >= 50) || (id != 0x05 && raw >= 10) ? 2 : 1;
-                else if (a.Thresh > 0 && a.Cur > 0 && a.Cur <= a.Thresh + 10) a.Level = 1;
+                // cerca del umbral solo si el valor ya bajó de su inicial (100/200/253) y, en los críticos, si hay algo contado
+                else if (a.Thresh > 0 && a.Cur > 0 && a.Cur <= a.Thresh + 10 && a.Cur != 100 && a.Cur != 200 && a.Cur != 253 && !(Critical.Contains(id) && raw == 0)) a.Level = 1;
                 l.Add(a);
             }
             return l;
+        }
+
+        // Vida usada de un SSD SATA según su SMART: el valor «Actual» de estos atributos arranca en 100 y baja con el desgaste.
+        // Se toma el primero que exista, en este orden: E7 vida restante (Hikvision, Kingston, SandForce…), E9 indicador de desgaste (Intel),
+        // A9 vida restante (algunos Phison/Silicon Power), B1 conteo de nivelación (Samsung), CA porcentaje de vida restante (Crucial/Micron).
+        static long SsdWear(List<SmartAttr> attrs)
+        {
+            if (attrs == null) return -1;
+            foreach (int id in new[] { 0xE7, 0xE9, 0xA9, 0xB1, 0xCA })
+            {
+                var a = attrs.FirstOrDefault(x => x.Id == id);
+                if (a != null && a.Cur >= 1 && a.Cur <= 100) return 100 - a.Cur;
+            }
+            return -1;
         }
 
         public static List<DiskData> Read()
@@ -160,6 +175,7 @@ namespace CajaGigaTech
                 }
                 if (pd != null) { try { uint sp = Convert.ToUInt32(pd["SpindleSpeed"]); if (d.Media == "HDD" && sp > 0 && sp < 100000) d.Rotation = sp + " RPM"; } catch { } }
                 if (d.Bus == "NVMe") NvmeHealth.Fill(d);
+                else if (d.Media != "HDD") { long w = SsdWear(d.Attrs); if (w >= 0) d.Wear = w; }   // el SMART del SSD manda sobre el contador de Windows (que suele dar 0)
                 var pf = pred.FirstOrDefault(x => S(x, "InstanceName").StartsWith(pnp, StringComparison.OrdinalIgnoreCase));
                 if (pf != null) { try { d.PredFail = Convert.ToBoolean(pf["PredictFailure"]); } catch { } }
 
