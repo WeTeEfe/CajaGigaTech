@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.30.3
+- **Las letras de la marca (Quadrillion y Arboria) se ven en cualquier PC.** Antes solo salían en equipos que tenían esas fuentes instaladas; en los demás, títulos y subtítulos aparecían con una letra común de Windows.
+
 ## 1.30.2
 - **Quitar bloatware: el resultado ya no dice «0 de 12» cuando sí se quitaron.** Se contaba como «no quitada» cualquier app que Windows dejara preparada (Staged) en otra cuenta del equipo. Ahora una app cuenta como quitada si ya no está en esta cuenta ni se instala en las cuentas nuevas; si sigue instalada en otra cuenta, se dice en cuál.
   - Si una app no se deja quitar, se muestra el motivo que da Windows.

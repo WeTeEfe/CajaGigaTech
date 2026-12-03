@@ -22,6 +22,7 @@ namespace CajaGigaTech
         public static readonly Color Muted = Color.FromArgb(160, 160, 160);
 
         static PrivateFontCollection pfc;
+        [DllImport("gdi32.dll")] static extern IntPtr AddFontMemResourceEx(IntPtr pbFont, uint cbFont, IntPtr pdv, ref uint pcFonts);
 
         static Stream Res(string name)
         {
@@ -44,6 +45,10 @@ namespace CajaGigaTech
                         IntPtr mem = Marshal.AllocCoTaskMem(data.Length);   // debe seguir vivo mientras exista la fuente
                         Marshal.Copy(data, 0, mem, data.Length);
                         pfc.AddMemoryFont(mem, data.Length);
+                        // Los controles de WinForms dibujan el texto con GDI (TextRenderer), que NO ve las fuentes de un
+                        // PrivateFontCollection: en PCs sin Quadrillion/Arboria instaladas salía la fuente de reemplazo.
+                        // Registrarlas también en GDI (solo para este proceso) lo arregla.
+                        uint cuantas = 0; AddFontMemResourceEx(mem, (uint)data.Length, IntPtr.Zero, ref cuantas);
                     }
                 }
                 catch { }
