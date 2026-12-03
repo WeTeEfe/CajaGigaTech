@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.31.2
+- **«Hibernación reducida» ya se aplica** (Optimizar Windows). En equipos donde el archivo de hibernación tenía un tamaño personalizado, Windows rechazaba el cambio sin avisar y el ajuste quedaba sin aplicar; ahora se ajusta el tamaño primero y, si aun así falla, se muestra el motivo.
+
 ## 1.31.1
 - **Optimizar Windows más fácil de leer:** cada ajuste es una línea corta con su ícono, los grupos van en dos columnas con su avance («2 de 5») y arriba se ve cuánto del equipo ya está optimizado (12/26). Qué hace cada ajuste se ve al pasar el mouse.
 

@@ -346,7 +346,11 @@ namespace CajaGigaTech
                     delegate (Action<string> lg)
                     {
                         string before = PowerReg("HibernateEnabled", 0) != 1 ? "off" : PowerReg("HiberFileType", 2) == 1 ? "reduced" : "full";
-                        Sys.Out("powercfg.exe", "/h on"); Sys.Out("powercfg.exe", "/h /type reduced");
+                        Sys.Out("powercfg.exe", "/h on");
+                        // con un tamaño personalizado (HiberFileSizePercent) «/type reduced» falla con «El parámetro no es correcto»
+                        Sys.Out("powercfg.exe", "/h /size 0");
+                        string o = Sys.Out("powercfg.exe", "/h /type reduced");
+                        if (PowerReg("HiberFileType", 2) != 1) throw new Exception("hibernación reducida: " + (o.Trim().Length > 0 ? o.Trim() : "powercfg no aplicó el cambio"));
                         lg("  hibernación reducida"); return before;
                     },
                     delegate (string t, Action<string> lg) { if (t == "off") Sys.Out("powercfg.exe", "/h off"); else Sys.Out("powercfg.exe", "/h /type " + t); })));
