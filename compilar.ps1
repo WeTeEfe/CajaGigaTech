@@ -1,9 +1,11 @@
 ﻿# Compila CajaGigaTech.exe (portable, pide admin) con la marca GigaTech. Salida: Desktop\Release
+# -SinCopiar: solo compila en build (para probar sin tocar Release)
+param([switch]$SinCopiar)
 $p = $PSScriptRoot
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $rel = "C:\Users\Win10\Desktop\Release"
 $refs = "/r:System.Management.dll","/r:System.Windows.Forms.dll","/r:System.Drawing.dll","/r:Microsoft.CSharp.dll","/r:System.Core.dll",
-        "/r:System.DirectoryServices.dll","/r:System.DirectoryServices.AccountManagement.dll","/r:Microsoft.VisualBasic.dll","/r:System.IO.Compression.dll","/r:WPF=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationFramework.dll","/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll","/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationCore.dll","/r:System.Xaml.dll"
+        "/r:System.DirectoryServices.dll","/r:System.DirectoryServices.AccountManagement.dll","/r:Microsoft.VisualBasic.dll","/r:System.IO.Compression.dll","/r:WPF=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationFramework.dll","/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll","/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationCore.dll","/r:System.Xaml.dll","/r:System.Web.Extensions.dll"
 $marca = "/resource:$p\assets\logo_icono.png,logo_icono.png","/resource:$p\assets\logo_gigatech.png,logo_gigatech.png",
          "/resource:$p\assets\Quadrillion-Sb.otf,Quadrillion-Sb.otf","/resource:$p\assets\Arboria-Medium.otf,Arboria-Medium.otf",
          "/resource:$p\CAMBIOS.md,CAMBIOS.md","/resource:$p\assets\oui.gz,oui.gz"   # Novedades (GigaBox.cs: Cambios)
@@ -23,9 +25,9 @@ if ((Test-Path $calc) -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 }
 $marca += Get-ChildItem "$p\assets\apps\*.exe" -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),app_$($_.Name)" }      # programas nuestros incluidos (Calculadora)
 New-Item -ItemType Directory -Force "$p\build" | Out-Null
-& $csc /nologo /target:winexe /codepage:65001 /platform:anycpu /win32icon:"$p\icono.ico" /win32manifest:"$p\app.manifest" $refs $marca /out:"$p\build\CajaGigaTech.exe" "$p\Program.cs" "$p\Brand.cs" "$p\InfoHardware.cs" "$p\OfficeRemover.cs" "$p\DiskTools.cs" "$p\DiskHealthView.cs" "$p\Treemap.cs" "$p\FileIndex.cs" "$p\DesignThumb.cs" "$p\UiWatch.cs" "$p\FileSearch.cs" "$p\Tools_Base.cs" "$p\ItemsView.cs" "$p\Cards.cs" "$p\Tools_Cards.cs" "$p\Tools_Kit.cs" "$p\Tools_Net.cs" "$p\Tools_Maint.cs" "$p\UninstallWizard.cs" "$p\UninstallForm.cs" "$p\LeftoversView.cs" "$p\InstallTracker.cs" "$p\StartupTools.cs" "$p\Tools_Misc.cs" "$p\Tools_Soporte.cs" "$p\Tools_Seguridad.cs" "$p\Tools_Identidad.cs" "$p\ContextMenu.cs" "$p\Installer.cs" "$p\Tools_Assoc.cs" "$p\Tools_Usb.cs" "$p\LongPaths.cs" "$p\Tools_DrvClean.cs" "$p\AllToolsView.cs" "$p\Tools_Integradas.cs" "$p\GigaBox.cs"
+& $csc /nologo /target:winexe /codepage:65001 /platform:anycpu /win32icon:"$p\icono.ico" /win32manifest:"$p\app.manifest" $refs $marca /out:"$p\build\CajaGigaTech.exe" "$p\Program.cs" "$p\Brand.cs" "$p\InfoHardware.cs" "$p\OfficeRemover.cs" "$p\DiskTools.cs" "$p\DiskHealthView.cs" "$p\Treemap.cs" "$p\FileIndex.cs" "$p\DesignThumb.cs" "$p\UiWatch.cs" "$p\FileSearch.cs" "$p\Tools_Base.cs" "$p\ItemsView.cs" "$p\Cards.cs" "$p\Tools_Cards.cs" "$p\Tools_Kit.cs" "$p\Tools_Net.cs" "$p\Tools_Maint.cs" "$p\UninstallWizard.cs" "$p\UninstallForm.cs" "$p\LeftoversView.cs" "$p\InstallTracker.cs" "$p\StartupTools.cs" "$p\Tools_Misc.cs" "$p\Tools_Soporte.cs" "$p\Tools_Seguridad.cs" "$p\Tools_Identidad.cs" "$p\ContextMenu.cs" "$p\Installer.cs" "$p\Tools_Assoc.cs" "$p\Tools_Usb.cs" "$p\LongPaths.cs" "$p\Tools_DrvClean.cs" "$p\AllToolsView.cs" "$p\Tools_Integradas.cs" "$p\GigaBox.cs" "$p\Actualizar.cs"
 if ($LASTEXITCODE -ne 0) { throw "fallo la compilacion" }
-Copy-Item "$p\build\CajaGigaTech.exe" "$rel\CajaGigaTech.exe" -Force
+if (-not $SinCopiar) { Copy-Item "$p\build\CajaGigaTech.exe" "$rel\CajaGigaTech.exe" -Force }
 
 # Lanzador para Windows 7 (.NET 3.5, viene de fábrica): instala .NET 4.8 desde KitCache si falta y abre la Caja
 $csc35 = "C:\Windows\Microsoft.NET\Framework64\v3.5\csc.exe"
@@ -34,9 +36,9 @@ $lz = "Abrir Caja (Windows 7).exe"
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /resource:"$p\assets\logo_icono.png,logo_icono.png" /resource:"$p\assets\MicRooCerAut2011.cer,MicRooCerAut2011.cer" `
     /out:"$p\build\$lz" "$p\Lanzador7\Lanzador7.cs"
 if ($LASTEXITCODE -ne 0) { throw "fallo la compilacion del lanzador de Windows 7" }
-Copy-Item "$p\build\$lz" "$rel\$lz" -Force
+if (-not $SinCopiar) { Copy-Item "$p\build\$lz" "$rel\$lz" -Force }
 
-Get-Item "$rel\CajaGigaTech.exe", "$rel\$lz" | Select Name,Length | Format-Table -AutoSize
+Get-Item "$p\build\CajaGigaTech.exe", "$p\build\$lz" | Select Name,Length | Format-Table -AutoSize
 
 
 

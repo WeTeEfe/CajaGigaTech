@@ -29,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.29.0";
+        public const string Version = "1.30.0";
 
         public static void About(IWin32Window owner)
         {
@@ -40,8 +40,9 @@ namespace CajaGigaTech
                 "Compilada:  " + fecha + "\n" +
                 "Ejecutándose desde:  " + exe + "\n" +
                 "Windows:  " + Environment.OSVersion.Version + (Environment.Is64BitOperatingSystem ? " (64 bits)" : " (32 bits)") + "\n\n© GigaTech",
-                "Versión " + Version, new[] { "Cerrar", "Novedades" }, 0, 0, false, null);
+                "Versión " + Version, new[] { "Cerrar", "Novedades", "Buscar actualizaciones" }, 0, 0, false, null);
             if (r == 1) Cambios.Mostrar(owner);
+            if (r == 2) { var f = owner as Form; if (f == null && owner != null) f = Control.FromHandle(owner.Handle) as Form; if (f != null) Actualizador.Buscar(f.FindForm(), true); }
         }
     }
 
@@ -361,6 +362,7 @@ namespace CajaGigaTech
             if (args.Length >= 1 && args[0] == "--menu-on") { try { ShellMenu.Enable(); } catch { } return; }
             if (args.Length >= 1 && args[0] == "--menu-off") { try { ShellMenu.Disable(); } catch { } return; }
             if (args.Length >= 1 && args[0] == "--uninstall") { Installer.DoUninstall(null); return; }
+            if (args.Length >= 1 && args[0] == "--actualizar") { Actualizador.Aplicar(args); return; }       // el .exe que bajó «Buscar actualizaciones»
             // Una sola Caja (el lanzador): si ya hay una abierta, se le pide que salga al frente y esta copia se cierra.
             // Las llamadas con argumentos de arriba (--run, --ctx, vigilante…) sí pueden convivir: son ventanas sueltas o acciones rápidas.
             // El mutex se toma DESPUÉS del aviso de instalación: ese aviso puede abrir la Caja instalada y esta copia no debe bloquearla.
@@ -406,6 +408,7 @@ namespace CajaGigaTech
             }) { IsBackground = true };
             waiter.Start();
             lanzador.Shown += delegate { lanzador.BeginInvoke((Action)Recent.UpdateJumpList); };
+            lanzador.Shown += delegate { Actualizador.Iniciar(lanzador); };          // revisa GitHub a los 20 s y cada 6 h (solo la instalada)
             lanzador.Shown += delegate { UiWatch.Start(lanzador); };                  // anota si la ventana deja de responder (congelamientos-caja.log)   // lista del clic derecho en la barra de tareas
             Application.Run(lanzador);
             GC.KeepAlive(single);

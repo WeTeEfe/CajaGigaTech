@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.30.0
+- **La Caja se actualiza sola desde internet.** La copia instalada revisa a los 20 segundos de abrir y cada 6 horas si hay una versión nueva; si la hay, muestra qué cambió y con «Actualizar» la descarga, se cierra y se abre ya actualizada (conserva todo lo tuyo).
+- **Acerca de > Buscar actualizaciones** para revisar a pedido.
+- Las versiones se publican en github.com/WeTeEfe/CajaGigaTech/releases (ahí también se puede bajar la última a mano).
+
 ## 1.29.0
 - **Buscador de archivos: se ven los diseños de CorelDRAW, Illustrator y EPS** en las miniaturas y en la vista previa, aunque Corel o Adobe no estén instalados (se lee la imagen de muestra que guarda el propio archivo).
 - **Registro de congelamientos:** si una ventana de la Caja deja de responder 2 segundos o más, se anota en `%LOCALAPPDATA%\GigaTech\congelamientos-caja.log` cuándo, cuánto duró y qué herramienta estaba abierta.

@@ -2,3 +2,8 @@ build/
 *.exe
 *.obj
 *.pdb
+
+# solo en esta PC: fuentes con licencia y notas personales
+assets/*.otf
+PROMPT_CONTINUAR.md
+notas_release.md
