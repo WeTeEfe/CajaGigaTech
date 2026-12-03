@@ -29,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.30.3";
+        public const string Version = "1.31.0";
 
         public static void About(IWin32Window owner)
         {
@@ -98,6 +98,7 @@ namespace CajaGigaTech
             new Tool("cgnat", "Red", "Detector de CGNAT", "Comprueba si el proveedor comparte tu IP pública y si se pueden abrir puertos", delegate { return new CgnatForm(); }),
             new Tool("mac", "Red", "Cambiador de MAC", "Cambia la dirección MAC de un adaptador y verifica el cambio", delegate { return new MacForm(); }),
             // ---- Rendimiento
+            new Tool("optimize", "Rendimiento", "Optimizar Windows", "Las optimizaciones del Windows personalizado de GigaTech, con deshacer", delegate { return new OptimizarForm(); }),
             new Tool("tweaks", "Rendimiento", "Ajustes rápidos", "Energía, hibernación, núcleos, efectos y rutas largas", delegate { return new TweaksForm(); }),
             new Tool("cpulimit", "Rendimiento", "Límite de CPU", "Mide si un cargador débil limita la velocidad", delegate { return new CpuLimitForm(); }),
             new Tool("nosleep", "Rendimiento", "Sin Suspensión", "Para LDPlayer: evita que el equipo se duerma mientras esté abierto", delegate { return new NoSleepForm(); }),
@@ -312,6 +313,7 @@ namespace CajaGigaTech
             switch (id)     // herramientas nuevas (los glifos se escriben con \u para no depender de la codificación)
             {
                 case "assoc": c = "\uE7AC"; break;
+                case "optimize": c = "\uE9F5"; break;
                 case "usbfix": c = "\uE88E"; break;
                 case "drvclean": c = "\uE74D"; break;
                 case "cacheupd": c = ""; break;

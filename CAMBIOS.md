@@ -2,6 +2,12 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.31.0
+- **Nueva herramienta «Optimizar Windows»** (Rendimiento): las optimizaciones del Windows personalizado de GigaTech, para un equipo ya instalado. 26 ajustes en tarjetas por grupo (Windows Update, privacidad y publicidad, barra de tareas, Explorador, rendimiento, servicios y lo que se quita de Windows); cada uno dice si ya está aplicado.
+  - **«Marcar perfil GigaTech»** deja marcado lo mismo que trae el ISO; se puede desmarcar lo que no convenga antes de aplicar. OneDrive no se marca si hay una cuenta iniciada, y el reconocimiento facial de Windows Hello va aparte (opcional).
+  - Antes de aplicar se crea un **punto de restauración** y se guarda cómo estaba cada cosa: **«Deshacer»** lo devuelve (registro, servicios, tareas y energía). OneDrive y los componentes quitados no se deshacen.
+  - Los ajustes de usuario se aplican a la cuenta actual y a las que se creen después. En Windows 11 no se fija la versión y la barra de tareas quita Widgets y Chat.
+
 ## 1.30.3
 - **Las letras de la marca (Quadrillion y Arboria) se ven en cualquier PC.** Antes solo salían en equipos que tenían esas fuentes instaladas; en los demás, títulos y subtítulos aparecían con una letra común de Windows.
 
