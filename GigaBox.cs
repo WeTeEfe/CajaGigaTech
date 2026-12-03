@@ -11,13 +11,25 @@ using Microsoft.Win32;
 
 namespace CajaGigaTech
 {
+    // Copia de D:\Proyectos\Compartido\GigaBox-WinForms.cs: se edita allí y se reparte con «python sincronizar.py --aplicar».
     // Cuadro de mensaje con el estilo GigaTech (el de GigaWalls), nunca el MessageBox gris de Windows: fondo oscuro,
     // logo a la izquierda, título grande, chip de versión, explicación en gris y botones redondeados con el principal
-    // a la derecha en verde (rojo si es destructivo) y barra de título oscura.
+    // a la derecha en el color de la app (rojo si es destructivo) y barra de título oscura.
     // GigaBox.Show(...) tiene la misma firma y el mismo resultado que MessageBox.Show(...): se cambia uno por otro.
     static class GigaBox
     {
-        static readonly Color Fondo = Color.FromArgb(20, 24, 36);
+        // >>> Propio de esta app: colores, marca y logo (sincronizar.py no toca lo que va entre estas dos marcas)
+        internal static readonly Color Fondo = Color.FromArgb(20, 24, 36);
+        internal static readonly Color Verde = Brand.Green;                    // acento: los de Brand.cs
+        internal static readonly Color Lima = Brand.Lima;                      // acento claro (versiones en Novedades)
+        internal static readonly Color Placa = Color.FromArgb(236, 240, 237);   // fondo del logo
+        internal static readonly Color FondoLista = Color.FromArgb(27, 32, 47); // fondo de la lista de Novedades
+        internal const string Marca = "GigaTech";                              // «Programa · GigaTech» y Software\GigaTech en el registro
+
+        // El logo: el de Brand.cs
+        static Image Logo() { return Brand.Logo("logo_icono.png"); }
+        // <<< Fin de lo propio
+
         static readonly Color Texto = Color.FromArgb(230, 232, 240);
         static readonly Color Gris = Color.FromArgb(138, 144, 166);
         static readonly Color Rojo = Color.FromArgb(217, 69, 95);
@@ -51,7 +63,7 @@ namespace CajaGigaTech
             int corte = text.IndexOf("\n\n");
             if (corte > 0 && corte <= 140) { titulo = text.Substring(0, corte).Trim(); detalle = text.Substring(corte + 2).Trim(); }
             else if (text.Length <= 90 && text.IndexOf('\n') < 0) { titulo = text; detalle = ""; }
-            else { titulo = string.IsNullOrEmpty(caption) ? "Caja de Herramientas" : caption; detalle = text; }
+            else { titulo = string.IsNullOrEmpty(caption) ? Cambios.Nombre : caption; detalle = text; }
 
             bool destructivo = (i == MessageBoxIcon.Warning && b != MessageBoxButtons.OK) || i == MessageBoxIcon.Error;
             int porDefecto = d == MessageBoxDefaultButton.Button2 ? 1 : d == MessageBoxDefaultButton.Button3 ? 2 : 0;
@@ -61,7 +73,7 @@ namespace CajaGigaTech
             if (cancelar < 0) cancelar = Array.IndexOf(resultados, DialogResult.No);
             if (cancelar < 0) cancelar = textos.Length - 1;
 
-            int elegido = Caja(owner, string.IsNullOrEmpty(caption) ? "Caja de Herramientas · GigaTech" : caption,
+            int elegido = Caja(owner, string.IsNullOrEmpty(caption) ? Cambios.Nombre + " · " + Marca : caption,
                                titulo, detalle, null, textos, porDefecto, cancelar, destructivo, null);
             return resultados[elegido];
         }
@@ -129,13 +141,13 @@ namespace CajaGigaTech
                 foreach (string t in textos) anchoBotones += Math.Max(s(96), TextRenderer.MeasureText(t, fuenteBoton).Width + s(44)) + s(10);
                 int ancho = Math.Max(s(560), anchoBotones - s(10) + 2 * pad), xTexto = pad + s(64) + s(18), anchoTexto = ancho - xTexto - pad;
                 var logo = new PictureBox { Location = new Point(pad, s(26)), Size = new Size(s(64), s(64)), BackColor = Color.Transparent };
-                Image img = Brand.Logo("logo_icono.png");
+                Image img = Logo();
                 logo.Paint += delegate (object o, PaintEventArgs e)
                 {
                     e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                     e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     using (var placa = Redondeado(new RectangleF(0, 0, logo.Width - 1, logo.Height - 1), s(14)))
-                    using (var b = new SolidBrush(Color.FromArgb(236, 240, 237))) e.Graphics.FillPath(b, placa);
+                    using (var b = new SolidBrush(Placa)) e.Graphics.FillPath(b, placa);
                     if (img != null) e.Graphics.DrawImage(img, new Rectangle(s(9), s(9), logo.Width - s(18), logo.Height - s(18)));
                 };
                 Controls.Add(logo);
@@ -147,7 +159,7 @@ namespace CajaGigaTech
                 y = lblTitulo.Bottom + s(8);
                 if (!string.IsNullOrEmpty(chip))
                 {
-                    var color = destructivo ? Rojo : Brand.Green;
+                    var color = destructivo ? Rojo : Verde;
                     var fuenteChip = new Font("Segoe UI", 9f, FontStyle.Bold);
                     Size t = TextRenderer.MeasureText(chip, fuenteChip);
                     var lblChip = new Panel { Location = new Point(xTexto, y), Size = new Size(t.Width + s(22), s(24)), BackColor = Fondo };
@@ -213,8 +225,9 @@ namespace CajaGigaTech
             return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
         }
 
-        // Botón redondeado dibujado (los de WinForms no redondean).
-        sealed class Boton : Control
+        // Botón redondeado dibujado (los de WinForms no redondean). Las ventanas de la app también pueden usarlo
+        // (GigaBox.Boton); desactivado (Enabled = false) se ve gris.
+        internal sealed class Boton : Control
         {
             readonly bool principal, rojo; readonly Func<int, int> s; bool sobre;
             public bool Resaltado;
@@ -228,12 +241,14 @@ namespace CajaGigaTech
                 MouseLeave += delegate { sobre = false; Invalidate(); };
             }
 
+            protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+
             protected override void OnPaint(PaintEventArgs e)
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                Color color = rojo ? Rojo : Brand.Green;
-                Color relleno = principal ? color : (sobre ? Color.FromArgb(38, 43, 63) : Color.FromArgb(29, 33, 48));
-                Color borde = principal ? (sobre ? Color.FromArgb(200, 255, 255, 255) : color)
+                Color color = rojo ? Rojo : Verde;
+                Color relleno = !Enabled ? Color.FromArgb(52, 56, 70) : principal ? color : (sobre ? Color.FromArgb(38, 43, 63) : Color.FromArgb(29, 33, 48));
+                Color borde = !Enabled ? relleno : principal ? (sobre ? Color.FromArgb(200, 255, 255, 255) : color)
                                         : (sobre || Resaltado ? Color.FromArgb(58, 65, 96) : Color.FromArgb(44, 50, 73));
                 using (var p = Redondeado(new RectangleF(1, 1, Width - 3, Height - 3), s(10)))
                 using (var b = new SolidBrush(relleno))
@@ -246,24 +261,32 @@ namespace CajaGigaTech
         }
     }
 
-    // Novedades: CAMBIOS.md va dentro del .exe. «Novedades» en el «Acerca de» y aviso una vez cuando cambia la versión.
+    // Novedades: CHANGELOG.md va dentro del .exe (/resource en compilar.ps1). «Novedades…» en el menú y aviso una vez
+    // cuando cambia la versión. Llamar a Cambios.Configurar(nombre, versión, clave) al arrancar.
     static class Cambios
     {
-        sealed class Entrada { public Version Numero; public string Fecha = ""; public List<string> Lineas = new List<string>(); }
+        public static string Nombre = "GigaTech", Version = "1.0.0", Recurso = "CHANGELOG.md", Clave = @"Software\GigaTech";
+
+        public static void Configurar(string nombre, string version, string claveRegistro)
+        {
+            Nombre = nombre; Version = version; Clave = @"Software\" + GigaBox.Marca + @"\" + claveRegistro;
+        }
+
+        sealed class Entrada { public System.Version Numero; public string Fecha = ""; public List<string> Lineas = new List<string>(); }
 
         static List<Entrada> Leer()
         {
             var lista = new List<Entrada>();
             try
             {
-                using (Stream st = Assembly.GetExecutingAssembly().GetManifestResourceStream("CAMBIOS.md"))
+                using (Stream st = Assembly.GetExecutingAssembly().GetManifestResourceStream(Recurso))
                 using (var r = new StreamReader(st))
                 {
                     Entrada actual = null; string linea;
                     while ((linea = r.ReadLine()) != null)
                     {
                         Match m = Regex.Match(linea.Trim(), @"^##\s+(\d+\.\d+\.\d+)\s*(?:[—–-]\s*(.*))?$");
-                        if (m.Success) { actual = new Entrada { Numero = new Version(m.Groups[1].Value), Fecha = m.Groups[2].Value.Trim() }; lista.Add(actual); }
+                        if (m.Success) { actual = new Entrada { Numero = new System.Version(m.Groups[1].Value), Fecha = m.Groups[2].Value.Trim() }; lista.Add(actual); }
                         else if (actual != null && linea.TrimStart().StartsWith("- "))
                             actual.Lineas.Add((linea.Length - linea.TrimStart().Length >= 2 ? "      ◦  " : "•  ") +
                                               linea.TrimStart().Substring(2).Replace("**", "").Replace("`", ""));
@@ -276,14 +299,14 @@ namespace CajaGigaTech
 
         static RichTextBox Lista(List<Entrada> entradas, int alto)
         {
-            var rt = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(27, 32, 47),
+            var rt = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = GigaBox.FondoLista,
                                        ForeColor = Color.FromArgb(201, 205, 218), Font = new Font("Segoe UI", 9.5f), Height = alto,
                                        ScrollBars = RichTextBoxScrollBars.Vertical, DetectUrls = false, TabStop = false };
             rt.HandleCreated += delegate
             {
                 foreach (var e in entradas)
                 {
-                    rt.SelectionColor = Brand.Lima;
+                    rt.SelectionColor = GigaBox.Lima;
                     rt.SelectionFont = new Font("Segoe UI", 10.5f, FontStyle.Bold);
                     rt.AppendText((rt.TextLength > 0 ? "\n" : "") + e.Numero + (e.Fecha.Length > 0 ? "  ·  " + e.Fecha : "") + "\n");
                     rt.SelectionColor = Color.FromArgb(201, 205, 218);
@@ -298,14 +321,12 @@ namespace CajaGigaTech
         public static void Mostrar(IWin32Window owner)
         {
             var todas = Leer();
-            GigaBox.Caja(owner, "Novedades · Caja de Herramientas", "Novedades de la Caja de Herramientas",
-                         "Lo que cambió en cada versión, la más nueva arriba.", "Versión " + AppInfo.Version,
+            GigaBox.Caja(owner, "Novedades · " + Nombre, "Novedades de " + Nombre,
+                         "Lo que cambió en cada versión, la más nueva arriba.", "Versión " + Version,
                          new[] { "Entendido" }, 0, 0, false, Lista(todas, 340));
         }
 
-        const string Clave = @"Software\GigaTech\CajaGigaTech";
-
-        // Al abrir la Caja: si cambió de versión desde la última vez en esta cuenta, muestra una vez lo nuevo.
+        // Al abrir el programa: si cambió de versión desde la última vez en esta cuenta, muestra una vez lo nuevo.
         public static void AvisarSiCambio(IWin32Window owner)
         {
             string vista = null;
@@ -314,18 +335,18 @@ namespace CajaGigaTech
                 using (var k = Registry.CurrentUser.CreateSubKey(Clave))
                 {
                     vista = k.GetValue("VersionVista") as string;
-                    k.SetValue("VersionVista", AppInfo.Version);
+                    k.SetValue("VersionVista", Version);
                 }
             }
             catch { return; }
-            Version antes;
-            if (string.IsNullOrEmpty(vista) || !Version.TryParse(vista, out antes)) return;   // primera vez: solo se anota
-            var actual = new Version(AppInfo.Version);
+            System.Version antes;
+            if (string.IsNullOrEmpty(vista) || !System.Version.TryParse(vista, out antes)) return;   // primera vez: solo se anota
+            var actual = new System.Version(Version);
             if (antes >= actual) return;
             var nuevas = Leer().FindAll(delegate (Entrada e) { return e.Numero > antes && e.Numero <= actual; });
             if (nuevas.Count == 0) return;
-            GigaBox.Caja(owner, "Caja de Herramientas actualizada", "La Caja de Herramientas se actualizó",
-                         "Esto es lo nuevo:", vista + "  →  " + AppInfo.Version, new[] { "Entendido" }, 0, 0, false,
+            GigaBox.Caja(owner, Nombre + " actualizado", Nombre + " se actualizó",
+                         "Esto es lo nuevo:", vista + "  →  " + Version, new[] { "Entendido" }, 0, 0, false,
                          Lista(nuevas, Math.Min(340, 60 + 22 * nuevas.ConvertAll(delegate (Entrada e) { return e.Lineas.Count + 2; }).Sum())));
         }
 

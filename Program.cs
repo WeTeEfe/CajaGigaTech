@@ -347,6 +347,8 @@ namespace CajaGigaTech
             try { AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Cambios.Recurso = "CAMBIOS.md";                                                // GigaBox.cs compartido: nombre, versión y
+            Cambios.Configurar("Caja de Herramientas", AppInfo.Version, "CajaGigaTech");   // dónde anota la versión vista
             if (args.Length >= 2 && args[0] == "--run")
             {
                 var t = Catalog.Find(args[1]);
