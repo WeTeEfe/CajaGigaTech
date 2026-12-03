@@ -2,6 +2,13 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.30.2
+- **Quitar bloatware: el resultado ya no dice «0 de 12» cuando sí se quitaron.** Se contaba como «no quitada» cualquier app que Windows dejara preparada (Staged) en otra cuenta del equipo. Ahora una app cuenta como quitada si ya no está en esta cuenta ni se instala en las cuentas nuevas; si sigue instalada en otra cuenta, se dice en cuál.
+  - Si una app no se deja quitar, se muestra el motivo que da Windows.
+  - Cada paquete se quita por su nombre completo; si Windows no deja hacerlo para todos los usuarios, al menos se quita de la cuenta actual.
+  - La lista ya no muestra apps que solo quedan preparadas y no están instaladas en ninguna cuenta.
+- **Spotify ya no sale como «Recomendada» para quitar:** el Kit post-formateo la instala como recomendada.
+
 ## 1.30.1
 - **Salud de discos: vida útil correcta en los SSD SATA.** Antes salía «Vida usada 0 %» en discos como el Hikvision E100 porque se tomaba el contador de Windows. Ahora se lee del SMART del propio disco (E7 vida restante, E9 de Intel, A9, B1 de Samsung o CA de Crucial), igual que ya se hacía con los NVMe.
 - **Sin falsos amarillos en los atributos SMART:** un atributo ya no se marca «cerca del umbral» si sigue en su valor inicial (100/200) o si es un contador de errores que está en 0 (por ejemplo, «Errores de extremo a extremo» con umbral 90).

@@ -98,11 +98,12 @@ namespace CajaGigaTech
         CardList list; SummaryStrip strip; Label st; Button bGo, bReco, bNone, bRef; volatile bool busy;
 
         // Apps que casi nadie quiere en un equipo de trabajo (con * = cualquier texto). Nunca se marcan Store, Calculadora, Fotos, Terminal...
+        // Spotify y WhatsApp no van aquí: el Kit post-formateo los instala como recomendados.
         static readonly string[] Reco = {
             "Microsoft.Xbox*", "Microsoft.GamingApp", "Microsoft.MicrosoftSolitaireCollection", "*king.com*", "*CandyCrush*", "Microsoft.BingNews", "Microsoft.BingWeather", "Microsoft.BingFinance", "Microsoft.BingSports",
             "Microsoft.GetHelp", "Microsoft.Getstarted", "Microsoft.Messaging", "Microsoft.Microsoft3DViewer", "Microsoft.MixedReality.Portal", "Microsoft.OneConnect", "Microsoft.People", "Microsoft.Print3D",
             "Microsoft.SkypeApp", "Microsoft.WindowsFeedbackHub", "Microsoft.ZuneMusic", "Microsoft.ZuneVideo", "Microsoft.549981C3F5F10", "Microsoft.MicrosoftOfficeHub", "Clipchamp.Clipchamp", "MicrosoftTeams",
-            "Microsoft.YourPhone", "*TikTok*", "*Disney*", "*Spotify*", "*Facebook*", "*Instagram*", "*Netflix*", "*AmazonPrimeVideo*", "*LinkedIn*", "*McAfee*", "*Twitter*", "*Hulu*", "*Roblox*", "*Duolingo*", "*PicsArt*", "*Flipboard*", "*Dropbox*" };
+            "Microsoft.YourPhone", "*TikTok*", "*Disney*","*Facebook*", "*Instagram*", "*Netflix*", "*AmazonPrimeVideo*", "*LinkedIn*", "*McAfee*", "*Twitter*", "*Hulu*", "*Roblox*", "*Duolingo*", "*PicsArt*", "*Flipboard*", "*Dropbox*" };
 
         // Nombres con los que las conoce el usuario (el identificador del paquete no dice nada)
         static readonly Dictionary<string, string> Friendly = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
@@ -161,7 +162,7 @@ namespace CajaGigaTech
             if (busy) return; st.Text = "Leyendo las apps instaladas…"; list.Clear(); bGo.Enabled = bRef.Enabled = false; strip.Set("…", "leyendo las apps instaladas", "esto tarda unos segundos", Brand.Green);
             var th = Brand.Work(this, delegate ()
             {
-                string e; string o = Ps.Out("Get-AppxPackage -AllUsers | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable -and $_.SignatureKind -ne 'System' } | Select-Object Name,PackageFullName,Publisher,Version | ConvertTo-Csv -NoTypeInformation", 180000, out e);
+                string e; string o = Ps.Out("Get-AppxPackage -AllUsers | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable -and $_.SignatureKind -ne 'System' -and ($null -eq $_.PackageUserInformation -or @($_.PackageUserInformation).Count -eq 0 -or @($_.PackageUserInformation | Where-Object { \"$($_.InstallState)\" -eq 'Installed' }).Count -gt 0) } | Select-Object Name,PackageFullName,Publisher,Version | ConvertTo-Csv -NoTypeInformation", 180000, out e);
                 var recs = Csv.Records(o); var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var rows = new List<string[]>();
                 foreach (var r in recs.OrderBy(x => x["Name"], StringComparer.OrdinalIgnoreCase))
                 {
@@ -202,21 +203,41 @@ namespace CajaGigaTech
             busy = true; bGo.Enabled = bRef.Enabled = bReco.Enabled = bNone.Enabled = false;
             var th = Brand.Work(this, delegate ()
             {
-                int ok = 0, n = 0;
+                int ok = 0, n = 0; var fail = new List<string>(); var others = new List<string>();
                 foreach (string name in names)
                 {
                     n++; string nm = Nice(name); UI(delegate { st.Text = "Quitando " + n + " de " + names.Count + ": " + nm + " …"; });
                     Brand.Percent(this, (n - 1) * 100 / names.Count); Brand.Status(this, "Quitando " + nm + " (" + n + " de " + names.Count + ")");
-                    string e;
-                    Ps.Out("Get-AppxPackage -AllUsers -Name '" + Ps.Q(name) + "' | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; " +
-                           "Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq '" + Ps.Q(name) + "' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null", 300000, out e);
-                    string left = Ps.Out("(Get-AppxPackage -AllUsers -Name '" + Ps.Q(name) + "' | Measure-Object).Count").Trim();
-                    if (left == "0") ok++;
+                    // Cada paquete por su nombre completo: primero para todos los usuarios y, si Windows no deja, al menos para este.
+                    // Luego se quita el aprovisionado (para que no vuelva en cuentas nuevas) y se revisa dónde sigue INSTALADO de verdad:
+                    // un paquete «Staged» o de una cuenta ya borrada no cuenta como instalado (antes eso hacía decir «0 de 12»).
+                    string q = Ps.Q(name), e;
+                    string o = Ps.Out("$n='" + q + "'; $err='';" +
+                        "foreach($x in @(Get-AppxPackage -AllUsers -Name $n)){ try { Remove-AppxPackage -Package $x.PackageFullName -AllUsers -ErrorAction Stop } catch { try { Remove-AppxPackage -Package $x.PackageFullName -ErrorAction Stop } catch { $err=$_.Exception.Message } } };" +
+                        "foreach($x in @(Get-AppxPackage -Name $n)){ try { Remove-AppxPackage -Package $x.PackageFullName -ErrorAction Stop } catch { $err=$_.Exception.Message } };" +
+                        "Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $n } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null;" +
+                        "$yo=[bool](Get-AppxPackage -Name $n);" +
+                        "$otros=@(Get-AppxPackage -AllUsers -Name $n | ForEach-Object { $_.PackageUserInformation } | Where-Object { \"$($_.InstallState)\" -eq 'Installed' } | ForEach-Object { $u=\"$($_.UserSecurityId.Username)\"; if(-not $u){ $u=\"$($_.UserSecurityId.Sid)\" }; ($u -split '\\\\')[-1] } | Where-Object { $_ -and $_ -ne $env:USERNAME } | Sort-Object -Unique) -join ', ';" +
+                        "'RES|' + $yo + '|' + $otros + '|' + ($err -replace '[\\r\\n|]+',' ')", 300000, out e);
+                    var m = Regex.Match(o, @"RES\|(\w+)\|([^|\r\n]*)\|([^\r\n]*)");
+                    if (m.Success && m.Groups[1].Value.Equals("False", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ok++; if (m.Groups[2].Value.Trim().Length > 0) others.Add(nm + " (sigue en: " + m.Groups[2].Value.Trim() + ")");
+                    }
+                    else
+                    {
+                        string why = m.Success ? m.Groups[3].Value.Trim() : e.Trim();
+                        if (why.Length > 140) why = why.Substring(0, 140) + "…";
+                        fail.Add(nm + (why.Length > 0 ? ": " + why : ""));
+                    }
                 }
                 UI(delegate
                 {
                     busy = false; bReco.Enabled = bNone.Enabled = true;
-                    Brand.Done(this, ok == names.Count ? "Bloatware quitado" : "Bloatware quitado, con avisos", ok + " de " + names.Count + " apps quitadas." + (ok < names.Count ? "\nLas demás no se dejaron quitar (las protege Windows o están en uso)." : ""), ok == names.Count);
+                    string msg = ok + " de " + names.Count + " apps quitadas.";
+                    if (fail.Count > 0) msg += "\n\nNo se pudieron quitar:\n" + string.Join("\n", fail.Take(8).ToArray()) + (fail.Count > 8 ? "\n…" : "");
+                    if (others.Count > 0) msg += "\n\nQuitadas de esta cuenta, pero siguen en otras cuentas del equipo:\n" + string.Join("\n", others.Take(8).ToArray()) + (others.Count > 8 ? "\n…" : "");
+                    Brand.Done(this, fail.Count == 0 ? "Bloatware quitado" : "Bloatware quitado, con avisos", msg, fail.Count == 0);
                     LoadList();
                 });
             });
