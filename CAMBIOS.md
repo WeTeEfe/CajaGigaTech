@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.31.1
+- **Optimizar Windows más fácil de leer:** cada ajuste es una línea corta con su ícono, los grupos van en dos columnas con su avance («2 de 5») y arriba se ve cuánto del equipo ya está optimizado (12/26). Qué hace cada ajuste se ve al pasar el mouse.
+
 ## 1.31.0
 - **Nueva herramienta «Optimizar Windows»** (Rendimiento): las optimizaciones del Windows personalizado de GigaTech, para un equipo ya instalado. 26 ajustes en tarjetas por grupo (Windows Update, privacidad y publicidad, barra de tareas, Explorador, rendimiento, servicios y lo que se quita de Windows); cada uno dice si ya está aplicado.
   - **«Marcar perfil GigaTech»** deja marcado lo mismo que trae el ISO; se puede desmarcar lo que no convenga antes de aplicar. OneDrive no se marca si hay una cuenta iniciada, y el reconocimiento facial de Windows Hello va aparte (opcional).

@@ -25,7 +25,7 @@ namespace CajaGigaTech
 
     class OptTweak
     {
-        public string Group, Title, Info; public bool Profile = true, Explorer, Irreversible;
+        public string Group, Title, Glyph, Info; public bool Profile = true, Explorer, Irreversible;
         public List<OptOp> Ops = new List<OptOp>();
         public Func<bool> Visible;                          // null = siempre (p. ej. «quedarse en 22H2» solo en Windows 10)
         public Func<bool> Recommend;                        // null = según Profile; si no, se decide al revisar el equipo
@@ -244,9 +244,9 @@ namespace CajaGigaTech
         static List<OptTweak> all;
         public static List<OptTweak> All { get { if (all == null) all = Build(); return all; } }
 
-        static OptTweak T(string group, string title, string info, params object[] ops)
+        static OptTweak T(string group, string title, string glyph, string info, params object[] ops)
         {
-            var t = new OptTweak { Group = group, Title = title, Info = info };
+            var t = new OptTweak { Group = group, Title = title, Glyph = glyph, Info = info };
             foreach (var o in ops) { if (o is OptOp) t.Ops.Add((OptOp)o); else t.Ops.AddRange((IEnumerable<OptOp>)o); }
             return t;
         }
@@ -257,20 +257,20 @@ namespace CajaGigaTech
             string adv = CV + @"\Explorer\Advanced";
 
             // ---- Windows Update
-            l.Add(T("Windows Update", "Sin drivers automáticos", "Windows Update no cambia los drivers (sensores, placas, impresoras) ni los busca al conectar un equipo",
+            l.Add(T("Windows Update", "Sin drivers automáticos", "\uE772", "Windows Update no cambia los drivers (sensores, placas, impresoras) ni los busca al conectar un equipo",
                 P(@"WindowsUpdate", "ExcludeWUDriversInQualityUpdate", 1), M(@"SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching", "SearchOrderConfig", 0)));
-            l.Add(T("Windows Update", "Sin reinicios con la sesión abierta", "Las actualizaciones esperan a que el equipo se reinicie a mano",
+            l.Add(T("Windows Update", "Sin reinicios sorpresa", "\uE777", "Las actualizaciones esperan a que el equipo se reinicie a mano",
                 P(@"WindowsUpdate\AU", "NoAutoRebootWithLoggedOnUsers", 1)));
-            var pin = T("Windows Update", "Quedarse en Windows 10 22H2", "No ofrece pasar a Windows 11",
+            var pin = T("Windows Update", "Quedarse en Windows 10", "\uE72E", "No ofrece pasar a Windows 11",
                 P(@"WindowsUpdate", "TargetReleaseVersion", 1), P(@"WindowsUpdate", "ProductVersion", "Windows 10"), P(@"WindowsUpdate", "TargetReleaseVersionInfo", "22H2"));
             pin.Visible = delegate { return IsWin10; }; l.Add(pin);
-            var eos = T("Windows Update", "Sin avisos de fin de soporte", "Ni la pantalla «termina de configurar tu dispositivo»",
+            var eos = T("Windows Update", "Sin aviso de fin de soporte", "\uE7BA", "Ni la pantalla «termina de configurar tu dispositivo»",
                 M(CV + @"\EOSNotify", "DiscontinueEOS", 1), U(CV + @"\UserProfileEngagement", "ScoobeSystemSettingEnabled", 0),
                 Tarea(@"\Microsoft\Windows\Setup\EOSNotify"), Tarea(@"\Microsoft\Windows\Setup\EOSNotify2"));
             eos.Visible = delegate { return IsWin10; }; l.Add(eos);
 
             // ---- Privacidad y publicidad
-            l.Add(T("Privacidad y publicidad", "Telemetría al mínimo", "Servicio de telemetría, encuestas de opinión y tareas de recolección de datos apagados",
+            l.Add(T("Privacidad y publicidad", "Telemetría mínima", "\uE9D9", "Servicio de telemetría, encuestas de opinión y tareas de recolección de datos apagados",
                 P("DataCollection", "AllowTelemetry", 0), P("DataCollection", "DoNotShowFeedbackNotifications", 1),
                 U(@"Software\Microsoft\Siuf\Rules", "NumberOfSIUFInPeriod", 0), U(CV + @"\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", 0),
                 Svc("DiagTrack"), Svc("dmwappushservice"),
@@ -280,7 +280,7 @@ namespace CajaGigaTech
                 Tarea(@"\Microsoft\Windows\Autochk\Proxy"), Tarea(@"\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector"),
                 Tarea(@"\Microsoft\Windows\Feedback\Siuf\DmClient"), Tarea(@"\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload"),
                 Tarea(@"\Microsoft\Windows\Power Efficiency Diagnostics\AnalyzeSystem")));
-            var ads = T("Privacidad y publicidad", "Sin publicidad ni apps que se instalan solas", "Candy Crush y similares no vuelven, sin sugerencias en Inicio ni id. de publicidad",
+            var ads = T("Privacidad y publicidad", "Sin publicidad", "\uE8EC", "Candy Crush y similares no vuelven, sin sugerencias en Inicio ni id. de publicidad",
                 P("CloudContent", "DisableWindowsConsumerFeatures", 1), P("CloudContent", "DisableSoftLanding", 1), P("CloudContent", "DisableCloudOptimizedContent", 1),
                 P("AdvertisingInfo", "DisabledByGroupPolicy", 1), U(CV + @"\AdvertisingInfo", "Enabled", 0));
             foreach (string n in new[] { "ContentDeliveryAllowed", "OemPreInstalledAppsEnabled", "PreInstalledAppsEnabled", "PreInstalledAppsEverEnabled", "SilentInstalledAppsEnabled",
@@ -289,43 +289,43 @@ namespace CajaGigaTech
                                          "SubscribedContent-353696Enabled", "SubscribedContent-353698Enabled" })
                 ads.Ops.AddRange(U(CV + @"\ContentDeliveryManager", n, 0));
             l.Add(ads);
-            l.Add(T("Privacidad y publicidad", "Pantalla de bloqueo sin Spotlight", "Sin fotos con anuncios ni notificaciones de sugerencias",
+            l.Add(T("Privacidad y publicidad", "Bloqueo sin Spotlight", "\uE706", "Sin fotos con anuncios ni notificaciones de sugerencias",
                 U(CV + @"\ContentDeliveryManager", "RotatingLockScreenEnabled", 0), U(CV + @"\ContentDeliveryManager", "RotatingLockScreenOverlayEnabled", 0),
                 U(CV + @"\ContentDeliveryManager", "SubscribedContent-338387Enabled", 0),
                 U(@"Software\Policies\Microsoft\Windows\CloudContent", "DisableWindowsSpotlightFeatures", 1), U(@"Software\Policies\Microsoft\Windows\CloudContent", "DisableTailoredExperiencesWithDiagnosticData", 1),
                 U(CV + @"\Notifications\Settings\Windows.SystemToast.Suggested", "Enabled", 0)));
-            l.Add(T("Privacidad y publicidad", "Sin reporte de errores", "Windows no envía informes de errores a Microsoft",
+            l.Add(T("Privacidad y publicidad", "Sin reporte de errores", "\uE730", "Windows no envía informes de errores a Microsoft",
                 P("Windows Error Reporting", "Disabled", 1), M(@"SOFTWARE\Microsoft\Windows\Windows Error Reporting", "Disabled", 1),
                 Svc("WerSvc"), Tarea(@"\Microsoft\Windows\Windows Error Reporting\QueueReporting")));
-            l.Add(T("Privacidad y publicidad", "Actualizaciones sin compartir por internet (P2P)", "Optimización de distribución: no sube actualizaciones a otros equipos",
+            l.Add(T("Privacidad y publicidad", "Actualizaciones sin P2P", "\uE968", "Optimización de distribución: no sube actualizaciones a otros equipos",
                 P("DeliveryOptimization", "DODownloadMode", 0)));
 
             // ---- Barra de tareas e Inicio
-            var tb = T("Barra de tareas e Inicio", "Barra de tareas limpia", "Sin Noticias e intereses, Reunirse ahora, Cortana, Vista de tareas, Personas ni Windows Ink; búsqueda como ícono",
+            var tb = T("Barra de tareas e Inicio", "Barra de tareas limpia", "\uE75B", "Sin Noticias e intereses, Reunirse ahora, Cortana, Vista de tareas, Personas ni Windows Ink; búsqueda como ícono",
                 P("Windows Feeds", "EnableFeeds", 0), M(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer", "HideSCAMeetNow", 1),
                 U(adv, "ShowCortanaButton", 0), U(adv, "ShowTaskViewButton", 0), U(adv + @"\People", "PeopleBand", 0),
                 U(CV + @"\PenWorkspace", "PenWorkspaceButtonDesiredVisibility", 0), U(CV + @"\Search", "SearchboxTaskbarMode", 1));
             if (!IsWin10) { tb.Ops.Add(M(@"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0)); tb.Ops.AddRange(U(adv, "TaskbarMn", 0)); tb.Info = "Sin Widgets, Chat, Vista de tareas ni Cortana; búsqueda como ícono"; }
             tb.Explorer = true; l.Add(tb);
-            var bing = T("Barra de tareas e Inicio", "Búsqueda del Inicio sin Bing", "Busca solo en el equipo: sin resultados web ni sugerencias",
+            var bing = T("Barra de tareas e Inicio", "Inicio sin Bing", "\uE721", "Busca solo en el equipo: sin resultados web ni sugerencias",
                 P("Windows Search", "AllowCortana", 0), P("Windows Search", "DisableWebSearch", 1), P("Windows Search", "ConnectedSearchUseWeb", 0),
                 U(CV + @"\Search", "BingSearchEnabled", 0), U(CV + @"\Search", "CortanaConsent", 0), U(@"Software\Policies\Microsoft\Windows\Explorer", "DisableSearchBoxSuggestions", 1));
             bing.Explorer = true; l.Add(bing);
 
             // ---- Explorador
-            var ex = T("Explorador", "Extensiones visibles y abrir en «Este equipo»", "Se ve si un archivo es .pdf o .exe; el Explorador abre en las unidades",
+            var ex = T("Explorador", "Ver extensiones de archivo", "\uE8A5", "Se ve si un archivo es .pdf o .exe; el Explorador abre en las unidades",
                 U(adv, "HideFileExt", 0), U(adv, "LaunchTo", 1));
             ex.Explorer = true; l.Add(ex);
-            var pc = T("Explorador", "«Este equipo» en el escritorio", "Ícono de Este equipo en el escritorio",
+            var pc = T("Explorador", "Este equipo en el escritorio", "\uE7F4", "Ícono de Este equipo en el escritorio",
                 U(CV + @"\Explorer\HideDesktopIcons\NewStartPanel", "{20D04FE0-3AEA-1069-A2D8-08002B30309D}", 0));
             pc.Explorer = true; l.Add(pc);
-            var pv = T("Explorador", "Visor de fotos clásico disponible", "Aparece en «Abrir con» para JPG, PNG, BMP, GIF y TIFF (más rápido que Fotos)");
+            var pv = T("Explorador", "Visor de fotos clásico", "\uE91B", "Aparece en «Abrir con» para JPG, PNG, BMP, GIF y TIFF (más rápido que Fotos)");
             foreach (string e in new[] { ".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".gif", ".tif", ".tiff", ".ico", ".wdp" })
                 pv.Ops.Add(M(@"SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations", e, "PhotoViewer.FileAssoc.Tiff"));
             l.Add(pv);
 
             // ---- Rendimiento
-            l.Add(T("Rendimiento", "Plan Alto rendimiento y USB sin suspensión", "Los sensores y equipos USB no se «desconectan solos» para ahorrar energía",
+            l.Add(T("Rendimiento", "Alto rendimiento y USB", "\uE945", "Los sensores y equipos USB no se «desconectan solos» para ahorrar energía",
                 Cmd("POWER:plan", delegate { return IsHighPlan() && PowerAc(UsbSub + " " + UsbSel) == 0; },
                     delegate (Action<string> lg)
                     {
@@ -341,7 +341,7 @@ namespace CajaGigaTech
                         return before;
                     },
                     delegate (string t, Action<string> lg) { if (t.Length > 0) Sys.Out("powercfg.exe", "/setactive " + t); })));
-            l.Add(T("Rendimiento", "Hibernación reducida", "hiberfil.sys más chico y el inicio rápido sigue funcionando (apagar la hibernación lo desactiva)",
+            l.Add(T("Rendimiento", "Hibernación reducida", "\uE708", "hiberfil.sys más chico y el inicio rápido sigue funcionando (apagar la hibernación lo desactiva)",
                 Cmd("POWER:hiber", delegate { return PowerReg("HibernateEnabled", 0) == 1 && PowerReg("HiberFileType", 2) == 1; },
                     delegate (Action<string> lg)
                     {
@@ -350,9 +350,9 @@ namespace CajaGigaTech
                         lg("  hibernación reducida"); return before;
                     },
                     delegate (string t, Action<string> lg) { if (t == "off") Sys.Out("powercfg.exe", "/h off"); else Sys.Out("powercfg.exe", "/h /type " + t); })));
-            l.Add(T("Rendimiento", "Inicio sin espera y NTFS sin «último acceso»", "Los programas de inicio arrancan sin la pausa de 10 s; el disco no anota cada lectura",
+            l.Add(T("Rendimiento", "Arranque sin espera", "\uE916", "Los programas de inicio arrancan sin la pausa de 10 s; el disco no anota cada lectura",
                 U(CV + @"\Explorer\Serialize", "StartupDelayInMSec", 0), M(@"SYSTEM\CurrentControlSet\Control\FileSystem", "NtfsDisableLastAccessUpdate", unchecked((int)0x80000001))));
-            var fx = T("Rendimiento", "Efectos visuales en rendimiento", "Sin animaciones, sombras ni transparencias; conserva letras suavizadas y miniaturas (se ve al cerrar sesión)",
+            var fx = T("Rendimiento", "Efectos visuales mínimos", "\uE790", "Sin animaciones, sombras ni transparencias; conserva letras suavizadas y miniaturas (se ve al cerrar sesión)",
                 U(CV + @"\Explorer\VisualEffects", "VisualFXSetting", 3),
                 U(@"Control Panel\Desktop", "UserPreferencesMask", new byte[] { 0x90, 0x12, 0x03, 0x80, 0x10, 0x00, 0x00, 0x00 }),
                 U(@"Control Panel\Desktop", "FontSmoothing", "2"), U(@"Control Panel\Desktop", "FontSmoothingType", 2), U(@"Control Panel\Desktop", "MenuShowDelay", "100"),
@@ -360,11 +360,11 @@ namespace CajaGigaTech
                 U(adv, "TaskbarAnimations", 0), U(adv, "ListviewAlphaSelect", 0), U(adv, "ListviewShadow", 0), U(adv, "IconsOnly", 0),
                 U(@"Software\Microsoft\Windows\DWM", "EnableAeroPeek", 0));
             fx.Explorer = true; l.Add(fx);
-            l.Add(T("Rendimiento", "Sin apps en segundo plano, Game DVR ni Edge oculto", "Las apps de la Store no corren cerradas; Edge no queda abierto al cerrarlo ni arranca con Windows",
+            l.Add(T("Rendimiento", "Sin apps en segundo plano", "\uE71D", "Las apps de la Store no corren cerradas; Edge no queda abierto al cerrarlo ni arranca con Windows",
                 U(CV + @"\BackgroundAccessApplications", "GlobalUserDisabled", 1), U(CV + @"\Search", "BackgroundAppGlobalToggle", 0),
                 U(@"System\GameConfigStore", "GameDVR_Enabled", 0), U(CV + @"\GameDVR", "AppCaptureEnabled", 0), P("GameDVR", "AllowGameDVR", 0),
                 M(@"SOFTWARE\Policies\Microsoft\Edge", "StartupBoostEnabled", 0), M(@"SOFTWARE\Policies\Microsoft\Edge", "BackgroundModeEnabled", 0), M(@"SOFTWARE\Policies\Microsoft\Edge", "HideFirstRunExperience", 1)));
-            l.Add(T("Rendimiento", "Sin almacenamiento reservado", "Libera unos 7 GB que Windows aparta para actualizaciones",
+            l.Add(T("Rendimiento", "Liberar 7 GB reservados", "\uEDA2", "Libera unos 7 GB que Windows aparta para actualizaciones",
                 Cmd("RESERVED", delegate { return !Reserved().Contains("RS=Enabled"); },
                     delegate (Action<string> lg)
                     {
@@ -375,16 +375,16 @@ namespace CajaGigaTech
                     delegate (string t, Action<string> lg) { string e; Ps.Out("Set-WindowsReservedStorageState -State Enabled -ErrorAction SilentlyContinue", 120000, out e); })));
 
             // ---- Servicios
-            l.Add(T("Servicios", "SysMain (Superfetch) apagado", "Menos uso de disco y memoria al arrancar", Svc("SysMain")));
-            l.Add(T("Servicios", "Indexado de búsqueda apagado", "Menos uso de disco; la búsqueda del Inicio y de Outlook se vuelve más lenta", Svc("WSearch")));
-            l.Add(T("Servicios", "Servicios de Xbox apagados", "Inicio de sesión, partidas guardadas y red de Xbox",
+            l.Add(T("Servicios", "SysMain apagado", "\uE950", "Menos uso de disco y memoria al arrancar", Svc("SysMain")));
+            l.Add(T("Servicios", "Indexado apagado", "\uE773", "Menos uso de disco; la búsqueda del Inicio y de Outlook se vuelve más lenta", Svc("WSearch")));
+            l.Add(T("Servicios", "Xbox apagado", "\uE7FC", "Inicio de sesión, partidas guardadas y red de Xbox",
                 Svc("XblAuthManager"), Svc("XblGameSave"), Svc("XboxNetApiSvc"), Svc("XboxGipSvc"), Tarea(@"\Microsoft\XblGameSave\XblGameSaveTask")));
-            l.Add(T("Servicios", "Servicios que no se usan", "Mapas, ubicación, modo demo, control parental, teléfono, pagos NFC e Insider",
+            l.Add(T("Servicios", "Servicios sin uso", "\uE713", "Mapas, ubicación, modo demo, control parental, teléfono, pagos NFC e Insider",
                 Svc("MapsBroker"), Svc("RetailDemo"), Svc("lfsvc"), Svc("WpcMonSvc"), Svc("PhoneSvc"), Svc("SEMgrSvc"), Svc("wisvc"),
                 Tarea(@"\Microsoft\Windows\Maps\MapsUpdateTask"), Tarea(@"\Microsoft\Windows\Maps\MapsToastTask")));
 
             // ---- Quitar de Windows (no se deshace)
-            var od = T("Quitar de Windows", "Quitar OneDrive", "Se desinstala y no se vuelve a instalar en cuentas nuevas. No se marca si hay una cuenta de OneDrive iniciada",
+            var od = T("Quitar de Windows", "Quitar OneDrive", "\uE753", "Se desinstala y no se vuelve a instalar en cuentas nuevas. No se marca si hay una cuenta de OneDrive iniciada",
                 Cmd("ONEDRIVE", delegate { return OneDriveExe() == null; },
                     delegate (Action<string> lg)
                     {
@@ -397,7 +397,7 @@ namespace CajaGigaTech
                     }, null),
                 P("OneDrive", "DisableFileSyncNGSC", 1), Reg("DEF", CV + @"\Run", "OneDriveSetup", null));
             od.Irreversible = true; od.Recommend = delegate { return !OneDriveInUse(); }; l.Add(od);
-            var ft = T("Quitar de Windows", "Quitar Internet Explorer 11, Grabación de acciones y Reconocedor matemático", "Componentes antiguos que no se usan",
+            var ft = T("Quitar de Windows", "Quitar Internet Explorer", "\uE774", "Componentes antiguos que no se usan",
                 Cmd("FEATURES", delegate { return !IeOn() && Caps("App.StepsRecorder").Length == 0 && Caps("MathRecognizer").Length == 0; },
                     delegate (Action<string> lg)
                     {
@@ -408,7 +408,7 @@ namespace CajaGigaTech
                         featState = null; lg("  componentes antiguos quitados (algunos terminan al reiniciar)"); return null;
                     }, null));
             ft.Irreversible = true; ft.Visible = delegate { return IeOn() || Caps("App.StepsRecorder").Length > 0 || Caps("MathRecognizer").Length > 0; }; l.Add(ft);
-            var hf = T("Quitar de Windows", "Quitar el reconocimiento facial de Windows Hello", "Solo en equipos sin cámara de Windows Hello: si el cliente entra con la cara, deja de poder",
+            var hf = T("Quitar de Windows", "Quitar Hello facial", "\uE722", "Solo en equipos sin cámara de Windows Hello: si el cliente entra con la cara, deja de poder",
                 Cmd("HELLOFACE", delegate { return Caps("Hello.Face").Length == 0; },
                     delegate (Action<string> lg)
                     {
@@ -425,13 +425,13 @@ namespace CajaGigaTech
 
     class OptimizarForm : ToolBase
     {
-        CardList list; SummaryStrip strip; Label st; Button bGo, bProfile, bNone, bUndo; volatile bool busy;
+        ToolTip tip = new ToolTip { AutoPopDelay = 15000, InitialDelay = 300 }; CardList list; SummaryStrip strip; Label st; Button bGo, bProfile, bNone, bUndo; volatile bool busy;
         List<OptTweak> shown = new List<OptTweak>();
 
-        public OptimizarForm() : base("Optimizar Windows", "Las optimizaciones del Windows personalizado de GigaTech, para un equipo ya instalado. Antes de aplicar se crea un punto de restauración", 1180, 760)
+        public OptimizarForm() : base("Optimizar Windows", "Lo mismo que el Windows personalizado de GigaTech, en un equipo ya instalado", 1180, 760)
         {
             strip = new SummaryStrip(Sc); strip.Set("…", "revisando el equipo", "", Brand.Green);
-            list = new CardList(Sc) { MinCardWidth = 440, MaxColumns = 2 };
+            list = new CardList(Sc) { MinCardWidth = 300, MaxColumns = 2, Sections = true };   // grupos en dos columnas, un ajuste por fila
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
             bGo = Btn("Aplicar lo marcado", true, 170); bProfile = Btn("Marcar perfil GigaTech", false, 180); bNone = Btn("Desmarcar todo", false, 130); bUndo = Btn("Deshacer", false, 150);
             st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
@@ -471,10 +471,11 @@ namespace CajaGigaTech
                     list.SuspendLayout(); string g = null;
                     foreach (var t in vis)
                     {
-                        if (t.Group != g) { g = t.Group; list.Header(g); }
-                        var c = list.Add(t.Title, t.Info, "", t, markProfile && !ap.Contains(t) && rec.Contains(t));
-                        if (ap.Contains(t)) c.SetRight("✔ Aplicado", 1);
-                        if (t.Irreversible) c.SetBadge("No se deshace", 2); else if (!t.Profile) c.SetBadge("Opcional", 0);
+                        if (t.Group != g) { g = t.Group; string gg = g; list.Header(g + "   ·   " + vis.Count(x => x.Group == gg && ap.Contains(x)) + " de " + vis.Count(x => x.Group == gg)); }
+                        var c = list.Add(t.Title, "", t.Glyph, t, markProfile && !ap.Contains(t) && rec.Contains(t)); c.Height = Sc(46);
+                        tip.SetToolTip(c, t.Info + (t.Irreversible ? "\nNo se puede deshacer." : "") + (ap.Contains(t) ? "\nYa está aplicado en este equipo." : ""));
+                        if (ap.Contains(t)) c.SetRight("✔", 1);
+                        if (t.Irreversible) c.SetBadge("Sin deshacer", 2); else if (!t.Profile) c.SetBadge("Opcional", 0);
                         c.CheckedChanged += delegate { Count(); };
                     }
                     list.ResumeLayout(); list.Fit(); list.AutoScrollPosition = new Point(0, 0);
@@ -487,9 +488,9 @@ namespace CajaGigaTech
         void Count()
         {
             int n = list.Checked.Count(), ok = shown.Count(t => applied.Contains(t)), undo = Optimizar.LoadUndo().Count;
-            strip.Set(n.ToString(), n == 1 ? "ajuste marcado para aplicar" : "ajustes marcados para aplicar", ok + " de " + shown.Count + " ya aplicados en este equipo" + (undo > 0 ? "  ·  «Deshacer» devuelve " + undo + " cambios hechos por la Caja" : ""), n > 0 ? Brand.Green : Brand.Muted);
+            strip.Set(ok + "/" + shown.Count, "ya optimizado en este equipo", n == 0 ? "nada marcado" : n == 1 ? "1 ajuste marcado para aplicar" : n + " ajustes marcados para aplicar", ok == shown.Count ? Brand.Green : Brand.Primary);
             bUndo.Text = undo > 0 ? "Deshacer (" + undo + ")" : "Deshacer";
-            if (!busy) st.Text = "Los ajustes de usuario se aplican a esta cuenta y a las que se creen después.";
+            if (!busy) st.Text = "Pasa el mouse por un ajuste para ver qué hace.";
         }
 
         // punto de restauración: la red de seguridad además de «Deshacer»
