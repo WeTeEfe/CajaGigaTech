@@ -74,10 +74,44 @@ namespace CajaGigaTech
             catch { }
             r.Add(new Item(S1, "TPM 2.0", tpm));
             // Veredicto
-            int bad = r.Count(i => i.Value.StartsWith("✖")), warn = r.Count(i => i.Value.StartsWith("⚠"));
+            int bad = r.Count(i => i.Value.StartsWith("✖", StringComparison.Ordinal)), warn = r.Count(i => i.Value.StartsWith("⚠", StringComparison.Ordinal));
             r.Insert(0, new Item("Resultado", "Veredicto", bad > 0 ? "✖ NO cumple " + bad + " requisito(s) de Windows 11" : warn > 0 ? "⚠ Cumple lo comprobado, revisa " + warn + " punto(s) dudoso(s)" : "✔ Cumple los requisitos de Windows 11"));
             r.Insert(1, new Item("Resultado", "Nota", "Comprobación orientativa; la lista oficial de procesadores es la que manda."));
             return r;
+        }
+
+        // Nombre corto de cada requisito y si se puede saltar al instalar con Rufus (TPM, Secure Boot, UEFI y CPU sí; RAM, disco, 64 bits y núcleos no)
+        static string Short(string label, out bool hard)
+        {
+            string l = label.Trim(); hard = true;
+            if (l.StartsWith("compatibilidad", StringComparison.Ordinal)) { hard = false; return "procesador"; }
+            if (l.StartsWith("núcleos", StringComparison.Ordinal)) return "núcleos o velocidad";
+            if (l.StartsWith("64 bits", StringComparison.Ordinal)) return "64 bits";
+            if (l.StartsWith("Memoria RAM", StringComparison.Ordinal)) return "RAM (4 GB)";
+            if (l.StartsWith("Almacenamiento", StringComparison.Ordinal)) return "disco (64 GB)";
+            hard = false;
+            if (l.StartsWith("Arranque UEFI", StringComparison.Ordinal)) return "UEFI";
+            if (l.StartsWith("Arranque seguro", StringComparison.Ordinal)) return "Secure Boot";
+            if (l.StartsWith("TPM", StringComparison.Ordinal)) return "TPM 2.0";
+            return l;
+        }
+
+        public static Verdict Verdict(List<Item> r)
+        {
+            var req = r.Where(i => i.Sec == "Requisitos de Windows 11").ToList();
+            if (req.Count == 0) return null;
+            string cpu = req.Where(i => i.Label == "Procesador").Select(i => i.Value).FirstOrDefault() ?? "";
+            var bad = new List<string>(); var warn = new List<string>(); bool hardBad = false;
+            foreach (var i in req)
+            {
+                bool hard; string n = Short(i.Label, out hard);
+                if (i.Value.StartsWith("✖", StringComparison.Ordinal)) { bad.Add(n); hardBad |= hard; } else if (i.Value.StartsWith("⚠", StringComparison.Ordinal)) warn.Add(n);
+            }
+            const string Q = "¿Pasar a Windows 11?";
+            if (bad.Count == 0 && warn.Count == 0) return new Verdict(1, "Compatible", "Cumple todos los requisitos de Windows 11", cpu, Q, "SÍ");
+            if (bad.Count == 0) return new Verdict(2, "Casi seguro", "Cumple lo comprobado; revisa: " + string.Join(", ", warn.ToArray()), "Verifica el procesador en la lista oficial de Microsoft  ·  " + cpu, Q, "PROBABLEMENTE");
+            if (hardBad) return new Verdict(3, "No compatible", "No cumple: " + string.Join(", ", bad.ToArray()), "Le falta hardware que Windows 11 necesita de verdad: mejor quedarse en Windows 10", Q, "NO");
+            return new Verdict(3, "No compatible", "No cumple: " + string.Join(", ", bad.ToArray()), "Se puede instalar con Rufus quitando esos requisitos (sin soporte oficial)", Q, "CON RUFUS");
         }
     }
 
@@ -312,9 +346,9 @@ namespace CajaGigaTech
         const string SubProc = "SUB_PROCESSOR";
         double? ultimaMedicion; string ultimoRotulo;
 
-        public CpuLimitForm() : base("Límite de CPU", "Mide si un cargador débil, el plan de energía o los núcleos limitan la velocidad", 860, 620, 230)
+        public CpuLimitForm() : base("Límite de CPU", "Mide si un cargador débil, el plan de energía o los núcleos limitan la velocidad", 1000, 760, 230)
         {
-            StateProvider = State;
+            StateProvider = State; VerdictProvider = Judge; BusyLine = "Leyendo el procesador y el plan de energía";
             AddAction("Medir el techo real ahora (5 s de carga)", delegate (Action<string> l) { Medir(l, null); }, null, true, 230);
             AddAction("Comparar con otro cargador", delegate (Action<string> l) { Comparar(l); },
                 "Mide con el cargador actual, te pide cambiarlo y mide otra vez con el otro, para comparar los dos resultados.", false, 220);
@@ -424,6 +458,25 @@ namespace CajaGigaTech
             r.Add(new Item("Qué hacer", "Cargador débil sospechoso", "usa «Comparar con otro cargador» con uno original o del mismo vataje."));
             r.Add(new Item("Qué hacer", "Sin cargador de repuesto", "compara los vatios de la etiqueta del cargador con los que pide la placa o el manual del equipo."));
             return r;
+        }
+
+        // ¿El CPU va a toda velocidad? Manda la última medición; sin ella, solo se puede avisar del plan de energía
+        Verdict Judge(List<Item> r)
+        {
+            const string Q = "¿Velocidad completa?";
+            var plan = r.FirstOrDefault(x => x.Label == "Estado máximo (corriente)"); bool planLimit = plan != null && plan.Value.Contains("⚠");
+            var src = r.FirstOrDefault(x => x.Label == "Fuente"); bool bat = src != null && src.Value.Contains("batería");
+            string cpu = r.Where(x => x.Label == "Modelo").Select(x => x.Value).FirstOrDefault() ?? "";
+            string hint = cpu + (bat ? "  ·  en batería: conecta el cargador para medir" : "");
+            if (!ultimaMedicion.HasValue)
+            {
+                if (planLimit) return new Verdict(2, "Limitada por el plan", "El plan de energía no deja pasar del " + plan.Value.Split(' ')[0] + " %", "Usa «Plan: Alto rendimiento + estado máximo 100 %»", Q, "NO");
+                return new Verdict(0, "Sin medir", "Pulsa «Medir el techo real ahora» para saber si algo la limita", hint, "", "");
+            }
+            double m = ultimaMedicion.Value; string pct = m.ToString("0") + " %";
+            if (m < 60) return new Verdict(3, "Limitada", "Con carga solo llega al " + pct + " de su velocidad máxima", planLimit ? "El plan de energía también la limita" : "Sospecha del cargador: usa «Comparar con otro cargador»", Q, "NO");
+            if (m < 85 || planLimit) return new Verdict(2, "Algo limitada", "Con carga llega al " + pct + " de su velocidad máxima", planLimit ? "El plan de energía la limita" : hint, Q, "CASI");
+            return new Verdict(1, "Sin límite", "Con carga llega al " + pct + " de su velocidad máxima", hint, Q, "SÍ");
         }
     }
 

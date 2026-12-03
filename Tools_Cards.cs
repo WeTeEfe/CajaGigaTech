@@ -331,6 +331,15 @@ namespace CajaGigaTech
                         else L("   ✖ no se pudo activar (código " + fr + "). Necesita internet o el DVD/USB de Windows.");
                         continue;
                     }
+                    if (a.StorePkg != null)      // app de la Microsoft Store: sin caché, solo con internet
+                    {
+                        if (!wg) { L("   ✖ sin winget no se puede instalar desde la Microsoft Store"); continue; }
+                        L("   instalando desde la Microsoft Store (necesita internet)…");
+                        int sr = Kit.InstallStore(a, quiet);
+                        if (sr == 0 || sr == unchecked((int)0x8A150061) || Kit.StoreInstalled(a.StorePkg)) { ok++; L("   ✔ instalado (lo encuentras en el menú Inicio; se actualiza solo desde la Store)"); }
+                        else L("   ✖ no se pudo instalar (código " + sr + "). Revisa la conexión o instálalo desde la Microsoft Store.");
+                        continue;
+                    }
                     // con internet, primero se actualiza la caché; si no se puede, se usa lo que ya había
                     bool fresh = wg && Kit.Download(a, quiet);
                     var c = Kit.Find(a);

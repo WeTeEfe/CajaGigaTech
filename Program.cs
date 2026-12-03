@@ -1,4 +1,5 @@
-﻿using System;
+extern alias WPF;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -28,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.22.9";
+        public const string Version = "1.29.0";
 
         public static void About(IWin32Window owner)
         {
@@ -52,7 +53,7 @@ namespace CajaGigaTech
             new Tool("hw", "Sistema", "Info de Hardware", "Placa, BIOS, RAM, canal y VT-x", delegate { return new HardwareForm(); }),
             new Tool("report", "Sistema", "Informe completo del equipo", "Hardware, discos, red y programas en un solo informe", delegate { return new ReportForm("Informe completo", "Hardware, discos, red y programas del equipo", FullReport.Run, 780, 640); }),
             new Tool("licenses", "Sistema", "Licencias y claves", "Windows y Office: estado y claves", delegate { return new ReportForm("Licencias y claves", "Estado de activación y claves de Windows y Office", LicenseCheck.Run, 780, 540); }),
-            new Tool("win11", "Sistema", "Compatibilidad con Windows 11", "TPM, Secure Boot, UEFI, CPU, RAM y disco", delegate { return new ReportForm("Compatibilidad con Windows 11", "Comprueba si el equipo puede pasar a Windows 11", Win11Check.Run, 780, 540); }),
+            new Tool("win11", "Sistema", "Compatibilidad con Windows 11", "TPM, Secure Boot, UEFI, CPU, RAM y disco", delegate { return new ReportForm("Compatibilidad con Windows 11", "Comprueba si el equipo puede pasar a Windows 11", Win11Check.Run, 900, 640, Win11Check.Verdict); }),
             new Tool("bsod", "Sistema", "Pantallazos azules", "Qué código falló, cuándo y qué hacer", delegate { return new ReportForm("Pantallazos azules", "Historial de pantallazos azules y apagados inesperados", Bsod.Run, 860, 640); }),
             new Tool("diag", "Sistema", "Recolectar Diagnóstico", "Informe del equipo para soporte", delegate { return new DiagForm(); }),
             new Tool("identity", "Sistema", "Identidad del equipo", "Nombre, grupo de trabajo, imagen de usuario, fabricante y logo de «Sistema»", delegate { return new IdentityForm(); }),
@@ -89,10 +90,11 @@ namespace CajaGigaTech
             new Tool("usbfix", "Seguridad", "Recuperar USB", "Quita el virus de accesos directos y devuelve los archivos ocultos", delegate { return new UsbFixForm(); }),
             new Tool("hosts", "Seguridad", "Editor de hosts", "Redirige o bloquea nombres de sitios", delegate { return new HostsForm(); }),
             // ---- Red
-            new Tool("lan", "Red", "Escáner de LAN", "Equipos de la red: IP, nombre, MAC y puertos", delegate { return new LanScanForm(); }),
+            new Tool("lan", "Red", "Escáner de LAN", "Equipos de la red y qué son: PC, impresora, cámara, teléfono, TV…", delegate { return new LanScanForm(); }),
             new Tool("dns", "Red", "Cambiador de DNS", "Cambia y mide servidores DNS", delegate { return new DnsForm(); }),
             new Tool("wifi", "Red", "Claves Wi-Fi", "Redes guardadas y sus contraseñas", delegate { return new WifiForm(); }),
             new Tool("netfix", "Red", "Reparar red", "Diagnóstico y restablecimiento de la red", delegate { return new NetRepairForm(); }),
+            new Tool("cgnat", "Red", "Detector de CGNAT", "Comprueba si el proveedor comparte tu IP pública y si se pueden abrir puertos", delegate { return new CgnatForm(); }),
             new Tool("mac", "Red", "Cambiador de MAC", "Cambia la dirección MAC de un adaptador y verifica el cambio", delegate { return new MacForm(); }),
             // ---- Rendimiento
             new Tool("tweaks", "Rendimiento", "Ajustes rápidos", "Energía, hibernación, núcleos, efectos y rutas largas", delegate { return new TweaksForm(); }),
@@ -112,7 +114,7 @@ namespace CajaGigaTech
             {
                 var f = t.Make();
                 if (f == null) return;               // herramienta que abre su propia ventana (Respaldo de Impresoras)
-                if (blocking) Application.Run(f); else f.Show();
+                if (blocking) { f.Shown += delegate { UiWatch.Start(f); }; Application.Run(f); } else f.Show();
                 return;
             }
             string p = t.FindExe();
@@ -143,6 +145,26 @@ namespace CajaGigaTech
                 File.WriteAllLines(FilePath, ids.Take(Max).ToArray());
             }
             catch { }   // sin permiso o disco lleno: no es motivo para no abrir la herramienta
+            UpdateJumpList();
+        }
+
+        // Clic derecho en el botón de la Caja en la barra de tareas: las últimas herramientas (abren con --run <id>)
+        public static void UpdateJumpList()
+        {
+            try { ApplyJumpList(); } catch { }   // sin WPF o sin barra de tareas: no pasa nada
+        }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void ApplyJumpList()
+        {
+            var jl = new WPF::System.Windows.Shell.JumpList { ShowRecentCategory = false, ShowFrequentCategory = false };
+            string exe = Application.ExecutablePath;
+            foreach (var t in Load())
+                jl.JumpItems.Add(new WPF::System.Windows.Shell.JumpTask
+                {
+                    Title = t.Name, Description = t.Desc, Arguments = "--run " + t.Id, ApplicationPath = exe,
+                    IconResourcePath = exe, IconResourceIndex = 0, CustomCategory = "Herramientas recientes",
+                });
+            jl.Apply();
         }
     }
 
@@ -381,6 +403,8 @@ namespace CajaGigaTech
                 }
             }) { IsBackground = true };
             waiter.Start();
+            lanzador.Shown += delegate { lanzador.BeginInvoke((Action)Recent.UpdateJumpList); };
+            lanzador.Shown += delegate { UiWatch.Start(lanzador); };                  // anota si la ventana deja de responder (congelamientos-caja.log)   // lista del clic derecho en la barra de tareas
             Application.Run(lanzador);
             GC.KeepAlive(single);
         }

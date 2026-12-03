@@ -158,6 +158,8 @@ namespace CajaGigaTech
         protected RichTextBox log; protected ItemsView state; Panel logHost, logHead; Label logTitle; FlowLayoutPanel btns; List<Button> all = new List<Button>(); volatile bool busy; Label status;
         bool logOpen; ToolTip tips = new ToolTip();
         public Func<List<Item>> StateProvider;
+        // Veredicto opcional sacado del estado: se muestra en un banner grande arriba (gira mientras se lee el estado)
+        public Func<List<Item>, Verdict> VerdictProvider; protected string BusyTitle = "Revisando…", BusyLine = "Leyendo el estado del equipo"; VerdictBanner banner;
 
         // ---- Resultado de la acción en curso (lo muestra el aviso de «Terminado»)
         List<string> runLines = new List<string>(); string resTitle, resDetail; bool resOk = true, resSet;
@@ -209,7 +211,8 @@ namespace CajaGigaTech
             btns.ClientSizeChanged += delegate { FitButtons(); };
             status = new Label { Dock = DockStyle.Bottom, Height = Sc(22), ForeColor = Brand.Muted, Font = Brand.Body(8f), Padding = new Padding(Sc(12), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft };
             var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, Sc(2), 0, 0) }; right.Controls.Add(state); right.Controls.Add(logHost);
-            Compose(right, btns, status);
+            banner = new VerdictBanner(Sc) { Visible = false };
+            Compose(right, btns, status, banner);
             Shown += delegate { RefreshState(); FitButtons(); };
         }
 
@@ -310,12 +313,16 @@ namespace CajaGigaTech
         public void RefreshState()
         {
             if (StateProvider == null) return;
+            if (VerdictProvider != null) { banner.Visible = true; banner.Busy(BusyTitle, BusyLine, ""); }
             var th = Brand.Work(this, delegate ()
             {
                 List<Item> items; try { items = StateProvider(); } catch (Exception ex) { items = new List<Item> { new Item("", "No se pudo leer el estado", ex.Message) }; }
                 foreach (var m in marks) { try { m.Now = m.On(); } catch { m.Now = false; } }   // después del estado: puede usar lo que este leyó
+                Verdict v = null;
+                if (VerdictProvider != null) try { v = VerdictProvider(items); } catch { v = null; }
                 UI(delegate
                 {
+                    if (VerdictProvider != null) banner.Set(v ?? new Verdict(0, "Sin datos", "No se pudo sacar un resultado del estado", "", "", ""));
                     state.Set(items); ApplyMarks();
                     // lo que falta para ver todo el estado o todos los botones (lo que sea más)
                     int btnsH = 0; foreach (Control c in btns.Controls) btnsH = Math.Max(btnsH, c.Bottom + c.Margin.Bottom - btns.AutoScrollPosition.Y);
@@ -330,11 +337,14 @@ namespace CajaGigaTech
     class ReportForm : ToolBase
     {
         ItemsView box; List<Item> items = new List<Item>(); Label st; Func<List<Item>> collect; string title;
+        Func<List<Item>, Verdict> verdict; VerdictBanner banner;
 
         public ReportForm(string title, string subtitle, Func<List<Item>> collect) : this(title, subtitle, collect, 700, 560) { }
-        public ReportForm(string title, string subtitle, Func<List<Item>> collect, int w, int h) : base(title, subtitle, w, h)
+        public ReportForm(string title, string subtitle, Func<List<Item>> collect, int w, int h) : this(title, subtitle, collect, w, h, null) { }
+        // verdict: resultado en un banner grande arriba (gira mientras lee)
+        public ReportForm(string title, string subtitle, Func<List<Item>> collect, int w, int h, Func<List<Item>, Verdict> verdict) : base(title, subtitle, w, h)
         {
-            this.collect = collect; this.title = title;
+            this.collect = collect; this.title = title; this.verdict = verdict;
             box = new ItemsView(Sc) { Dock = DockStyle.Fill, DefaultTitle = title };
             var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, Sc(2), 0, 0) }; host.Controls.Add(box);
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
@@ -343,7 +353,8 @@ namespace CajaGigaTech
             bar.Controls.AddRange(new Control[] { bRef, bCopy, bSave, st });
             Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bRef, bCopy, bSave }) { x -= b.Width; b.Location = new Point(x, Sc(9)); x -= Sc(8); } };
             bar.Resize += delegate { place(); };
-            Compose(host, bar); place();
+            if (verdict != null) { banner = new VerdictBanner(Sc); Compose(host, bar, banner); } else Compose(host, bar);
+            place();
             bRef.Click += delegate { Cargar(); };
             bCopy.Click += delegate { Clipboard.SetText(ReportRender.Plain(title, items)); st.Text = "Copiado al portapapeles"; };
             bSave.Click += delegate
@@ -357,10 +368,16 @@ namespace CajaGigaTech
         void Cargar()
         {
             st.Text = "Leyendo…";
+            if (banner != null) banner.Busy("Revisando…", "Leyendo los datos del equipo", "");
             var th = Brand.Work(this, delegate ()
             {
                 List<Item> r; try { r = collect(); } catch (Exception ex) { r = new List<Item> { new Item("Error", "No se pudo leer", ex.Message) }; }
-                UI(delegate { items = r; box.Set(items); st.Text = "Listo"; GrowToFit(box.MissingHeight); });
+                Verdict v = null; if (verdict != null) try { v = verdict(r); } catch { }
+                UI(delegate
+                {
+                    if (banner != null) banner.Set(v ?? new Verdict(0, "Sin datos", "No se pudo sacar un resultado", "", "", ""));
+                    items = r; box.Set(items); st.Text = "Listo"; GrowToFit(box.MissingHeight);
+                });
             });
             th.IsBackground = true; th.Start();
         }

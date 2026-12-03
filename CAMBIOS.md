@@ -1,6 +1,55 @@
-﻿# Historial de versiones · Caja de Herramientas GigaTech
+# Historial de versiones · Caja de Herramientas GigaTech
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
+
+## 1.29.0
+- **Buscador de archivos: se ven los diseños de CorelDRAW, Illustrator y EPS** en las miniaturas y en la vista previa, aunque Corel o Adobe no estén instalados (se lee la imagen de muestra que guarda el propio archivo).
+- **Registro de congelamientos:** si una ventana de la Caja deja de responder 2 segundos o más, se anota en `%LOCALAPPDATA%\GigaTech\congelamientos-caja.log` cuándo, cuánto duró y qué herramienta estaba abierta.
+
+## 1.28.0
+- **Progreso en la barra de tareas:** mientras una herramienta trabaja, su botón en la barra de tareas de Windows se llena en verde (o se anima si no se sabe cuánto falta), como el Explorador al copiar. Sirve para todas las herramientas: se ve aunque la ventana esté minimizada.
+- **Clic derecho en la Caja en la barra de tareas:** muestra las últimas herramientas que usaste para abrirlas directo.
+- **Buscador de archivos: dice quién tiene abierto lo que no se pudo eliminar** («Lo tiene abierto: WINWORD.EXE (PID 1234)»).
+
+## 1.27.0
+- **Buscador de archivos: abre al instante y se mantiene al día solo.** El índice se guarda en disco y, al abrir, solo se aplican los cambios que anotó Windows en su diario NTFS desde la última vez (menos de 1 s en vez de leer todos los discos). Si el diario se cortó, ese disco se vuelve a leer completo.
+  - **En vivo:** con la ventana abierta, lo que se crea, renombra o borra aparece o desaparece de la lista en un par de segundos (si tienes algo seleccionado, solo se quitan los que ya no existen, para no moverte la lista).
+  - **La mitad de memoria:** los nombres repetidos se guardan una sola vez (144 → 78 MB con 870 000 elementos) y la búsqueda compara cada nombre distinto una sola vez (más rápida).
+  - «Reindexar» sigue leyendo todo de cero.
+
+## 1.26.0
+- **Kit post-formateo: WhatsApp y Spotify.** Se instalan desde la Microsoft Store sin abrirla, marcados como recomendados. Como son apps de la Store se actualizan solas y no se guardan en la caché, así que necesitan internet. Si ya están instalados, salen en «Ya instalado».
+
+## 1.25.0
+- **Escáner de LAN: ahora dice qué es cada equipo.** Nueva columna **Tipo** con icono: PC con Windows, impresora, cámara / DVR, grabador NVR, router, teléfono / tablet, TV / multimedia, NAS, Raspberry Pi, dispositivo inteligente, consola o teléfono IP. Al lado va la columna **Marca / modelo**.
+  - **Fabricante por MAC** con la tabla oficial de la IEEE incluida en la Caja (40 000 marcas, funciona sin internet). Los teléfonos que ocultan su MAC salen como «Teléfono / tablet (MAC privada)».
+  - **Modelo exacto por SNMP y UPnP:** las impresoras de red y muchos routers, TVs, cámaras y NAS dicen su modelo («HP · LaserJet Pro M404dn», «Dahua · DHI-NVR4108HS»).
+  - **Impresoras por tipo:** de papel, **de tarjetas** (Evolis, Fargo, Datacard, Magicard, Zebra ZXP/ZC), **de etiquetas / tickets** (Zebra ZD/ZT, TSC, Bixolon, Epson TM) y **fotográficas** (DNP, HiTi, Mitsubishi). Las impresoras conectadas por USB no se ven: no están en la red.
+  - **Impresoras de placas médicas** (Agfa DRYSTAR, Fujifilm DRYPIX, Konica DRYPRO, Carestream DryView, Codonics): se reconocen por el puerto DICOM (104 / 11112), su página web o SNMP. Si un equipo solo tiene abierto el puerto DICOM, sale como «Equipo médico DICOM (impresora de placas o PACS)».
+  - Lee el **título de la página web** de cada equipo: muchas impresoras, cámaras y routers dicen ahí su modelo.
+  - Más puertos para reconocer el tipo: DICOM, RTSP y los de Hikvision/Dahua/DVR, Chromecast, Samsung TV, iPhone, AFP y NAS.
+- **Escáner de LAN mucho más rápido:** una red /24 se revisa en unos 5 segundos (antes, cerca de un minuto). Hace ping a todas las direcciones a la vez y lee la tabla ARP de Windows, así encuentra también los equipos que no responden al ping, como muchos teléfonos.
+- **Barras de progreso con el estilo nuevo en toda la Caja:**
+  - La **barra de la cabecera** («Trabajando…») de todas las ventanas ahora muestra el círculo con el arco que gira junto al texto. Si se conoce el porcentaje, el relleno lima avanza igual que antes.
+  - La **barra grande** de Desinstalar programas, Restos, Instalar con rastreo, Respaldo de datos y rutas largas es ahora una tarjeta gris con el círculo. El arco gira mientras no se sabe cuánto falta y se llena como un anillo con el porcentaje, que se ve en grande a la derecha, con una línea de avance abajo. Al terminar se pone **verde con ✓**.
+- El Escáner de LAN tiene la **franja con animación**: muestra el avance («192 de 254 direcciones») y al final el total con el resumen por tipo («3 teléfonos / tablets · 1 cámara / DVR · 1 PC…»).
+
+## 1.24.0
+- **Banner de resultado en más herramientas.** Al abrirlas, un círculo gira mientras revisan. Luego el resultado sale en grande y a color, con la respuesta práctica a la derecha:
+  - **Salud de disco:** DISCO SANO / VIGILAR / DISCO FALLANDO, con el motivo del peor disco. ¿Cambiar el disco? NO / VIGILAR / SÍ, YA.
+  - **Compatibilidad con Windows 11:** COMPATIBLE / CASI SEGURO / NO COMPATIBLE, con lo que falta. ¿Pasar a Windows 11? SÍ / PROBABLEMENTE / CON RUFUS (si solo fallan TPM, Secure Boot, UEFI o el procesador) / NO (si falta RAM, disco o 64 bits).
+  - **Defender, UAC y Firewall:** PROTEGIDO / PROTEGIDO A MEDIAS / DEFENDER EN PAUSA / SIN ANTIVIRUS.
+  - **Recuperar USB:** LIMPIA / ARCHIVOS OCULTOS / INFECTADA, con cuántas señales del virus y dónde. También gira mientras analiza y mientras limpia.
+  - **Reparar red:** CON INTERNET / PROBLEMA DE DNS / SIN INTERNET, y dice dónde se corta (router o proveedor).
+  - **Límite de CPU:** SIN MEDIR / SIN LÍMITE / ALGO LIMITADA / LIMITADA, según la última medición y el plan de energía.
+- **Animación de carga en todas las franjas de resumen** (Limpiador, Desinstalar programas, Office, Bloatware, Drivers, Cuentas, Claves Wi-Fi, hosts, Respaldo…). Mientras leen, la franja se pone gris con el círculo girando, en vez del «…».
+
+## 1.23.0
+- Nuevo **Detector de CGNAT** (pestaña Red). Dice si el proveedor comparte tu IP pública con otros clientes (CGNAT). Con CGNAT no se pueden abrir puertos, así que no funcionan desde fuera las cámaras/DVR, los servidores ni el escritorio remoto directo.
+  - Cruza cuatro pruebas: la **IP pública** y el proveedor, la **IP WAN del router** (si el router tiene UPnP), **en qué salto responde tu propia IP pública** (salto 1 = la tiene tu router) y la **ruta hacia internet** (un salto en 100.64.0.0/10 es CGNAT seguro).
+  - El resultado sale en un **banner grande a color** (verde sin CGNAT, naranja doble NAT, rojo CGNAT) con icono y un recuadro «¿Abrir puertos?» que responde SÍ / NO / CON UN PASO EXTRA.
+  - Resultado: Sin CGNAT, Doble NAT (módem + router en casa), CGNAT o CGNAT probable. Explica qué hacer en cada caso: pedir IP pública, modo puente, DMZ, DDNS o servicios sin puertos. Avisa si el equipo tiene IPv6 pública.
+  - Pulsa una tarjeta para copiar su dato. «Copiar informe» copia todo para enviárselo al proveedor o al cliente.
 
 ## 1.22.9
 - **Pausar Defender: ahora la pausa es completa y de verdad baja el consumo.** Antes, al pausar solo se apagaba la protección en tiempo real; Defender seguía lanzando sus exámenes programados y podía quedarse consumiendo CPU (hasta 2 núcleos fijos) aunque dijera «en pausa».

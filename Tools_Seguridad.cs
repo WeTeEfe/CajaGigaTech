@@ -377,9 +377,9 @@ namespace CajaGigaTech
     {
         const string SysPol = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
 
-        public SecurityForm() : base("Defender, UAC y Firewall", "Ve y cambia las protecciones de seguridad de Windows", 880, 680, 220)
+        public SecurityForm() : base("Defender, UAC y Firewall", "Ve y cambia las protecciones de seguridad de Windows", 1000, 780, 220)
         {
-            StateProvider = State;
+            StateProvider = State; VerdictProvider = Judge; BusyLine = "Revisando el antivirus, el UAC y el Firewall";
             AddGroup("Microsoft Defender");
             AddAction("Comprobar si hay otro antivirus instalado", delegate (Action<string> l)
             {
@@ -568,6 +568,27 @@ namespace CajaGigaTech
                 r.Add(new Item("Firewall de Windows", n, p["Enabled"] == "True" ? "✔ encendido" : "⚠ apagado"));
             }
             return r;
+        }
+
+        // Resultado del banner: ¿el equipo está protegido? (antivirus primero; luego Firewall y UAC)
+        Verdict Judge(List<Item> r)
+        {
+            Func<string, string> v = delegate (string label) { var i = r.FirstOrDefault(x => x.Sec == "Microsoft Defender" && x.Label == label); return i == null ? null : i.Value; };
+            string other = v("Otro antivirus detectado"), av = v("Antivirus"), estado = v("Estado");
+            bool third = other != null && other.StartsWith("✔", StringComparison.Ordinal);
+            string avName = third ? other.Substring(1).Trim() : "Microsoft Defender";
+            const string Q = "¿Equipo protegido?";
+            bool noAv = (estado != null && estado.StartsWith("⚠", StringComparison.Ordinal)) || (av != null && av.StartsWith("apagado", StringComparison.Ordinal) && !third) || (av == null && estado == null && !third);
+            if (av != null && av.StartsWith("⏸", StringComparison.Ordinal) && !third)
+                return new Verdict(2, "Defender en pausa", "El antivirus está instalado pero no vigila en tiempo real", "Usa «Reanudar Defender» cuando termines", Q, "A MEDIAS");
+            if (noAv)
+                return new Verdict(3, "Sin antivirus", estado != null && estado.StartsWith("⚠", StringComparison.Ordinal) ? estado.Substring(1).Trim() : "Defender está apagado y no hay otro antivirus", "Usa «Reanudar Defender» para restaurarlo", Q, "NO");
+            var issues = new List<string>();
+            if (fwTotal > 0 && fwOn < fwTotal) issues.Add("Firewall apagado en " + (fwTotal - fwOn) + " de " + fwTotal + " redes");
+            string uac = r.Where(x => x.Sec == "Control de cuentas (UAC)").Select(x => x.Value).FirstOrDefault();
+            if (uac != null && uac.StartsWith("⚠", StringComparison.Ordinal)) issues.Add("UAC " + uac.Substring(1).Trim());
+            if (issues.Count > 0) return new Verdict(2, "Protegido a medias", string.Join("  ·  ", issues.ToArray()), "Antivirus: " + avName, Q, "A MEDIAS");
+            return new Verdict(1, "Protegido", "Antivirus, Firewall y UAC activos", "Antivirus: " + avName, Q, "SÍ");
         }
     }
 

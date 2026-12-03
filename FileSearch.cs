@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -14,128 +14,58 @@ using Microsoft.Win32;
 
 namespace CajaGigaTech
 {
-    // ============================================================ INDICE
-    // Lee la tabla maestra de archivos (MFT) de cada volumen NTFS con FSCTL_ENUM_USN_DATA: es lo que hace
-    // que la busqueda sea instantanea. Sin permisos de administrador o en otros formatos recorre las carpetas.
-    class FileIndex
+    // ============================================================ QUIEN TIENE ABIERTO UN ARCHIVO
+    // Restart Manager de Windows (el mismo al que preguntan los instaladores): los programas que tienen abiertos estos
+    // archivos, tambien los de las carpetas indicadas (hasta 2000 archivos).
+    static class Lockers
     {
-        public string[] Name = new string[0], Lower = new string[0];
-        public int[] Parent = new int[0];
-        public bool[] IsDir = new bool[0];
-        public int Count { get { return Name.Length; } }
-        public string Info = "";
-        public bool UsedMft;
-
-        List<string> n = new List<string>(); List<int> p = new List<int>(); List<bool> d = new List<bool>(); List<long> t = new List<long>();
-        public long[] Ts = new long[0];                      // FILETIME del ultimo cambio registrado en el diario NTFS (0 = desconocido)
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
-        [DllImport("kernel32.dll", SetLastError = true)]
-        static extern bool DeviceIoControl(IntPtr h, uint code, IntPtr inBuf, uint inSize, IntPtr outBuf, uint outSize, out uint ret, IntPtr ov);
-        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-
-        public string PathOf(int i)
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct RM_PROCESS_INFO
         {
-            var parts = new List<string>(); int guard = 0;
-            while (i >= 0 && guard++ < 512) { parts.Add(Name[i]); i = Parent[i]; }
-            parts.Reverse();
-            string s = string.Join("\\", parts.ToArray());
-            return s.Length == 2 && s[1] == ':' ? s + "\\" : s;
+            public int Pid; public System.Runtime.InteropServices.ComTypes.FILETIME Start;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string AppName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string Service;
+            public int Type; public uint Status, Session; [MarshalAs(UnmanagedType.Bool)] public bool Restartable;
         }
-        public string DirOf(int i) { return Parent[i] < 0 ? "" : PathOf(Parent[i]); }
+        [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint h, int flags, StringBuilder key);
+        [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint h);
+        [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint h, uint nFiles, string[] files, uint nApps, IntPtr apps, uint nSvc, string[] svc);
+        [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint h, out uint needed, ref uint n, [In, Out] RM_PROCESS_INFO[] info, out uint reasons);
 
-        // Devuelve true si se pudo leer la MFT
-        bool EnumMft(string drive)
+        public static List<string> Who(string path)
         {
-            IntPtr h = CreateFile(@"\\.\" + drive + ":", 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
-            if (h == new IntPtr(-1)) return false;
-            IntPtr inb = Marshal.AllocHGlobal(24), buf = Marshal.AllocHGlobal(1 << 16);
-            var frn = new List<long>(); var pfrn = new List<long>(); var nm = new List<string>(); var dir = new List<bool>(); var ts = new List<long>();
+            var res = new List<string>();
+            var files = new List<string>();
             try
             {
-                Marshal.WriteInt64(inb, 0, 0); Marshal.WriteInt64(inb, 8, 0); Marshal.WriteInt64(inb, 16, long.MaxValue);
-                while (true)
-                {
-                    uint ret;
-                    if (!DeviceIoControl(h, 0x900B3, inb, 24, buf, 1 << 16, out ret, IntPtr.Zero)) break;
-                    if (ret <= 8) break;
-                    Marshal.WriteInt64(inb, 0, Marshal.ReadInt64(buf, 0));
-                    int off = 8;
-                    while (off < ret)
-                    {
-                        int len = Marshal.ReadInt32(buf, off); if (len <= 0) break;
-                        if (Marshal.ReadInt16(buf, off + 4) != 2) { return frn.Count > 0 ? Finish(drive, frn, pfrn, nm, dir, ts) : false; }
-                        frn.Add(Marshal.ReadInt64(buf, off + 8)); pfrn.Add(Marshal.ReadInt64(buf, off + 16)); ts.Add(Marshal.ReadInt64(buf, off + 32));
-                        int attr = Marshal.ReadInt32(buf, off + 52); int nl = Marshal.ReadInt16(buf, off + 56), no = Marshal.ReadInt16(buf, off + 58);
-                        nm.Add(Marshal.PtrToStringUni(IntPtr.Add(buf, off + no), nl / 2)); dir.Add((attr & 0x10) != 0);
-                        off += len;
-                    }
-                }
+                if (Directory.Exists(path)) { foreach (var f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)) { files.Add(f); if (files.Count >= 2000) break; } }
+                else if (File.Exists(path)) files.Add(path);
             }
-            finally { Marshal.FreeHGlobal(inb); Marshal.FreeHGlobal(buf); CloseHandle(h); }
-            return frn.Count > 0 && Finish(drive, frn, pfrn, nm, dir, ts);
-        }
-
-        bool Finish(string drive, List<long> frn, List<long> pfrn, List<string> nm, List<bool> dir, List<long> ts)
-        {
-            int root = n.Count; n.Add(drive + ":"); p.Add(-1); d.Add(true); t.Add(0);
-            int baseIdx = n.Count; var map = new Dictionary<long, int>(frn.Count);
-            for (int i = 0; i < frn.Count; i++) map[frn[i]] = (frn[i] == pfrn[i]) ? root : baseIdx + i;
-            for (int i = 0; i < frn.Count; i++)
+            catch { }
+            if (files.Count == 0) return res;
+            uint h; if (RmStartSession(out h, 0, new StringBuilder(64)) != 0) return res;
+            try
             {
-                if (frn[i] == pfrn[i]) { n.Add(""); p.Add(root); d.Add(true); t.Add(0); continue; }    // entrada "." de la raiz: se ignora (nombre vacio)
-                int par; if (!map.TryGetValue(pfrn[i], out par)) par = root;
-                n.Add(nm[i]); p.Add(par); d.Add(dir[i]); t.Add(ts[i]);
-            }
-            return true;
-        }
-
-        // Recorrido normal de carpetas (sin MFT)
-        void Walk(string rootPath, Action<string> progress, Func<bool> cancel)
-        {
-            int root = n.Count; n.Add(rootPath.TrimEnd('\\')); p.Add(-1); d.Add(true); t.Add(0);
-            var st = new Stack<KeyValuePair<string, int>>(); st.Push(new KeyValuePair<string, int>(rootPath, root)); int c = 0;
-            while (st.Count > 0 && !cancel())
-            {
-                var cur = st.Pop();
-                try
+                if (RmRegisterResources(h, (uint)files.Count, files.ToArray(), 0, IntPtr.Zero, 0, null) != 0) return res;
+                uint needed, n = 0, why; RM_PROCESS_INFO[] info = null;
+                for (int k = 0; k < 3; k++)
                 {
-                    var di = new DirectoryInfo(cur.Key);
-                    foreach (var sd in di.EnumerateDirectories())
-                    {
-                        int idx = n.Count; n.Add(sd.Name); p.Add(cur.Value); d.Add(true); t.Add(0);
-                        if ((sd.Attributes & FileAttributes.ReparsePoint) == 0) st.Push(new KeyValuePair<string, int>(sd.FullName, idx));
-                    }
-                    foreach (var f in di.EnumerateFiles()) { n.Add(f.Name); p.Add(cur.Value); d.Add(false); t.Add(0); }
+                    info = new RM_PROCESS_INFO[Math.Max(1, n)];
+                    int e = RmGetList(h, out needed, ref n, info, out why);
+                    if (e == 0) break;
+                    if (e != 234) return res;
+                    n = needed; info = null;
                 }
-                catch { }
-                if (++c % 500 == 0 && progress != null) progress(n.Count.ToString("N0") + " elementos…");
-            }
-        }
-
-        public static FileIndex Build(string onlyRoot, Action<string> progress, Func<bool> cancel)
-        {
-            var ix = new FileIndex(); var sw = Stopwatch.StartNew(); var parts = new List<string>();
-            if (onlyRoot != null) { ix.Walk(onlyRoot, progress, cancel); parts.Add(onlyRoot + " (recorrido)"); }
-            else
-                foreach (var dr in DriveInfo.GetDrives())
+                if (info == null) return res;
+                for (int i = 0; i < n; i++)
                 {
-                    if (dr.DriveType != DriveType.Fixed && dr.DriveType != DriveType.Removable) continue;
-                    try { if (!dr.IsReady) continue; } catch { continue; }
-                    string letter = dr.Name.Substring(0, 1);
-                    if (progress != null) progress("Leyendo " + letter + ": …");
-                    bool ok = false;
-                    if (dr.DriveFormat == "NTFS") { try { ok = ix.EnumMft(letter); } catch { ok = false; } }
-                    if (ok) { ix.UsedMft = true; parts.Add(letter + ": (MFT)"); }
-                    else { ix.Walk(dr.Name, progress, cancel); parts.Add(letter + ": (recorrido)"); }
+                    string name = (info[i].AppName ?? "").Trim();
+                    if (name.Length == 0) { try { name = Process.GetProcessById(info[i].Pid).ProcessName + ".exe"; } catch { name = "un proceso"; } }
+                    res.Add(name + " (PID " + info[i].Pid + ")");
                 }
-            ix.Name = ix.n.ToArray(); ix.Parent = ix.p.ToArray(); ix.IsDir = ix.d.ToArray(); ix.Ts = ix.t.ToArray();
-            ix.Lower = new string[ix.Name.Length];
-            for (int i = 0; i < ix.Name.Length; i++) ix.Lower[i] = ix.Name[i].ToLowerInvariant();
-            ix.n = null; ix.p = null; ix.d = null; ix.t = null;
-            ix.Info = ix.Count.ToString("N0") + " elementos  ·  " + string.Join(", ", parts.ToArray()) + "  ·  " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
-            return ix;
+            }
+            finally { RmEndSession(h); }
+            return res;
         }
     }
 
@@ -323,6 +253,8 @@ namespace CajaGigaTech
                     }
                     if (hbm != IntPtr.Zero) { DeleteObject(hbm); hbm = IntPtr.Zero; }
                 }
+                // 1b) diseño (CorelDRAW, Illustrator, EPS) sin el programa instalado: la imagen que guarda el propio archivo
+                if (src == null && !isDir && !cacheOnly && DesignThumb.Is(Path.GetExtension(path))) src = DesignThumb.Read(path);
                 if (src == null && cacheOnly) return null;
                 // 2) sin miniatura: icono del tipo de archivo
                 if (src == null && !isDir) { try { using (var ic = Icon.ExtractAssociatedIcon(path)) src = ic.ToBitmap(); } catch { } }
@@ -936,10 +868,15 @@ namespace CajaGigaTech
                 cRegex.Checked = false; cPath.Checked = false; cHideSys.Checked = false; sizeMin.Text = ""; sizeMax.Text = "";
                 suspendSearch = false; RunSearch();
             };
-            bReindex.Click += delegate { locKey = null; locMask = null; thumbMap.Clear(); provisional.Clear(); StartIndex(); };
+            bReindex.Click += delegate { locKey = null; locMask = null; thumbMap.Clear(); provisional.Clear(); StartIndex(true); };
             sc.Panel2Collapsed = true;                  // vista previa apagada por defecto
-            Shown += delegate { try { sc.SplitterDistance = sc.Width - Sc(360); } catch { } if (!thumbs) ToggleThumbs(); StartIndex(); };       // arranca en miniaturas
-            FormClosed += delegate { gen++; tclosing = true; tsignal.Set(); redraw.Stop(); shell.Dispose(); };
+            Shown += delegate { try { sc.SplitterDistance = sc.Width - Sc(360); } catch { } if (!thumbs) ToggleThumbs(); StartIndex(false); };       // arranca en miniaturas
+            FormClosed += delegate
+            {
+                gen++; tclosing = true; tsignal.Set(); redraw.Stop(); shell.Dispose();
+                var t = tracker; tracker = null;
+                if (t != null) { var sv = new Thread(delegate () { t.Dispose(); if (t.Dirty) t.Save(); }); sv.IsBackground = false; sv.Start(); }      // guarda lo cambiado (el proceso espera a que termine)
+            };
 
             deb.Tick += delegate { deb.Stop(); RunSearch(); };
             q.TextChanged += delegate { deb.Stop(); deb.Start(); };
@@ -1023,26 +960,78 @@ namespace CajaGigaTech
         }
 
         // ---------------------------------------------------- indice
-        void StartIndex()
+        // Abre el indice guardado y lo pone al dia con el diario NTFS (1–2 s); fresh = leer todo de cero (boton Reindexar).
+        // Despues lo mantiene al dia en vivo y lo guarda al cerrar.
+        IndexTracker tracker; DateTime lastLive = DateTime.MinValue; bool livePending;
+        void StartIndex(bool fresh)
         {
-            st.Text = "Indexando discos…"; q.Enabled = false;
+            st.Text = fresh ? "Indexando discos…" : "Abriendo el índice…"; q.Enabled = false;
+            var old = tracker; tracker = null;
             var th = Brand.Work(this, delegate ()
             {
-                FileIndex f = FileIndex.Build(TestRoot, delegate (string s) { try { BeginInvoke(new Action(delegate { st.Text = "Indexando… " + s; })); } catch { } }, delegate { return IsDisposed; });
+                if (old != null) old.Dispose();
+                var t = new IndexTracker();
+                FileIndex f = t.Open(TestRoot, !fresh && TestRoot == null, delegate (string s) { try { BeginInvoke(new Action(delegate { st.Text = s.StartsWith("Poniendo") ? s : "Indexando… " + s; })); } catch { } }, delegate { return IsDisposed; });
+                bool taken = false;
                 try
                 {
-                    BeginInvoke(new Action(delegate
+                    Invoke(new Action(delegate
                     {
-                        ix = f; removed.Clear(); q.Enabled = true; q.Focus();
+                        if (IsDisposed) return;
+                        taken = true; tracker = t; ix = f; removed.Clear(); locKey = null; locMask = null; q.Enabled = true; q.Focus();
                         st.Text = ix.Info + (ix.UsedMft ? "" : "   (sin acceso directo a la MFT: ejecuta como administrador para indexar al instante)");
                         RunSearch();
+                        t.StartLive(OnLive);
                     }));
                 }
                 catch { }
+                if (!taken) { t.Dispose(); return; }
+                if (TestRoot == null) t.Save();               // la proxima vez abre al instante aunque la Caja se cierre de golpe
             });
             th.IsBackground = true; th.Start();
         }
 
+        // Cambios en vivo (hilo del diario): se cambia al indice nuevo; la lista se rehace sola solo si lo que cambio le
+        // toca (se borro algo que se muestra, o lo nuevo coincide con lo buscado) y no se esta trabajando con una seleccion
+        void OnLive(FileIndex f, int[] changed)
+        {
+            try
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    if (IsDisposed || tracker == null) return;
+                    if (tracker.NeedRebuild) { st.Text = "El diario de cambios de Windows se reinició: se vuelve a leer todo…"; StartIndex(true); return; }
+                    ix = f; locKey = null; locMask = null;
+                    if (changed.Length == 0) return;
+                    var shown = new HashSet<int>(baseRes); bool affects = false;
+                    var qq = SearchQuery.Parse(q.Text, cRegex.Checked, cPath.Checked);
+                    foreach (int i in changed)
+                    {
+                        if (shown.Contains(i)) { affects = true; break; }
+                        string nm = f.Lower[i]; if (nm.Length == 0) continue;
+                        bool ok = qq.Terms.Count > 0 || qq.Rx.Count > 0 || qq.Whole != null || qq.Exts.Count > 0;
+                        foreach (string t in qq.Terms) if (nm.IndexOf(t, StringComparison.Ordinal) < 0) { ok = false; break; }
+                        if (ok) { affects = true; break; }
+                    }
+                    if (!affects) return;
+                    if (lv.SelectedIndices.Count > 0 || cDate.SelectedIndex > 0 || cSize.SelectedIndex > 0 || (cSort.SelectedIndex > 0 && cSort.SelectedIndex < 4))
+                    {
+                        // ocupado con la lista (o la busqueda lee fechas del disco): solo se quita lo que ya no existe
+                        var gone = baseRes.Where(i => f.Name[i].Length == 0).ToList();
+                        if (gone.Count == 0) return;
+                        foreach (int i in gone) removed.Add(i);
+                        var sel = new HashSet<int>(SelItems());
+                        baseRes = baseRes.Where(i => !removed.Contains(i)).ToList(); stat.Clear();
+                        if (sel.Overlaps(gone)) { lv.SelectedIndices.Clear(); ClearPreview(); }
+                        if (groupedShown) RebuildRows(); else { hits = baseRes; lv.VirtualListSize = hits.Count; lv.Invalidate(); }
+                        return;
+                    }
+                    if ((DateTime.Now - lastLive).TotalSeconds < 4) { if (!livePending) { livePending = true; var tm = new System.Windows.Forms.Timer { Interval = 4000 }; tm.Tick += delegate { tm.Stop(); tm.Dispose(); livePending = false; lastLive = DateTime.Now; if (!IsDisposed && lv.SelectedIndices.Count == 0) RunSearch(); }; tm.Start(); } return; }
+                    lastLive = DateTime.Now; RunSearch();
+                }));
+            }
+            catch { }
+        }
         // ---------------------------------------------------- categorias y ubicaciones
         class Category { public string Name; public string[] Exts; public bool Dirs, Files; public Category(string n, string exts, bool dirs = false, bool files = false) { Name = n; Exts = exts == null ? null : exts.Split(' '); Dirs = dirs; Files = files; } }
         static readonly Category[] Categories = {
@@ -1192,6 +1181,32 @@ namespace CajaGigaTech
             return inside;
         }
 
+        static bool ExtMatches(SearchQuery query, string[] catExts, string nm)
+        {
+            if (catExts != null)
+            {
+                bool okc = false;
+                foreach (string e in catExts) if (nm.EndsWith("." + e, StringComparison.Ordinal)) { okc = true; break; }
+                if (!okc) return false;
+            }
+            if (query.Exts.Count > 0)
+            {
+                bool ok = false;
+                foreach (string e in query.Exts) if (nm.EndsWith("." + e, StringComparison.Ordinal)) { ok = true; break; }
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        static bool NameMatches(SearchQuery query, string[] catExts, string nm, string name)
+        {
+            if (nm.Length == 0 || !ExtMatches(query, catExts, nm)) return false;
+            if (query.Whole != null) return query.Whole.IsMatch(name);
+            foreach (string t in query.Terms) if (nm.IndexOf(t, StringComparison.Ordinal) < 0) return false;
+            foreach (var r in query.Rx) if (!r.IsMatch(nm)) return false;
+            return true;
+        }
+
         // ---------------------------------------------------- busqueda
         void RunSearch()
         {
@@ -1257,6 +1272,7 @@ namespace CajaGigaTech
                     else { smask = BuildSysMask(index); sysMask = smask; sysMaskIx = index; }
                 }
                 int n = index.Count;
+                var nameOk = new sbyte[index.NameCount];                                   // 0 sin ver, 1 coincide, 2 no
                 var rem = removed.Count > 0 ? new HashSet<int>(removed) : null;            // lo eliminado desde aqui no vuelve a salir (el indice no se entera)
                 for (int i = 0; i < n; i++)
                 {
@@ -1267,29 +1283,32 @@ namespace CajaGigaTech
                     if (smask != null && smask[i]) continue;
                     if (query.OnlyDirs && !index.IsDir[i]) continue;
                     if (query.OnlyFiles && index.IsDir[i]) continue;
-                    string nm = index.Lower[i];
-                    if (catExts != null)
+                    if (query.Exts.Count > 0 && index.IsDir[i]) continue;
+                    if (!query.FullPath)
                     {
-                        bool okc = false;
-                        foreach (string e in catExts) if (nm.EndsWith("." + e, StringComparison.Ordinal)) { okc = true; break; }
-                        if (!okc) continue;
+                        // Lo que depende solo del nombre se evalua una vez por nombre distinto («index.js» se repite miles de veces)
+                        int nid = index.NameIdOf(i);
+                        if (nid < nameOk.Length)
+                        {
+                            if (nameOk[nid] == 0) nameOk[nid] = NameMatches(query, catExts, index.LowerOfId(nid), index.NameOfId(nid)) ? (sbyte)1 : (sbyte)2;
+                            if (nameOk[nid] != 1) continue;
+                        }
+                        else if (!NameMatches(query, catExts, index.Lower[i], index.Name[i])) continue;
                     }
-                    if (query.Exts.Count > 0)
-                    {
-                        if (index.IsDir[i]) continue; bool ok = false;
-                        foreach (string e in query.Exts) if (nm.EndsWith("." + e, StringComparison.Ordinal)) { ok = true; break; }
-                        if (!ok) continue;
-                    }
-                    string text = nm;
-                    if (query.FullPath) text = index.PathOf(i).ToLowerInvariant();
-                    if (query.Whole != null) { if (!query.Whole.IsMatch(query.FullPath ? text : index.Name[i])) continue; }
                     else
                     {
-                        bool ok = true;
-                        foreach (string t in query.Terms) if (text.IndexOf(t, StringComparison.Ordinal) < 0) { ok = false; break; }
-                        if (!ok) continue;
-                        foreach (var r in query.Rx) if (!r.IsMatch(nm)) { ok = false; break; }
-                        if (!ok) continue;
+                        string nm = index.Lower[i];
+                        if (!ExtMatches(query, catExts, nm)) continue;
+                        string text = index.PathOf(i).ToLowerInvariant();
+                        if (query.Whole != null) { if (!query.Whole.IsMatch(text)) continue; }
+                        else
+                        {
+                            bool ok = true;
+                            foreach (string t in query.Terms) if (text.IndexOf(t, StringComparison.Ordinal) < 0) { ok = false; break; }
+                            if (!ok) continue;
+                            foreach (var r in query.Rx) if (!r.IsMatch(nm)) { ok = false; break; }
+                            if (!ok) continue;
+                        }
                     }
                     res.Add(i);
                     if (!needTimes && res.Count >= Limit) { over = true; break; }
@@ -1744,7 +1763,16 @@ namespace CajaGigaTech
                     removed.Add(i); ok++;                                  // (si ya no existia, tambien deja de salir en la lista)
                 }
                 catch (OperationCanceledException) { break; }
-                catch (Exception ex) { fail++; if (firstErr == null) firstErr = ex.Message; }
+                catch (Exception ex)
+                {
+                    fail++;
+                    if (firstErr == null)
+                    {
+                        firstErr = ex.Message;
+                        var who = Lockers.Who(p);                       // dice quien lo tiene abierto
+                        if (who.Count > 0) firstErr += " Lo tiene abierto: " + string.Join(", ", who.Take(3).ToArray()) + ".";
+                    }
+                }
             }
             baseRes = baseRes.Where(i => !removed.Contains(i)).ToList(); stat.Clear();
             lv.SelectedIndices.Clear();
@@ -1846,6 +1874,15 @@ namespace CajaGigaTech
                 {
                     pvMsg.Text = "Cargando vista previa…"; pvMsg.Refresh();
                     if (shell.Show(p)) { pvMsg.Visible = false; return; }
+                }
+                if (DesignThumb.Is(ext))
+                {
+                    var d = DesignThumb.Read(p);
+                    if (d != null)
+                    {
+                        pic.Image = d; info.Text += "\nimagen de muestra guardada en el archivo · " + d.Width + " × " + d.Height + " px";
+                        pvMsg.Visible = false; pic.Visible = true; return;
+                    }
                 }
                 pvMsg.Text = "Sin vista previa para este tipo de archivo";
             }

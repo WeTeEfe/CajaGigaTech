@@ -555,13 +555,13 @@ namespace CajaGigaTech
 
     class UsbFixForm : ToolBase
     {
-        CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Label st; Button bGo, bScan, bQ; ComboBox drive; volatile bool busy;
+        CardList list; VerdictBanner strip; RichTextBox log; Panel logHost; Label st; Button bGo, bScan, bQ; ComboBox drive; volatile bool busy;
         UsbFix.Scan scan; List<DriveInfo> drives = new List<DriveInfo>();
         SelCard cProc, cStart, cThreat, cBlank, cUnhide, cVac, cAuto, cHosts, cDef;
 
-        public UsbFixForm() : base("Recuperar USB", "Quita el virus de accesos directos y de carpetas disfrazadas: lo detiene, limpia el PC, pone en cuarentena lo sospechoso y devuelve tus archivos", 1180, 780)
+        public UsbFixForm() : base("Recuperar USB", "Quita el virus de accesos directos y de carpetas disfrazadas: lo detiene, limpia el PC, pone en cuarentena lo sospechoso y devuelve tus archivos", 1180, 860)
         {
-            strip = new SummaryStrip(Sc); strip.Set("…", "elige la USB", "", Brand.Green);
+            strip = new VerdictBanner(Sc); strip.Busy("Buscando USB…", "Leyendo las unidades conectadas", "");
             var top = new Panel { Dock = DockStyle.Top, Height = Sc(46), BackColor = Brand.Bg };
             var lbl = new Label { Text = "Unidad:", AutoSize = true, Location = new Point(Sc(14), Sc(15)), ForeColor = Brand.Dark };
             drive = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(72), Sc(11)), Width = Sc(520) };
@@ -600,7 +600,7 @@ namespace CajaGigaTech
             string prev = drive.SelectedIndex >= 0 && drive.SelectedIndex < drives.Count ? drives[drive.SelectedIndex].Name : null;
             drives = UsbFix.Drives(); drive.Items.Clear();
             foreach (var d in drives) drive.Items.Add(UsbFix.Label(d));
-            if (drives.Count == 0) { list.Clear(); list.Note("Conecta la USB: aparecerá aquí sola."); strip.Set("—", "no hay USB conectada", "", Brand.Muted); bGo.Enabled = false; return; }
+            if (drives.Count == 0) { list.Clear(); list.Note("Conecta la USB: aparecerá aquí sola."); strip.Set(new Verdict(0, "Sin USB", "Conecta la USB: aparecerá aquí sola", "", "", "")); bGo.Enabled = false; return; }
             int i = prev == null ? 0 : Math.Max(0, drives.FindIndex(d => d.Name == prev));
             drive.SelectedIndex = i;
             if (analyze || prev == null || drives[i].Name != prev) Analyze();
@@ -613,6 +613,7 @@ namespace CajaGigaTech
             if (busy || drive.SelectedIndex < 0) return;
             string root = drives[drive.SelectedIndex].Name;
             busy = true; bGo.Enabled = false; bScan.Enabled = false; log.Clear(); st.Text = "Analizando " + root + "…";
+            strip.Busy("Analizando USB…", "Buscando el virus en " + root + " y en este PC", "");
             L("Analizando " + root + " …");
             var th = Brand.Work(this, delegate ()
             {
@@ -661,9 +662,19 @@ namespace CajaGigaTech
             list.ResumeLayout(); list.Fit();
 
             int bad = s.Threats.Count + s.Procs.Count + s.Startup.Count + s.BlankFolders.Count;
-            strip.Set(bad > 0 ? bad.ToString() : s.Hidden.Count > 0 ? s.Hidden.Count.ToString() : "✔",
-                      bad > 0 ? "señales del virus" : s.Hidden.Count > 0 ? "archivos ocultos" : "la USB está limpia",
-                      s.Root + "  ·  " + s.Files + " archivos  ·  " + s.Hidden.Count + " ocultos  ·  cuarentena en ProgramData\\GigaTech", bad > 0 ? Color.FromArgb(180, 35, 30) : Brand.Green);
+            string info = s.Root + "  ·  " + s.Files + " archivos  ·  " + s.Hidden.Count + " ocultos  ·  cuarentena en ProgramData\\GigaTech";
+            const string Q = "¿Tiene virus?";
+            if (bad > 0)
+            {
+                var what = new List<string>();
+                if (s.Procs.Count > 0) what.Add(s.Procs.Count + " en ejecución");
+                if (s.Startup.Count > 0) what.Add(s.Startup.Count + " en el arranque del PC");
+                if (s.Threats.Count > 0) what.Add(s.Threats.Count + " archivos del virus");
+                if (s.BlankFolders.Count > 0) what.Add("carpeta escondida con tus archivos");
+                strip.Set(new Verdict(3, "Infectada", bad + " señales del virus: " + string.Join(", ", what.ToArray()), info, Q, "SÍ"));
+            }
+            else if (s.Hidden.Count > 0) strip.Set(new Verdict(2, "Archivos ocultos", "Sin señales del virus, pero hay " + s.Hidden.Count + " archivos o carpetas ocultos", info, Q, "NO"));
+            else strip.Set(new Verdict(1, "Limpia", "No se encontró nada: la USB está limpia", info, Q, "NO"));
             st.Text = bad > 0 || s.Hidden.Count > 0 ? "Revisa lo marcado y pulsa «Limpiar y recuperar»." : "No se encontró nada. Puedes vacunarla igualmente.";
             bGo.Enabled = true;
         }
@@ -682,6 +693,7 @@ namespace CajaGigaTech
             var s = scan; bool proc = cProc.Checked, start = cStart.Checked, thr = cThreat.Checked, blank = cBlank.Checked, unh = cUnhide.Checked, vac = cVac.Checked, auto = cAuto.Checked, hosts = cHosts.Checked, def = cDef.Checked && cDef.Enabled;
             if (!(proc || start || thr || blank || unh || vac || auto || hosts || def)) { st.Text = "Marca al menos una opción."; return; }
             busy = true; bGo.Enabled = false; bScan.Enabled = false; log.Clear();
+            strip.Busy("Limpiando…", "Limpiando " + s.Root + " y recuperando los archivos", "");
             var th = Brand.Work(this, delegate ()
             {
                 string q = (thr && s.Threats.Count > 0) || (start && s.Startup.Count > 0) ? UsbFix.NewQuarantine() : null;

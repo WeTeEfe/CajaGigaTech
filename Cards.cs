@@ -251,64 +251,118 @@ namespace CajaGigaTech
         }
     }
 
-    // Barra de progreso grande para dentro de una ventana: relleno verde con el porcentaje, el texto de lo que se hace a la izquierda
-    // y, a la derecha, un dato extra (p. ej. «1,2 GB de 4,6 GB»). Pct = -1 → animación de «trabajando» sin porcentaje.
+    // Barra de progreso grande para dentro de una ventana, con el mismo estilo que la animación de carga: tarjeta gris con un
+    // círculo blanco a la izquierda. Sin porcentaje (Pct = -1) gira un arco; con porcentaje se llena un anillo y una línea abajo.
+    // Al terminar (100 % y ya no activa) se pone verde con un ✓. A la derecha, el porcentaje grande y un dato extra
+    // (p. ej. «1,2 GB de 4,6 GB»).
     class PBar : Control
     {
-        readonly Func<int, int> Sc; int pct = -1; string text = "", extra = ""; bool active; float pos; System.Windows.Forms.Timer t;
+        readonly Func<int, int> Sc; int pct = -1; string text = "", extra = ""; bool active; float ang; System.Windows.Forms.Timer t;
+        readonly Font fText, fPct, fExtra;
         public PBar(Func<int, int> sc)
         {
-            Sc = sc; Height = sc(30); Dock = DockStyle.Top; BackColor = Brand.Bg;
+            Sc = sc; Height = sc(64); Dock = DockStyle.Top; BackColor = Brand.Bg;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            t = new System.Windows.Forms.Timer { Interval = 30 }; t.Tick += delegate { pos += 0.02f; if (pos > 1f) pos = -0.3f; Invalidate(); };
+            fText = Brand.Sub(10.5f); fPct = Brand.Title(15f); fExtra = Brand.Body(8.5f);
+            t = new System.Windows.Forms.Timer { Interval = 30 }; t.Tick += delegate { ang = (ang + 9) % 360; Invalidate(); };
         }
         public void Set(int percent, string label, string right)
         {
-            pct = percent; text = label ?? ""; extra = right ?? ""; Invalidate();
-            if (pct < 0 && active && !t.Enabled) t.Start(); else if (pct >= 0 && t.Enabled) t.Stop();
+            pct = percent; text = label ?? ""; extra = right ?? ""; Sync(); Invalidate();
         }
-        public bool Active { get { return active; } set { active = value; if (active && pct < 0) t.Start(); else t.Stop(); Invalidate(); } }
-        protected override void Dispose(bool disposing) { if (disposing && t != null) t.Dispose(); base.Dispose(disposing); }
-        static GraphicsPath RR(RectangleF r, float rad)
+        public bool Active { get { return active; } set { active = value; Sync(); Invalidate(); } }
+        void Sync() { if (active && pct < 0) { if (!t.Enabled) t.Start(); } else t.Stop(); }
+        protected override void Dispose(bool disposing)
         {
-            var p = new GraphicsPath(); float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height)); if (d < 1) d = 1;
-            p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90); p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure(); return p;
+            if (disposing) { if (t != null) t.Dispose(); fText.Dispose(); fPct.Dispose(); fExtra.Dispose(); }
+            base.Dispose(disposing);
         }
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.Clear(Parent != null ? Parent.BackColor : Brand.Bg);
-            var r = new RectangleF(Sc(12), Sc(2), Width - Sc(24), Height - Sc(4));
-            using (var p = RR(r, Sc(6))) using (var b = new SolidBrush(Color.FromArgb(222, 228, 223))) g.FillPath(b, p);
-            RectangleF fill;
-            if (pct >= 0) fill = new RectangleF(r.X, r.Y, Math.Max(pct > 0 ? Sc(10) : 0, r.Width * Math.Min(100, pct) / 100f), r.Height);
-            else { float sw = r.Width * 0.3f, x = r.X + r.Width * pos; float x0 = Math.Max(r.X, x), x1 = Math.Min(r.Right, x + sw); fill = new RectangleF(x0, r.Y, Math.Max(0, x1 - x0), r.Height); }
-            if (fill.Width > 1) using (var p = RR(fill, Sc(6))) using (var b = new SolidBrush(Brand.Primary)) g.FillPath(b, p);
-            string left = text + (pct >= 0 ? "   " + Math.Min(100, pct) + " %" : "");
-            var fnt = new Font("Segoe UI Semibold", 9f); var sf = new StringFormat(StringFormatFlags.NoWrap) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
-            var sfR = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
-            float rw = extra.Length > 0 ? g.MeasureString(extra, fnt).Width + Sc(8) : 0;
-            var lr = new RectangleF(r.X + Sc(12), r.Y, Math.Max(10, r.Width - Sc(24) - rw), r.Height); var rr = new RectangleF(r.Right - rw - Sc(10), r.Y, rw, r.Height);
-            // el texto se dibuja dos veces: oscuro sobre el track claro y blanco recortado al relleno, para que se lea siempre
-            using (var b = new SolidBrush(Color.FromArgb(40, 48, 42))) { g.DrawString(left, fnt, b, lr, sf); if (extra.Length > 0) g.DrawString(extra, fnt, b, rr, sfR); }
-            if (fill.Width > 1)
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; g.Clear(Parent != null ? Parent.BackColor : Brand.Bg);
+            bool done = !active && pct >= 100;
+            Color c = VerdictBanner.Fill[done ? 1 : 0];
+            var r = new RectangleF(Sc(12), Sc(4), Width - Sc(24), Height - Sc(8));
+            using (var p = VerdictBanner.Round(r, Sc(12)))
+            using (var b = new LinearGradientBrush(r, ControlPaint.Light(c, 0.25f), ControlPaint.Dark(c, 0.12f), LinearGradientMode.Horizontal)) g.FillPath(b, p);
+
+            // círculo: arco que gira, anillo de porcentaje o ✓
+            float d = r.Height - Sc(14), cx = r.X + Sc(10), cy = r.Y + (r.Height - d) / 2, pw = Math.Max(2, d * 0.13f);
+            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, cx, cy, d, d);
+            var ring = new RectangleF(cx + d * 0.2f, cy + d * 0.2f, d * 0.6f, d * 0.6f);
+            if (done)
+                using (var pen = new Pen(c, pw * 1.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                {
+                    float ox = cx + d / 2, oy = cy + d / 2, s = d * 0.2f;
+                    g.DrawLines(pen, new[] { new PointF(ox - s * 1.1f, oy + s * 0.05f), new PointF(ox - s * 0.3f, oy + s * 0.85f), new PointF(ox + s * 1.15f, oy - s * 0.8f) });
+                }
+            else if (pct < 0)
+                using (var pen = new Pen(c, pw) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(pen, ring, ang, 270);
+            else
             {
-                g.SetClip(fill); using (var b = new SolidBrush(Color.White)) { g.DrawString(left, fnt, b, lr, sf); if (extra.Length > 0) g.DrawString(extra, fnt, b, rr, sfR); }
-                g.ResetClip();
+                using (var pen = new Pen(Color.FromArgb(222, 228, 223), pw)) g.DrawEllipse(pen, ring);
+                if (pct > 0) using (var pen = new Pen(Brand.Green, pw) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(pen, ring, -90, Math.Min(100, pct) * 3.6f);
             }
-            fnt.Dispose();
+
+            // porcentaje grande a la derecha
+            float right = r.Right - Sc(14);
+            if (pct >= 0)
+            {
+                string ps = Math.Min(100, pct) + " %"; float w = g.MeasureString(ps, fPct).Width;
+                using (var b = new SolidBrush(Color.White)) using (var sf = new StringFormat { LineAlignment = StringAlignment.Center })
+                    g.DrawString(ps, fPct, b, new RectangleF(right - w, r.Y, w + Sc(4), r.Height - Sc(6)), sf);
+                right -= w + Sc(14);
+            }
+            // texto, dato extra y línea de avance
+            float tx = cx + d + Sc(14), tw = Math.Max(Sc(40), right - tx);
+            var one = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+            bool hasExtra = extra.Length > 0, hasTrack = pct >= 0 && !done;
+            float top = r.Y + Sc(2), bottom = hasTrack ? r.Bottom - Sc(13) : r.Bottom - Sc(2);       // texto centrado en lo que deja libre la línea de avance
+            if (hasExtra)
+            {
+                float y = top + (bottom - top - Sc(40)) / 2;
+                using (var b = new SolidBrush(Color.White)) g.DrawString(text, fText, b, new RectangleF(tx, y, tw, Sc(22)), one);
+                using (var b = new SolidBrush(Color.FromArgb(215, Color.White))) g.DrawString(extra, fExtra, b, new RectangleF(tx, y + Sc(22), tw, Sc(18)), one);
+            }
+            else using (var b = new SolidBrush(Color.White)) g.DrawString(text, fText, b, new RectangleF(tx, top, tw, bottom - top), one);
+            if (hasTrack)
+            {
+                var track = new RectangleF(tx, r.Bottom - Sc(11), Math.Max(Sc(40), r.Right - Sc(14) - tx), Sc(5));
+                using (var p = VerdictBanner.Round(track, Sc(5))) using (var b = new SolidBrush(Color.FromArgb(70, Color.White))) g.FillPath(b, p);
+                if (pct > 0)
+                {
+                    var f = new RectangleF(track.X, track.Y, Math.Max(Sc(5), track.Width * Math.Min(100, pct) / 100f), track.Height);
+                    using (var p = VerdictBanner.Round(f, Sc(5))) using (var b = new SolidBrush(Brand.Lima)) g.FillPath(b, p);
+                }
+            }
         }
     }
 
     // Franja de resumen arriba: un número grande y un texto (p. ej. «3,2 GB · se pueden liberar»)
+    // Mientras el número grande es «…» (cargando), la franja se pone gris con un círculo que gira, como el banner de veredicto.
     class SummaryStrip : Panel
     {
         readonly Func<int, int> Sc; string big = "–", text = "", hint = ""; Color bigColor = Brand.Green;
-        public SummaryStrip(Func<int, int> sc) { Sc = sc; Dock = DockStyle.Top; Height = sc(70); DoubleBuffered = true; ResizeRedraw = true; }
-        public void Set(string bigText, string label, string hintText, Color color) { big = bigText ?? ""; text = label ?? ""; hint = hintText ?? ""; bigColor = color; Invalidate(); }
+        System.Windows.Forms.Timer spin; float ang; Font fBusy;
+        public SummaryStrip(Func<int, int> sc)
+        {
+            Sc = sc; Dock = DockStyle.Top; Height = sc(70); DoubleBuffered = true; ResizeRedraw = true;
+            spin = new System.Windows.Forms.Timer { Interval = 30 }; spin.Tick += delegate { ang = (ang + 9) % 360; Invalidate(); };
+            fBusy = Brand.Sub(11f);
+        }
+        bool Loading { get { return big == "…"; } }
+        public void Set(string bigText, string label, string hintText, Color color)
+        {
+            big = bigText ?? ""; text = label ?? ""; hint = hintText ?? ""; bigColor = color;
+            if (Loading) spin.Start(); else spin.Stop();
+            Invalidate();
+        }
+        protected override void Dispose(bool disposing) { if (disposing) { spin.Dispose(); fBusy.Dispose(); } base.Dispose(disposing); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; g.Clear(Brand.Bg); g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             var r = new RectangleF(Sc(12), Sc(10), Width - Sc(24), Height - Sc(14));
+            if (Loading) { PaintLoading(g, r); return; }
             using (var p = new GraphicsPath())
             {
                 float d = Sc(12); p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90); p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure();
@@ -322,6 +376,117 @@ namespace CajaGigaTech
             float tx = r.X + Sc(18) + bw + Sc(14);
             using (var b = new SolidBrush(Brand.Dark)) g.DrawString(text, fTxt, b, new RectangleF(tx, r.Y + Sc(8), r.Right - tx - Sc(10), Sc(22)), mid);
             using (var b = new SolidBrush(Color.FromArgb(118, 126, 120))) g.DrawString(hint, fHint, b, new RectangleF(tx, r.Y + Sc(30), r.Right - tx - Sc(10), Sc(20)), mid);
+        }
+
+        void PaintLoading(Graphics g, RectangleF r)
+        {
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            Color c = VerdictBanner.Fill[0];
+            using (var p = VerdictBanner.Round(r, Sc(12)))
+            using (var b = new LinearGradientBrush(r, ControlPaint.Light(c, 0.25f), ControlPaint.Dark(c, 0.12f), LinearGradientMode.Horizontal)) g.FillPath(b, p);
+            float d = r.Height - Sc(16), cx = r.X + Sc(14), cy = r.Y + Sc(8);
+            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, cx, cy, d, d);
+            using (var pen = new Pen(c, Math.Max(2, d * 0.13f)) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(pen, cx + d * 0.22f, cy + d * 0.22f, d * 0.56f, d * 0.56f, ang, 270);
+            float tx = cx + d + Sc(16), tw = Math.Max(Sc(40), r.Right - tx - Sc(10));
+            var one = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+            string t = text == "" ? "Cargando…" : char.ToUpper(text[0]) + text.Substring(1) + (text.EndsWith("…") ? "" : "…");
+            using (var b = new SolidBrush(Color.White)) g.DrawString(t, fBusy, b, new RectangleF(tx, r.Y + Sc(hint == "" ? 0 : 6), tw, hint == "" ? r.Height : Sc(24)), one);
+            if (hint != "") using (var f = Brand.Body(8.5f)) using (var b = new SolidBrush(Color.FromArgb(215, Color.White))) g.DrawString(hint, f, b, new RectangleF(tx, r.Y + Sc(30), tw, Sc(20)), one);
+        }
+    }
+
+    // Veredicto para el banner grande. Kind: 0 sin datos (gris), 1 bien (verde), 2 aviso (naranja), 3 mal (rojo).
+    // Box/Value: recuadro blanco de la derecha con la respuesta práctica («¿ABRIR PUERTOS?» → «NO»); vacío = sin recuadro.
+    class Verdict
+    {
+        public int Kind; public string Title, Line, Hint, Box, Value;
+        public Verdict(int kind, string title, string line, string hint, string box, string value)
+        { Kind = kind; Title = title ?? ""; Line = line ?? ""; Hint = hint ?? ""; Box = box ?? ""; Value = value ?? ""; }
+    }
+
+    // Banner grande del resultado: fondo del color del veredicto, icono en un círculo, título grande y a la derecha el
+    // recuadro con la respuesta. Mientras carga, gris con un arco que gira dentro del círculo (Busy).
+    class VerdictBanner : Control
+    {
+        readonly Func<int, int> Sc; int kind = -1; string title = "", line = "", hint = "", box = "", value = ""; float ang; System.Windows.Forms.Timer spin;
+        readonly Font fT1, fT2, fLine, fHint, fPBig, fPSmall, fLbl;
+        public static readonly Color[] Fill = { Color.FromArgb(104, 114, 108), Color.FromArgb(22, 142, 8), Color.FromArgb(206, 120, 0), Color.FromArgb(190, 36, 30) };
+        public VerdictBanner(Func<int, int> sc)
+        {
+            Sc = sc; Dock = DockStyle.Top; Height = sc(150);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            fT1 = Brand.Title(26f); fT2 = Brand.Title(22f); fLine = Brand.Sub(12f); fHint = Brand.Body(9f); fPBig = Brand.Title(24f); fPSmall = Brand.Title(14f); fLbl = Brand.Body(8.5f);
+            spin = new System.Windows.Forms.Timer { Interval = 30 }; spin.Tick += delegate { ang = (ang + 9) % 360; Invalidate(); };
+            Busy("Revisando…", "", "");
+        }
+        public void Busy(string t, string l, string h) { kind = -1; title = (t ?? "").ToUpperInvariant(); line = l ?? ""; hint = h ?? ""; box = value = ""; spin.Start(); Invalidate(); }
+        public void Set(Verdict v) { spin.Stop(); kind = v.Kind; title = v.Title.ToUpperInvariant(); line = v.Line; hint = v.Hint; box = v.Box.ToUpperInvariant(); value = v.Value.ToUpperInvariant(); Invalidate(); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { spin.Dispose(); foreach (var f in new[] { fT1, fT2, fLine, fHint, fPBig, fPSmall, fLbl }) f.Dispose(); }
+            base.Dispose(disposing);
+        }
+
+        public static GraphicsPath Round(RectangleF r, float d)
+        {
+            var p = new GraphicsPath(); p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure(); return p;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.Clear(Brand.Bg); g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            Color c = Fill[kind < 0 ? 0 : kind];
+            var r = new RectangleF(Sc(12), Sc(10), Width - Sc(24), Height - Sc(16));
+            using (var p = Round(r, Sc(18)))
+            using (var b = new LinearGradientBrush(r, ControlPaint.Light(c, 0.25f), ControlPaint.Dark(c, 0.12f), LinearGradientMode.Horizontal)) g.FillPath(b, p);
+
+            // círculo con el icono
+            float d = r.Height - Sc(36), cx = r.X + Sc(22), cy = r.Y + (r.Height - d) / 2;
+            using (var b = new SolidBrush(Color.FromArgb(60, Color.White))) g.FillEllipse(b, cx - Sc(6), cy - Sc(6), d + Sc(12), d + Sc(12));
+            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, cx, cy, d, d);
+            if (kind < 0)
+                using (var pen = new Pen(c, Sc(7)) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(pen, cx + Sc(16), cy + Sc(16), d - Sc(32), d - Sc(32), ang, 270);
+            else
+            {
+                // icono con trazo grueso: ✓ bien, ! aviso, ✕ mal, ? sin datos
+                float m = d / 2, ox = cx + m, oy = cy + m, s = d * 0.2f;
+                using (var pen = new Pen(c, d * 0.1f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                using (var b = new SolidBrush(c))
+                {
+                    if (kind == 3) { g.DrawLine(pen, ox - s, oy - s, ox + s, oy + s); g.DrawLine(pen, ox + s, oy - s, ox - s, oy + s); }
+                    else if (kind == 1) g.DrawLines(pen, new[] { new PointF(ox - s * 1.15f, oy + s * 0.05f), new PointF(ox - s * 0.3f, oy + s * 0.9f), new PointF(ox + s * 1.2f, oy - s * 0.85f) });
+                    else if (kind == 2) { g.DrawLine(pen, ox, oy - s * 1.2f, ox, oy + s * 0.3f); float r2 = d * 0.065f; g.FillEllipse(b, ox - r2, oy + s * 1.05f - r2, r2 * 2, r2 * 2); }
+                    else using (var fq = new Font(fT1.FontFamily, d * 0.42f, GraphicsUnit.Pixel)) using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                        g.DrawString("?", fq, b, new RectangleF(cx, cy + d * 0.03f, d, d), sf);
+                }
+            }
+
+            // recuadro de la derecha con la respuesta práctica
+            float right = r.Right - Sc(22);
+            if (value != "")
+            {
+                var fp = value.Length <= 3 ? fPBig : fPSmall;
+                float pw = Math.Max(Sc(170), Math.Max(g.MeasureString(value, fp).Width, g.MeasureString(box, fLbl).Width) + Sc(36)), ph = r.Height - Sc(44);
+                var pr = new RectangleF(r.Right - Sc(22) - pw, r.Y + (r.Height - ph) / 2, pw, ph);
+                using (var p = Round(pr, Sc(14))) using (var b = new SolidBrush(Color.White)) g.FillPath(b, p);
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                {
+                    using (var b = new SolidBrush(Color.FromArgb(110, 118, 112))) g.DrawString(box, fLbl, b, new RectangleF(pr.X, pr.Y + Sc(8), pr.Width, Sc(20)), sf);
+                    using (var b = new SolidBrush(c)) g.DrawString(value, fp, b, new RectangleF(pr.X + Sc(6), pr.Y + Sc(26), pr.Width - Sc(12), pr.Height - Sc(32)), sf);
+                }
+                right = pr.X - Sc(20);
+            }
+
+            // textos
+            float tx = cx + d + Sc(28), tw = Math.Max(Sc(80), right - tx);
+            var one = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+            using (var b = new SolidBrush(Color.White))
+            {
+                g.DrawString(title, kind < 0 ? fT2 : fT1, b, new RectangleF(tx, r.Y + Sc(14), tw, Sc(48)), one);
+                g.DrawString(line, fLine, b, new RectangleF(tx, r.Y + Sc(62), tw, Sc(26)), one);
+            }
+            using (var b = new SolidBrush(Color.FromArgb(215, Color.White))) g.DrawString(hint, fHint, b, new RectangleF(tx, r.Y + Sc(90), tw, Sc(22)), one);
         }
     }
 }

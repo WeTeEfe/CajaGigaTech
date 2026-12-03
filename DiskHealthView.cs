@@ -571,11 +571,11 @@ namespace CajaGigaTech
 
     class DiskHealthForm : ToolBase
     {
-        FlowLayoutPanel list; Label st, summary; List<DiskData> disks = new List<DiskData>(); Button bRef;
+        FlowLayoutPanel list; Label st; VerdictBanner summary; List<DiskData> disks = new List<DiskData>(); Button bRef;
 
-        public DiskHealthForm() : base("Salud de disco", "Estado de cada disco en lenguaje claro: si está bien, si hay que vigilarlo o si hay que cambiarlo", 900, 680)
+        public DiskHealthForm() : base("Salud de disco", "Estado de cada disco en lenguaje claro: si está bien, si hay que vigilarlo o si hay que cambiarlo", 1000, 800)
         {
-            summary = new Label { Dock = DockStyle.Top, Height = Sc(40), Padding = new Padding(Sc(16), Sc(10), Sc(16), 0), Font = Brand.Sub(10.5f), ForeColor = Brand.Dark, Text = "Leyendo los discos…" };
+            summary = new VerdictBanner(Sc);
             list = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(Sc(14), Sc(2), Sc(14), Sc(6)), BackColor = Brand.Bg };
             list.Resize += delegate { FitAll(); };
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
@@ -595,7 +595,7 @@ namespace CajaGigaTech
 
         void Cargar()
         {
-            st.Text = "Leyendo…"; bRef.Enabled = false;
+            st.Text = "Leyendo…"; bRef.Enabled = false; summary.Busy("Leyendo SMART…", "Revisando el estado de cada disco", "");
             var th = Brand.Work(this, delegate ()
             {
                 List<DiskData> l; try { l = DiskHealth.Read(); } catch { l = new List<DiskData>(); }
@@ -612,15 +612,30 @@ namespace CajaGigaTech
             foreach (var d in disks) { var c = new DiskCard(d, Sc); list.Controls.Add(c); c.Fit(w); }
             list.ResumeLayout();
             list.AutoScrollPosition = new Point(0, 0);                 // empezar siempre por el primer disco
-            if (disks.Count == 0) { summary.Text = "No se pudo leer ningún disco."; summary.ForeColor = Brand.Muted; return; }
+            summary.Set(Judge(disks));
+        }
+
+        // Resultado del banner: manda el peor disco
+        public static Verdict Judge(List<DiskData> disks)
+        {
+            const string Q = "¿Cambiar el disco?";
+            if (disks.Count == 0) return new Verdict(0, "Sin datos", "No se pudo leer ningún disco", "", "", "");
             int bad = disks.Count(x => x.Level == 2), warn = disks.Count(x => x.Level == 1), ok = disks.Count(x => x.Level == 0), nd = disks.Count(x => x.Level == 3);
             var parts = new List<string>();
-            if (ok > 0) parts.Add(ok + (ok == 1 ? " bien" : " bien"));
+            if (ok > 0) parts.Add(ok + " bien");
             if (warn > 0) parts.Add(warn + " necesita" + (warn == 1 ? "" : "n") + " atención");
             if (bad > 0) parts.Add(bad + " en mal estado");
             if (nd > 0) parts.Add(nd + " sin datos");
-            summary.Text = (disks.Count == 1 ? "1 disco: " : disks.Count + " discos: ") + string.Join(" · ", parts.ToArray());
-            summary.ForeColor = bad > 0 ? Color.FromArgb(190, 35, 30) : warn > 0 ? Color.FromArgb(190, 110, 0) : Brand.Green;
+            string hint = (disks.Count == 1 ? "1 disco: " : disks.Count + " discos: ") + string.Join(" · ", parts.ToArray());
+            Func<DiskData, List<string>, string> why = delegate (DiskData d, List<string> l) { return d.Model + (l.Count > 0 ? ":  " + l[0] : ""); };
+            if (bad > 0)
+            {
+                var d = disks.First(x => x.Level == 2);
+                return new Verdict(3, bad == 1 ? "Disco fallando" : bad + " discos fallando", why(d, d.Bad), hint + "  ·  respalda los datos cuanto antes", Q, "SÍ, YA");
+            }
+            if (warn > 0) { var d = disks.First(x => x.Level == 1); return new Verdict(2, "Vigilar", why(d, d.Warn), hint, Q, "VIGILAR"); }
+            if (ok == 0) return new Verdict(0, "Sin datos SMART", "Windows no da el estado de " + (nd == 1 ? "este disco" : "estos discos"), hint + "  ·  pasa con los discos USB y algunas controladoras RAID", "", "");
+            return new Verdict(1, ok == 1 ? "Disco sano" : "Discos sanos", string.Join("  ·  ", disks.Where(x => x.Level == 0).Select(x => x.Model).ToArray()), hint, Q, "NO");
         }
     }
 }

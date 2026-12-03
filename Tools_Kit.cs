@@ -18,7 +18,8 @@ namespace CajaGigaTech
         public Func<bool> Check;            // detección propia cuando no sale en «Programas y características»
         public string[] Desk;               // acceso del menú Inicio que se copia al escritorio (los instaladores silenciosos no lo crean)
         public Func<Action<string>, bool> Own;  // programa nuestro incluido en la Caja: se instala con esto (no usa caché ni winget)
-        public bool Winget { get { return Url == null && Feature == null && Own == null; } }
+        public string StorePkg;             // app de la Microsoft Store (Id = id de la Store): inicio del nombre del paquete. Sin caché: se instala con internet y se actualiza sola desde la Store
+        public bool Winget { get { return Url == null && Feature == null && Own == null && StorePkg == null; } }
         public KitApp(string n, string i, bool d, string hint, string info) { Name = n; Id = i; Def = d; Hint = hint; Info = info; }
     }
 
@@ -54,6 +55,10 @@ namespace CajaGigaTech
             new KitApp("ImageGlass", "DuongDieuPhap.ImageGlass", false, "ImageGlass", "Visor de imágenes moderno") { Desk = new[] { "ImageGlass" } },
             new KitApp("Notepad++", "Notepad++.Notepad++", false, "Notepad++", "Editor de texto y código") { Desk = new[] { "Notepad++" } },
             new KitApp("Zoom", "Zoom.Zoom", true, "Zoom", "Videollamadas") { Desk = new[] { "Zoom Workplace", "Zoom", "Start Zoom" } },
+            new KitApp("WhatsApp", "9NKSQGP7F2NH", true, null, "Mensajería. Desde la Microsoft Store: se actualiza sola. Necesita internet")
+            { StorePkg = "5319275A.WhatsAppDesktop_", Check = delegate { return StoreInstalled("5319275A.WhatsAppDesktop_"); } },
+            new KitApp("Spotify", "9NCBCSZSJRSB", true, null, "Música y podcasts. Desde la Microsoft Store: se actualiza sola. Necesita internet")
+            { StorePkg = "SpotifyAB.SpotifyMusic_", Check = delegate { return StoreInstalled("SpotifyAB.SpotifyMusic_"); } },
             new KitApp("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", true, "CrystalDiskInfo", "Estado de los discos") { Desk = new[] { "CrystalDiskInfo" } },
             new KitApp("Java (Runtime)", "Oracle.JavaRuntimeEnvironment", true, "Java", "Necesario para algunos programas antiguos"),
             new KitApp("K-Lite Codec Pack Full", "CodecGuide.K-LiteCodecPack.Full", false, "K-Lite Codec Pack", "Codecs para video y audio"),
@@ -110,6 +115,23 @@ namespace CajaGigaTech
             return progs.Any(p => p.IndexOf(a.Hint, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
+        // App de la Store instalada para este usuario: sus paquetes salen en el repositorio AppModel de HKCU (sin lanzar PowerShell)
+        public static bool StoreInstalled(string pkg)
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
+                    return k != null && k.GetSubKeyNames().Any(n => n.StartsWith(pkg, StringComparison.OrdinalIgnoreCase));
+            }
+            catch { return false; }
+        }
+
+        // Instala una app de la Microsoft Store con winget (fuente msstore). No pide cuenta Microsoft para las gratuitas
+        public static int InstallStore(KitApp a, Action<string> log)
+        {
+            return Sys.Run("winget.exe", "install --id " + a.Id + " -e -s msstore --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", log, 1800000, false);
+        }
+
         // Activa una característica de Windows con DISM (la baja de Windows Update)
         public static int EnableFeature(KitApp a, Action<string> log)
         {
@@ -143,7 +165,7 @@ namespace CajaGigaTech
 
         public static CachedInstaller Find(KitApp a)
         {
-            if (a.Feature != null || a.Own != null) return null;
+            if (a.Feature != null || a.Own != null || a.StorePkg != null) return null;
             string d = AppDir(a);
             if (!Directory.Exists(d)) return null;
             var file = Directory.GetFiles(d).FirstOrDefault(f => !f.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase));
@@ -182,7 +204,7 @@ namespace CajaGigaTech
         // Descarga la última versión a una carpeta temporal y solo reemplaza la caché si salió bien
         public static bool Download(KitApp a, Action<string> log)
         {
-            if (a.Feature != null || a.Own != null) return false;
+            if (a.Feature != null || a.Own != null || a.StorePkg != null) return false;
             Directory.CreateDirectory(CacheDir);
             string tmp = AppDir(a) + ".nuevo";
             try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
@@ -367,13 +389,13 @@ namespace CajaGigaTech
         void Fill()
         {
             list.Clear(); int n = 0; long total = 0;
-            foreach (var a in Kit.Apps.Where(x => x.Feature == null && x.Own == null))
+            foreach (var a in Kit.Apps.Where(x => x.Feature == null && x.Own == null && x.StorePkg == null))
             {
                 var c = Kit.Find(a); var card = list.Add(a.Name, a.Info + "  ·  " + a.Id, "", a, true); card.Pic = Kit.Logo(a);
                 if (c != null) { n++; total += c.Size; card.SetRight("✔ " + Sys.Fmt(c.Size), 1); card.Sub = a.Info + "  ·  v" + (c.Version ?? "?"); }
                 else card.SetRight("Sin descargar", 2);
             }
-            int all = Kit.Apps.Count(x => x.Feature == null && x.Own == null);
+            int all = Kit.Apps.Count(x => x.Feature == null && x.Own == null && x.StorePkg == null);
             strip.Set(n + " de " + all, "programas en caché", Sys.Fmt(total) + "  ·  " + Kit.CacheDir, n == all ? Brand.Green : Brand.Muted);
             st.Text = "Con internet, «Descargar / actualizar» baja la última versión de cada uno y reemplaza la anterior.";
         }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Text;
 using System.IO;
@@ -224,20 +224,30 @@ namespace CajaGigaTech
         // mientras hay trabajo se ve una barra con relleno y, si se conoce, el porcentaje y lo que se está haciendo.
         class ProgressStrip : Control
         {
-            int count; public int Pct = -1; public DateTime Started = DateTime.MinValue; float pos; System.Windows.Forms.Timer t; string text = "";
+            int count, pct = -1; public DateTime Started = DateTime.MinValue; float ang; System.Windows.Forms.Timer t; string text = "";
             public override string Text { get { return text; } set { text = value ?? ""; Invalidate(); } }
             public ProgressStrip()
             {
                 SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
-                t = new System.Windows.Forms.Timer { Interval = 25 };
-                t.Tick += delegate { pos += 0.018f; if (pos > 1f) pos = -0.3f; Invalidate(); };
+                t = new System.Windows.Forms.Timer { Interval = 30 };
+                t.Tick += delegate { ang = (ang + 9) % 360; Invalidate(); };
             }
+            public int Pct { get { return pct; } set { pct = value; Taskbar(); } }
             public void Add(int d)
             {
                 count = Math.Max(0, count + d);
-                if (count > 0) { if (!t.Enabled) { pos = -0.3f; t.Start(); Started = DateTime.Now; } }
-                else { t.Stop(); Pct = -1; text = ""; }
+                if (count > 0) { if (!t.Enabled) { t.Start(); Started = DateTime.Now; } }
+                else { t.Stop(); pct = -1; text = ""; }
+                Taskbar();
                 Invalidate();
+            }
+            // El mismo avance en el boton de la ventana en la barra de tareas (como el Explorador al copiar)
+            void Taskbar()
+            {
+                var f = FindForm(); if (f == null || !f.IsHandleCreated) return;
+                if (count == 0) TaskbarProgress.Set(f.Handle, 0, -1);
+                else if (pct < 0) TaskbarProgress.Set(f.Handle, 1, -1);
+                else TaskbarProgress.Set(f.Handle, 2, Math.Min(100, pct));
             }
             protected override void Dispose(bool disposing) { if (disposing && t != null) t.Dispose(); base.Dispose(disposing); }
             protected override void OnPaint(PaintEventArgs e)
@@ -250,24 +260,30 @@ namespace CajaGigaTech
                     int lh = Math.Max(3, h / 4); using (var b = new SolidBrush(Lima)) g.FillRectangle(b, 0, h - lh, w, lh);
                     return;
                 }
-                using (var b = new SolidBrush(Color.FromArgb(52, 52, 52))) g.FillRectangle(b, 0, 0, w, h);
-                Rectangle fill;
-                if (Pct >= 0) fill = new Rectangle(0, 0, (int)(w * Math.Min(100, Pct) / 100.0), h);
-                else { int sw = (int)(w * 0.3f), x = (int)(w * pos), x0 = Math.Max(0, x), x1 = Math.Min(w, x + sw); fill = new Rectangle(x0, 0, Math.Max(0, x1 - x0), h); }
+                // trabajando: fondo gris oscuro en degradado, el círculo con el arco que gira junto al texto y, si se conoce, el relleno lima
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                var all = new Rectangle(0, 0, w, h);
+                using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(all, Color.FromArgb(84, 92, 87), Color.FromArgb(46, 50, 48), 0f)) g.FillRectangle(b, all);
+                Rectangle fill = Pct >= 0 ? new Rectangle(0, 0, (int)(w * Math.Min(100, Pct) / 100.0), h) : Rectangle.Empty;
                 if (fill.Width > 0) using (var b = new SolidBrush(Lima)) g.FillRectangle(b, fill);
                 // texto: «Qué se hace · 37 %», claro sobre lo vacío y oscuro sobre el relleno
                 string label = (text.Length > 0 ? text : "Trabajando…") + (Pct >= 0 ? "   " + Math.Min(100, Pct) + " %" : "");
                 using (var f = new Font("Segoe UI Semibold", 8.5f))
                 {
-                    var sf = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
-                    var all = new RectangleF(6, 0, w - 12, h);
-                    var st = g.Save();
-                    using (var b = new SolidBrush(Color.FromArgb(235, 235, 235))) g.DrawString(label, f, b, all, sf);
-                    g.Restore(st);
+                    float d = h - 6, lw = Math.Min(w - d - 30, g.MeasureString(label, f).Width);
+                    float x0 = Math.Max(6, (w - (d + 8 + lw)) / 2);
+                    // círculo blanco con el arco que gira (el mismo dibujo que la animación de carga)
+                    using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, x0, 3, d, d);
+                    using (var pen = new Pen(Color.FromArgb(104, 114, 108), Math.Max(1.6f, d * 0.16f)) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+                        g.DrawArc(pen, x0 + d * 0.22f, 3 + d * 0.22f, d * 0.56f, d * 0.56f, ang, 270);
+                    var sf = new StringFormat(StringFormatFlags.NoWrap) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+                    var tr = new RectangleF(x0 + d + 8, 0, lw + 4, h);
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    using (var b = new SolidBrush(Color.White)) g.DrawString(label, f, b, tr, sf);
                     if (fill.Width > 0)
                     {
                         g.SetClip(fill);
-                        using (var b = new SolidBrush(Color.FromArgb(25, 40, 10))) g.DrawString(label, f, b, all, sf);
+                        using (var b = new SolidBrush(Color.FromArgb(25, 40, 10))) g.DrawString(label, f, b, tr, sf);
                         g.ResetClip();
                     }
                 }
@@ -305,6 +321,30 @@ namespace CajaGigaTech
             head.Controls.Add(pic); head.Controls.Add(t); head.Controls.Add(st); head.Controls.Add(ver);
             host.Controls.Add(head); host.Controls.Add(line);
             return host;
+        }
+    }
+// Progreso en el boton de la barra de tareas (ITaskbarList3). Estado: 0 nada, 1 sin total (animado), 2 normal.
+    static class TaskbarProgress
+    {
+        [ComImport, Guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ITaskbarList3
+        {
+            void HrInit(); void AddTab(IntPtr h); void DeleteTab(IntPtr h); void ActivateTab(IntPtr h); void SetActiveAlt(IntPtr h);
+            void MarkFullscreenWindow(IntPtr h, [MarshalAs(UnmanagedType.Bool)] bool full);
+            void SetProgressValue(IntPtr h, ulong done, ulong total); void SetProgressState(IntPtr h, int flags);
+        }
+        [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090"), ClassInterface(ClassInterfaceType.None)] class TaskbarList { }
+        static ITaskbarList3 tb; static bool broken;
+        public static void Set(IntPtr hwnd, int state, int pct)
+        {
+            if (broken) return;
+            try
+            {
+                if (tb == null) { tb = (ITaskbarList3)new TaskbarList(); tb.HrInit(); }
+                tb.SetProgressState(hwnd, state);
+                if (state == 2) tb.SetProgressValue(hwnd, (ulong)pct, 100);
+            }
+            catch { broken = true; }
         }
     }
 }

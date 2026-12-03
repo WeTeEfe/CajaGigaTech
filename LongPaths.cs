@@ -220,12 +220,12 @@ namespace CajaGigaTech
         {
             j = job; bytes = showBytes; k = DeviceDpi / 96f;
             Text = title + " · GigaTech"; StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = true;
-            ClientSize = new Size(Sc(620), Sc(170)); BackColor = Brand.Bg; Font = Brand.Body(9f); ShowInTaskbar = true;
+            ClientSize = new Size(Sc(620), Sc(200)); BackColor = Brand.Bg; Font = Brand.Body(9f); ShowInTaskbar = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             var head = new Label { Text = title, Font = Brand.Sub(11f), ForeColor = Brand.Dark, AutoSize = false, AutoEllipsis = true, Location = new Point(Sc(16), Sc(12)), Size = new Size(Sc(588), Sc(24)) };
-            bar = new PBar(Sc) { Location = new Point(Sc(16), Sc(44)), Size = new Size(Sc(588), Sc(34)) }; bar.Active = true;
-            cur = new Label { AutoSize = false, AutoEllipsis = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(16), Sc(86)), Size = new Size(Sc(588), Sc(34)) };
-            var bCancel = new Button { Text = "Cancelar", Size = new Size(Sc(110), Sc(30)), Location = new Point(Sc(494), Sc(128)) }; Brand.StyleButton(bCancel, false);
+            bar = new PBar(Sc) { Dock = DockStyle.None, Location = new Point(Sc(4), Sc(40)), Size = new Size(Sc(612), Sc(64)) }; bar.Active = true;
+            cur = new Label { AutoSize = false, AutoEllipsis = true, ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(16), Sc(112)), Size = new Size(Sc(588), Sc(34)) };
+            var bCancel = new Button { Text = "Cancelar", Size = new Size(Sc(110), Sc(30)), Location = new Point(Sc(494), Sc(158)) }; Brand.StyleButton(bCancel, false);
             bCancel.Click += delegate { j.Cancel = true; bCancel.Enabled = false; bCancel.Text = "Cancelando…"; };
             Controls.AddRange(new Control[] { head, bar, cur, bCancel });
             FormClosing += delegate (object s, FormClosingEventArgs e) { if (!finished) { j.Cancel = true; e.Cancel = true; } };
