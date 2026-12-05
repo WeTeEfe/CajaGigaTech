@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.31.5
+- **El Kit post-formateo guarda su registro** en `KitCache\registro-instalaciones.log` (junto a la Caja): lo que se instaló, lo que falló y por qué, con fecha y nombre del equipo. Cada instalación se agrega al final.
+
 ## 1.31.4
 - **Info de Hardware: el modelo de la placa se copia con un clic**, igual que el número de serie (para buscar drivers o BIOS).
 

@@ -323,13 +323,20 @@ namespace CajaGigaTech
             strip.Set(n.ToString(), n == 1 ? "programa para instalar" : "programas para instalar", inst + " ya instalados  ·  con internet baja lo último, sin internet usa la caché  ·  uno tras otro, sin preguntas", n > 0 ? Brand.Green : Brand.Muted);
         }
 
-        void L(string s) { UI(delegate { log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); }); }
+        // Lo que sale en pantalla también queda en KitCache\registro-instalaciones.log (cada instalación se agrega al final con fecha y equipo)
+        static string LogFile { get { return Path.Combine(Kit.CacheDir, "registro-instalaciones.log"); } }
+        void L(string s)
+        {
+            try { Directory.CreateDirectory(Kit.CacheDir); File.AppendAllText(LogFile, s + "\r\n", new System.Text.UTF8Encoding(false)); } catch { }
+            UI(delegate { log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); });
+        }
 
         void Go()
         {
             if (busy) return; var sel = list.Checked.Select(c => (KitApp)c.Data).ToList(); if (sel.Count == 0) { st.Text = "Marca al menos un programa."; return; }
             if (GigaBox.Show(this, "Se instalarán " + sel.Count + " programas:\n\n" + string.Join("\n", sel.Take(14).Select(a => "  • " + a.Name).ToArray()) + "\n\nCon internet se baja la última versión; sin internet se usa la caché.", "Instalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true;
+            try { Directory.CreateDirectory(Kit.CacheDir); File.AppendAllText(LogFile, "\r\n==== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + " · " + Environment.MachineName + " · Caja " + AppInfo.Version + " ====\r\n", new System.Text.UTF8Encoding(false)); } catch { }
             var th = Brand.Work(this, delegate ()
             {
                 bool wg = Kit.HasWinget(); int ok = 0, i = 0;
@@ -380,6 +387,7 @@ namespace CajaGigaTech
                 }
                 Brand.Percent(this, 100);
                 L(""); L("Terminado: " + ok + " de " + sel.Count + " instalados.");
+                UI(delegate { log.AppendText("(registro guardado en " + LogFile + ")\n"); });
 
                 // Los instaladores no pueden dejarse como predeterminados (Windows lo impide): se hace aquí, con permiso
                 var ids = sel.Select(a => a.Id).ToList();
