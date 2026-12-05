@@ -426,7 +426,7 @@ namespace CajaGigaTech
             Action<List<Row>, string, string> add = delegate (List<Row> l, string a, string b) { if (!string.IsNullOrWhiteSpace(b)) l.Add(new Row(a, b.Trim())); };
             // los que más se buscan en internet: clic = copiar (de la BIOS solo la versión, sin la fecha)
             Action<string, string, string> addCopy = delegate (string a, string b, string copy) { if (!string.IsNullOrWhiteSpace(b)) rb.Add(new Row(a, b.Trim()) { Copy = (copy ?? b).Trim() }); };
-            add(rb, "Fabricante", h.BoardMaker); add(rb, "Modelo", h.BoardModel); add(rb, "Revisión", h.BoardVer); addCopy("N° de serie placa", h.BoardSerial, null);
+            add(rb, "Fabricante", h.BoardMaker); addCopy("Modelo", h.BoardModel, null); add(rb, "Revisión", h.BoardVer); addCopy("N° de serie placa", h.BoardSerial, null);
             if (h.Branded) add(rb, "Equipo", Join(" ", h.SysMaker, h.SysModel));
             add(rb, "Producto / SKU", h.Sku); addCopy("N° de serie equipo", h.SysSerial, null);
             addCopy("BIOS", Join("  ·  ", h.BiosVer, h.BiosDate), string.IsNullOrWhiteSpace(h.BiosVer) ? null : h.BiosVer); add(rb, "Fabricante BIOS", h.BiosMaker);

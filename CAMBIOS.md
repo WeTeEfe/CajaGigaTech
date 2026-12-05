@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.31.4
+- **Info de Hardware: el modelo de la placa se copia con un clic**, igual que el número de serie (para buscar drivers o BIOS).
+
 ## 1.31.3
 - **Kit post-formateo: Visual C++ 2015-2022 (x64 y x86) ya se reconoce como instalado.** Microsoft renombró el paquete a «Visual C++ v14 Redistributable» y el Kit lo seguía ofreciendo aunque ya estuviera puesto.
 - **ImageGlass ya se reconoce como instalado.** Desde la versión 10 se instala como app (MSIX) y no sale en «Programas y características». También vuelve a dejar su acceso directo en el escritorio.
