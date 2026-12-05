@@ -2,6 +2,15 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.31.3
+- **Kit post-formateo: Visual C++ 2015-2022 (x64 y x86) ya se reconoce como instalado.** Microsoft renombró el paquete a «Visual C++ v14 Redistributable» y el Kit lo seguía ofreciendo aunque ya estuviera puesto.
+- **ImageGlass ya se reconoce como instalado.** Desde la versión 10 se instala como app (MSIX) y no sale en «Programas y características». También vuelve a dejar su acceso directo en el escritorio.
+- **AIMP vuelve a descargarse.** El paquete de winget apuntaba a una versión que la web de AIMP ya borró; ahora se baja la última estable directamente de aimp.ru.
+- **ImageGlass se instala sin buscar actualizaciones.**
+- **PotPlayer se instala abriendo todo en una sola ventana:** un video nuevo reemplaza al que estaba abierto, en vez de abrir otra ventana.
+- **Acceso directo en el escritorio más seguro.** Si el instalador tarda en crear su acceso en el menú Inicio, el Kit lo espera unos segundos; y si no lo crea, el Kit pone uno directo al programa (Chrome, Brave, 7-Zip, WinRAR, VLC, PotPlayer, AIMP, Sumatra, Notepad++, Zoom, CrystalDiskInfo, RustDesk).
+- **Programas predeterminados:** ImageGlass se puede elegir para las imágenes aunque todavía no se haya abierto nunca.
+
 ## 1.31.2
 - **«Hibernación reducida» ya se aplica** (Optimizar Windows). En equipos donde el archivo de hibernación tenía un tamaño personalizado, Windows rechazaba el cambio sin avisar y el ajuste quedaba sin aplicar; ahora se ajusta el tamaño primero y, si aun así falla, se muestra el motivo.
 

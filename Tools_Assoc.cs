@@ -212,9 +212,14 @@ namespace CajaGigaTech
             // algunos declaran «Programa» y registran «Programa.ext» (Sumatra): se prueban las dos formas
             foreach (string p in cands.Where(x => !string.IsNullOrEmpty(x)).SelectMany(x => new[] { x, x + ext }).Distinct(StringComparer.OrdinalIgnoreCase))
                 if (Command(p).IndexOf(exe, StringComparison.OrdinalIgnoreCase) >= 0) return p;
-            // app de la Tienda (MSIX): su ruta cambia con cada actualización, así que solo se usan los tipos que ella registró
-            if (a.Exe.IndexOf(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) >= 0) return null;
-            return OwnProgId(a, ext);
+            // app MSIX: su ruta cambia con cada actualización. Si no registró sus tipos (ImageGlass 10 lo hace al abrirse la primera vez),
+            // se usa su alias de ejecución, que no cambia; sin alias no hay forma estable de abrirla
+            if (a.Exe.IndexOf(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                string alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps", exe);
+                return File.Exists(alias) ? OwnProgId(a, ext, alias) : null;
+            }
+            return OwnProgId(a, ext, a.Exe);
         }
         static string Command(string progId)
         {
@@ -229,14 +234,14 @@ namespace CajaGigaTech
             }
             catch { return ""; }
         }
-        static string OwnProgId(App a, string ext)
+        static string OwnProgId(App a, string ext, string run)
         {
             string id = "GigaTech." + a.Id + ext;
             using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + id))
             {
                 k.SetValue("", ext.TrimStart('.').ToUpper() + " (" + a.Name + ")");
                 using (var i = k.CreateSubKey("DefaultIcon")) i.SetValue("", "\"" + a.Exe + "\",0");
-                using (var c = k.CreateSubKey(@"shell\open\command")) c.SetValue("", "\"" + a.Exe + "\" \"%1\"");
+                using (var c = k.CreateSubKey(@"shell\open\command")) c.SetValue("", "\"" + run + "\" \"%1\"");
             }
             using (var o = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext + @"\OpenWithProgids")) o.SetValue(id, new byte[0], RegistryValueKind.None);
             return id;

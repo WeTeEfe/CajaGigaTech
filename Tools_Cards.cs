@@ -366,13 +366,13 @@ namespace CajaGigaTech
                     var c = Kit.Find(a);
                     if (c != null) L("   " + (fresh ? "descargada la versión " : "sin conexión: se usa la caché, versión ") + (c.Version ?? "?") + " (" + Sys.Fmt(c.Size) + ")");
                     int rc = c != null ? Kit.InstallCached(c, quiet) : -1;
-                    if (Kit.InstallOk(rc)) { ok++; L("   ✔ instalado" + (rc != 0 ? " (pide reiniciar)" : "")); Kit.DesktopShortcut(a, L); continue; }
+                    if (Kit.InstallOk(rc)) { ok++; L("   ✔ instalado" + (rc != 0 ? " (pide reiniciar)" : "")); Kit.AfterInstall(a, L); continue; }
                     if (c != null) L("   instalador de la caché falló (código " + rc + ")");
                     if (wg && a.Winget)
                     {
                         L("   probando con winget install…");
                         rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e -s winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", quiet, 1800000, false);
-                        if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ instalado con winget"); Kit.DesktopShortcut(a, L); continue; }
+                        if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ instalado con winget"); Kit.AfterInstall(a, L); continue; }
                         L("   ✖ winget también falló (código " + rc + ")");
                     }
                     else if (c == null) L("   ✖ sin internet y sin copia en la caché");

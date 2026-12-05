@@ -13,6 +13,11 @@ namespace CajaGigaTech
     {
         public string Name, Id, Hint, Info; public bool Def;
         public string Url, UrlVersion, UrlType;   // descarga directa (no está en winget): se guarda en la caché igual que los demás. Url «github:dueño/repo|final» = última versión publicada
+                                                  // Url «redir:enlace|cambiar|por» = el archivo al que redirige el enlace (con «cambiar» reemplazado); la versión sale del nombre
+        public string UrlSilent;            // parámetros silenciosos de una descarga directa tipo «exe»
+        public string AppId;                // id de app (AUMID) de un paquete MSIX: el acceso del escritorio se crea a mano
+        public string[] DeskExe;            // dónde queda su .exe (%PF%, %PF86%, %LAD%, %AD%): acceso al escritorio si el instalador no dejó uno en el menú Inicio
+        public Action<Action<string>> After;    // ajuste propio después de instalar (p. ej. ImageGlass sin buscar actualizaciones)
         public string Feature;              // característica de Windows (DISM): no usa caché
         public string LogoId;               // logo de otro paquete del Kit
         public Func<bool> Check;            // detección propia cuando no sale en «Programas y características»
@@ -44,22 +49,26 @@ namespace CajaGigaTech
     static class Kit
     {
         public static readonly KitApp[] Apps = {
-            new KitApp("Google Chrome", "Google.Chrome", true, "Google Chrome", "Navegador") { Desk = new[] { "Google Chrome" } },
-            new KitApp("Brave", "Brave.Brave", true, "Brave", "Navegador privado") { Desk = new[] { "Brave" } },
-            new KitApp("7-Zip", "7zip.7zip", true, "7-Zip", "Abre y crea archivos comprimidos (zip, rar, 7z)") { Desk = new[] { "7-Zip File Manager", "7-Zip" } },
-            new KitApp("WinRAR", "RARLab.WinRAR", true, "WinRAR", "Comprimidos (rar, zip)") { Desk = new[] { "WinRAR" } },
-            new KitApp("VLC media player", "VideoLAN.VLC", true, "VLC media player", "Reproduce casi cualquier video o audio") { Desk = new[] { "VLC media player" } },
-            new KitApp("PotPlayer", "Daum.PotPlayer", false, "PotPlayer", "Reproductor de video potente") { Desk = new[] { "PotPlayer" } },
-            new KitApp("AIMP", "AIMP.AIMP", false, "AIMP", "Reproductor de música") { Desk = new[] { "AIMP" } },
-            new KitApp("Sumatra PDF", "SumatraPDF.SumatraPDF", true, "SumatraPDF", "Lector de PDF ligero") { Desk = new[] { "SumatraPDF" } },
-            new KitApp("ImageGlass", "DuongDieuPhap.ImageGlass", false, "ImageGlass", "Visor de imágenes moderno") { Desk = new[] { "ImageGlass" } },
-            new KitApp("Notepad++", "Notepad++.Notepad++", false, "Notepad++", "Editor de texto y código") { Desk = new[] { "Notepad++" } },
-            new KitApp("Zoom", "Zoom.Zoom", true, "Zoom", "Videollamadas") { Desk = new[] { "Zoom Workplace", "Zoom", "Start Zoom" } },
+            new KitApp("Google Chrome", "Google.Chrome", true, "Google Chrome", "Navegador") { Desk = new[] { "Google Chrome" }, DeskExe = new[] { @"%PF%\Google\Chrome\Application\chrome.exe", @"%PF86%\Google\Chrome\Application\chrome.exe" } },
+            new KitApp("Brave", "Brave.Brave", true, "Brave", "Navegador privado") { Desk = new[] { "Brave" }, DeskExe = new[] { @"%PF%\BraveSoftware\Brave-Browser\Application\brave.exe", @"%LAD%\BraveSoftware\Brave-Browser\Application\brave.exe" } },
+            new KitApp("7-Zip", "7zip.7zip", true, "7-Zip", "Abre y crea archivos comprimidos (zip, rar, 7z)") { Desk = new[] { "7-Zip File Manager", "7-Zip" }, DeskExe = new[] { @"%PF%\7-Zip\7zFM.exe", @"%PF86%\7-Zip\7zFM.exe" } },
+            new KitApp("WinRAR", "RARLab.WinRAR", true, "WinRAR", "Comprimidos (rar, zip)") { Desk = new[] { "WinRAR" }, DeskExe = new[] { @"%PF%\WinRAR\WinRAR.exe", @"%PF86%\WinRAR\WinRAR.exe" } },
+            new KitApp("VLC media player", "VideoLAN.VLC", true, "VLC media player", "Reproduce casi cualquier video o audio") { Desk = new[] { "VLC media player" }, DeskExe = new[] { @"%PF%\VideoLAN\VLC\vlc.exe", @"%PF86%\VideoLAN\VLC\vlc.exe" } },
+            new KitApp("PotPlayer", "Daum.PotPlayer", false, "PotPlayer", "Reproductor de video potente") { Desk = new[] { "PotPlayer" }, DeskExe = new[] { @"%PF%\DAUM\PotPlayer\PotPlayerMini64.exe", @"%PF86%\DAUM\PotPlayer\PotPlayerMini.exe" }, After = PotPlayerUnaVentana },
+            // el manifiesto de winget se quedó en 5.10 con un enlace que aimp.ru ya borró (404): se baja la última estable de su web
+            new KitApp("AIMP", "AIMP.AIMP", false, "AIMP", "Reproductor de música")
+                { Url = "redir:https://aimp.ru/?do=download.file&id=4|_w32.exe|_w64.exe", UrlType = "exe", UrlSilent = "/AUTO /SILENT", Desk = new[] { "AIMP" }, DeskExe = new[] { @"%PF86%\AIMP\AIMP.exe", @"%PF%\AIMP\AIMP.exe" } },
+            new KitApp("Sumatra PDF", "SumatraPDF.SumatraPDF", true, "SumatraPDF", "Lector de PDF ligero") { Desk = new[] { "SumatraPDF" }, DeskExe = new[] { @"%PF%\SumatraPDF\SumatraPDF.exe", @"%LAD%\SumatraPDF\SumatraPDF.exe", @"%PF86%\SumatraPDF\SumatraPDF.exe" } },
+            // desde la 10 es un paquete MSIX: no sale en «Programas y características» ni deja acceso .lnk en el menú Inicio
+            new KitApp("ImageGlass", "DuongDieuPhap.ImageGlass", false, "ImageGlass", "Visor de imágenes moderno")
+                { Desk = new[] { "ImageGlass" }, AppId = "DuongDieuPhap.ImageGlass_dhvarhd5k2r8t!IMAGEGLASS", Check = delegate { return StoreInstalled("DuongDieuPhap.ImageGlass_"); }, After = ImageGlassSinActualizar },
+            new KitApp("Notepad++", "Notepad++.Notepad++", false, "Notepad++", "Editor de texto y código") { Desk = new[] { "Notepad++" }, DeskExe = new[] { @"%PF%\Notepad++\notepad++.exe", @"%PF86%\Notepad++\notepad++.exe" } },
+            new KitApp("Zoom", "Zoom.Zoom", true, "Zoom", "Videollamadas") { Desk = new[] { "Zoom Workplace", "Zoom", "Start Zoom" }, DeskExe = new[] { @"%PF%\Zoom\bin\Zoom.exe", @"%PF86%\Zoom\bin\Zoom.exe", @"%AD%\Zoom\bin\Zoom.exe" } },
             new KitApp("WhatsApp", "9NKSQGP7F2NH", true, null, "Mensajería. Desde la Microsoft Store: se actualiza sola. Necesita internet")
             { StorePkg = "5319275A.WhatsAppDesktop_", Check = delegate { return StoreInstalled("5319275A.WhatsAppDesktop_"); } },
             new KitApp("Spotify", "9NCBCSZSJRSB", true, null, "Música y podcasts. Desde la Microsoft Store: se actualiza sola. Necesita internet")
             { StorePkg = "SpotifyAB.SpotifyMusic_", Check = delegate { return StoreInstalled("SpotifyAB.SpotifyMusic_"); } },
-            new KitApp("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", true, "CrystalDiskInfo", "Estado de los discos") { Desk = new[] { "CrystalDiskInfo" } },
+            new KitApp("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", true, "CrystalDiskInfo", "Estado de los discos") { Desk = new[] { "CrystalDiskInfo" }, DeskExe = new[] { @"%PF%\CrystalDiskInfo\DiskInfo64.exe", @"%PF86%\CrystalDiskInfo\DiskInfo64.exe", @"%PF%\CrystalDiskInfo\DiskInfo32.exe" } },
             new KitApp("Java (Runtime)", "Oracle.JavaRuntimeEnvironment", true, "Java", "Necesario para algunos programas antiguos"),
             new KitApp("K-Lite Codec Pack Full", "CodecGuide.K-LiteCodecPack.Full", false, "K-Lite Codec Pack", "Codecs para video y audio"),
             new KitApp(".NET Desktop Runtime 6", "Microsoft.DotNet.DesktopRuntime.6", true, "Desktop Runtime - 6.", "Lo piden programas hechos entre 2021 y 2023") { LogoId = "Microsoft.DotNet.DesktopRuntime.8" },
@@ -67,8 +76,8 @@ namespace CajaGigaTech
             new KitApp(".NET Desktop Runtime 9", "Microsoft.DotNet.DesktopRuntime.9", true, "Desktop Runtime - 9.", "Lo piden programas recientes") { LogoId = "Microsoft.DotNet.DesktopRuntime.8" },
             new KitApp(".NET Desktop Runtime 10", "Microsoft.DotNet.DesktopRuntime.10", true, "Desktop Runtime - 10.", "La versión más nueva, para programas recién salidos") { LogoId = "Microsoft.DotNet.DesktopRuntime.8" },
             new KitApp("Microsoft Edge WebView2", "Microsoft.EdgeWebView2Runtime", true, "WebView2", "Componente que piden muchas apps modernas"),
-            new KitApp("Visual C++ 2015-2022 (x64)", "Microsoft.VCRedist.2015+.x64", true, "Visual C++ 2015-2022 Redistributable (x64)", "Librería que piden muchos programas y juegos"),
-            new KitApp("Visual C++ 2015-2022 (x86)", "Microsoft.VCRedist.2015+.x86", true, "Visual C++ 2015-2022 Redistributable (x86)", "Librería que piden muchos programas de 32 bits"),
+            new KitApp("Visual C++ 2015-2022 (x64)", "Microsoft.VCRedist.2015+.x64", true, @"re:Visual C\+\+ (2015-20\d\d|v14) Redistributable \(x64\)", "Librería que piden muchos programas y juegos"),
+            new KitApp("Visual C++ 2015-2022 (x86)", "Microsoft.VCRedist.2015+.x86", true, @"re:Visual C\+\+ (2015-20\d\d|v14) Redistributable \(x86\)", "Librería que piden muchos programas de 32 bits"),
             new KitApp("Visual C++ 2005 (x64)", "Microsoft.VCRedist.2005.x64", true, @"re:Visual C\+\+ 2005 Redistributable \(x64\)", "Librería para programas y juegos antiguos") { LogoId = "Microsoft.VCRedist.2015+.x64" },
             new KitApp("Visual C++ 2005 (x86)", "Microsoft.VCRedist.2005.x86", true, @"re:Visual C\+\+ 2005 Redistributable$", "Librería para programas y juegos antiguos de 32 bits") { LogoId = "Microsoft.VCRedist.2015+.x64" },
             new KitApp("Visual C++ 2008 (x64)", "Microsoft.VCRedist.2008.x64", true, @"re:Visual C\+\+ 2008 Redistributable - x64", "Librería para programas y juegos antiguos") { LogoId = "Microsoft.VCRedist.2015+.x64" },
@@ -87,7 +96,7 @@ namespace CajaGigaTech
             new KitApp("OpenAL", "CreativeTechnology.OpenAL", false, "OpenAL", "Audio 3D para juegos antiguos (error «falta OpenAL32.dll»)"),
             new KitApp("XNA Framework 4.0", "Microsoft.XNARedist", false, "XNA Framework Redistributable 4.0", "Lo piden juegos indie antiguos"),
             new KitApp("NVIDIA PhysX (antiguo)", "Nvidia.PhysXLegacy", false, "PhysX (Legacy)", "Física de juegos de 2008 a 2015, aunque la tarjeta no sea NVIDIA"),
-            new KitApp("RustDesk", "RustDesk.RustDesk", false, "RustDesk", "Escritorio remoto gratis (alternativa a AnyDesk)") { Url = "github:rustdesk/rustdesk|x86_64.msi", UrlType = "msi", Desk = new[] { "RustDesk" } },
+            new KitApp("RustDesk", "RustDesk.RustDesk", false, "RustDesk", "Escritorio remoto gratis (alternativa a AnyDesk)") { Url = "github:rustdesk/rustdesk|x86_64.msi", UrlType = "msi", Desk = new[] { "RustDesk" }, DeskExe = new[] { @"%PF%\RustDesk\RustDesk.exe" } },
             new KitApp(".NET Framework 3.5", "Windows.NetFx3", true, null, "Incluye 2.0 y 3.0. Lo piden programas antiguos (contables, facturación). Necesita internet")
             {
                 Feature = "NetFx3", LogoId = "Microsoft.DotNet.DesktopRuntime.8",
@@ -110,7 +119,7 @@ namespace CajaGigaTech
         // Detecta si ya está instalado (progs = nombres de «Programas y características»)
         public static bool IsInstalled(KitApp a, List<string> progs)
         {
-            if (a.Check != null) { try { return a.Check(); } catch { return false; } }
+            if (a.Check != null) { try { if (a.Check()) return true; } catch { } if (a.Hint == null) return false; }   // con Hint también vale lo de «Programas y características»
             if (a.Hint.StartsWith("re:")) { var rx = new System.Text.RegularExpressions.Regex(a.Hint.Substring(3), System.Text.RegularExpressions.RegexOptions.IgnoreCase); return progs.Any(p => rx.IsMatch(p.Trim())); }
             return progs.Any(p => p.IndexOf(a.Hint, StringComparison.OrdinalIgnoreCase) >= 0);
         }
@@ -229,13 +238,16 @@ namespace CajaGigaTech
                 System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072;     // TLS 1.2
                 string url = a.Url, ver = a.UrlVersion;
                 if (url.StartsWith("github:")) { if (!GitHubLatest(url.Substring(7), out url, out ver)) { if (log != null) log("   no se encontró la última versión en GitHub"); return false; } }
+                else if (url.StartsWith("redir:")) { if (!RedirectLatest(url.Substring(6), out url, out ver)) { if (log != null) log("   no se encontró la última versión en su web"); return false; } }
                 var have = Find(a);
                 if (have != null && have.Version == ver) { if (log != null) log("   ya está en la caché (es la última versión)"); return true; }
                 Directory.CreateDirectory(tmp);
                 string file = Path.Combine(tmp, Path.GetFileName(new Uri(url).LocalPath));
                 if (log != null) log("   descargando de " + new Uri(url).Host + "…");
                 using (var wc = new System.Net.WebClient()) wc.DownloadFile(url, file);
-                File.WriteAllLines(Path.Combine(tmp, "kit.yaml"), new[] { "PackageVersion: " + ver, "InstallerType: " + a.UrlType });
+                var yaml = new List<string> { "PackageVersion: " + ver, "InstallerType: " + a.UrlType };
+                if (a.UrlSilent != null) yaml.Add("Silent: " + a.UrlSilent);
+                File.WriteAllLines(Path.Combine(tmp, "kit.yaml"), yaml);
                 if (Directory.Exists(AppDir(a))) Directory.Delete(AppDir(a), true);
                 Directory.Move(tmp, AppDir(a)); return true;
             }
@@ -245,6 +257,23 @@ namespace CajaGigaTech
                 try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
                 return false;
             }
+        }
+
+        // Enlace fijo de «descargar la última» que redirige al archivo: «enlace|cambiar|por». La versión es lo numérico del nombre (aimp_5.40.2731_w64.exe → 5.40.2731)
+        static bool RedirectLatest(string spec, out string url, out string ver)
+        {
+            url = ver = null;
+            var p = spec.Split('|');
+            var q = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(p[0]);
+            q.Method = "HEAD"; q.AllowAutoRedirect = false; q.UserAgent = "CajaGigaTech"; q.Timeout = 30000;
+            string loc;
+            using (var r = (System.Net.HttpWebResponse)q.GetResponse()) loc = r.Headers["Location"];
+            if (string.IsNullOrEmpty(loc)) return false;
+            loc = new Uri(new Uri(p[0]), loc).AbsoluteUri;
+            if (p.Length >= 3) loc = loc.Replace(p[1], p[2]);
+            var m = System.Text.RegularExpressions.Regex.Match(Path.GetFileName(new Uri(loc).LocalPath), @"\d+(\.\d+)+");
+            if (!m.Success) return false;
+            url = loc; ver = m.Value; return true;
         }
 
         // Última versión publicada en GitHub: «dueño/repo|final del nombre del archivo»
@@ -309,34 +338,154 @@ namespace CajaGigaTech
         }
         public static bool InstallOk(int rc) { return rc == 0 || rc == 3010 || rc == 1641; }
 
-        // Copia al escritorio público el acceso del menú Inicio, si en el escritorio no hay ya uno al mismo programa
+        // ImageGlass sin buscar actualizaciones («AutoUpdate": "0"). Como app MSIX guarda su configuración dentro del paquete
+        // (LocalCache\Local\ImageGlass); si aún no se ha abierto, se crea con solo ese ajuste y lo demás lo completa ImageGlass
+        static void ImageGlassSinActualizar(Action<string> log)
+        {
+            string lad = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var files = new List<string> { Path.Combine(lad, @"Packages\DuongDieuPhap.ImageGlass_dhvarhd5k2r8t\LocalCache\Local\ImageGlass\igconfig.json") };
+            string old = Path.Combine(lad, @"ImageGlass\igconfig.json");      // ImageGlass 9 (instalador clásico)
+            if (File.Exists(old)) files.Add(old);
+            foreach (string f in files)
+            {
+                string j = File.Exists(f) ? File.ReadAllText(f) : "{\r\n}";
+                var rx = new System.Text.RegularExpressions.Regex("\"AutoUpdate\"\\s*:\\s*\"[^\"]*\"");
+                if (rx.IsMatch(j)) j = rx.Replace(j, "\"AutoUpdate\": \"0\"", 1);
+                else { int i = j.IndexOf('{'); if (i < 0) continue; j = j.Insert(i + 1, "\r\n  \"AutoUpdate\": \"0\"" + (j.Substring(i + 1).Trim().StartsWith("}") ? "" : ",")); }
+                Directory.CreateDirectory(Path.GetDirectoryName(f));
+                File.WriteAllText(f, j, new System.Text.UTF8Encoding(false));
+            }
+            if (log != null) log("   ImageGlass: sin buscar actualizaciones");
+        }
+
+        // PotPlayer en una sola ventana: lo que se abre va a la que ya está abierta («AllowMultiple» = 0). 64 y 32 bits guardan en claves distintas
+        static void PotPlayerUnaVentana(Action<string> log)
+        {
+            foreach (string k in new[] { @"Software\DAUM\PotPlayerMini64\Settings", @"Software\DAUM\PotPlayerMini\Settings" })
+                using (var s = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(k)) s.SetValue("AllowMultiple", 0, Microsoft.Win32.RegistryValueKind.DWord);
+            if (log != null) log("   PotPlayer: abre todo en una sola ventana");
+        }
+
+        // Después de instalar: el ajuste propio del programa (si tiene) y su acceso en el escritorio
+        public static void AfterInstall(KitApp a, Action<string> log)
+        {
+            if (a.After != null) try { a.After(log); } catch (Exception ex) { if (log != null) log("   (no se pudo aplicar su ajuste: " + ex.Message + ")"); }
+            DesktopShortcut(a, log);
+        }
+
+        // Acceso en el escritorio: se copia el del menú Inicio; si el instalador no dejó uno (o tarda en crearlo), se crea uno al .exe.
+        // No se pone si en el escritorio ya hay uno al mismo programa
         public static void DesktopShortcut(KitApp a, Action<string> log)
         {
             if (a.Desk == null) return;
             try
             {
-                var menus = new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), Environment.GetFolderPath(Environment.SpecialFolder.Programs) };
                 var desks = new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) };
-                var lnks = new List<string>();
-                foreach (var d in menus) try { lnks.AddRange(Directory.GetFiles(d, "*.lnk", SearchOption.AllDirectories)); } catch { }
-                string src = null;
-                foreach (var n in a.Desk)       // primero el nombre exacto, luego el que empiece así (p. ej. «PotPlayer 64 bit»)
+                string src = null, exe = null;
+                for (int i = 0; i < 15; i++)        // hay instaladores que crean el acceso unos segundos después de terminar
                 {
-                    src = lnks.FirstOrDefault(f => string.Equals(Path.GetFileNameWithoutExtension(f), n, StringComparison.OrdinalIgnoreCase))
-                       ?? lnks.FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).StartsWith(n, StringComparison.OrdinalIgnoreCase) && !Junk(f));
-                    if (src != null) break;
+                    src = StartLink(a); exe = src == null ? ExePath(a) : null;
+                    if (src != null || exe != null || a.AppId != null) break;
+                    System.Threading.Thread.Sleep(1000);
                 }
-                if (src == null) { if (log != null) log("   (no se encontró su acceso en el menú Inicio para ponerlo en el escritorio)"); return; }
-                string target = LinkTarget(src);
-                foreach (var d in desks)
+                if (src != null)
                 {
-                    string[] have; try { have = Directory.GetFiles(d, "*.lnk"); } catch { continue; }
-                    if (have.Any(f => string.Equals(Path.GetFileName(f), Path.GetFileName(src), StringComparison.OrdinalIgnoreCase) || (target != null && string.Equals(LinkTarget(f), target, StringComparison.OrdinalIgnoreCase)))) return;
+                    if (OnDesktop(desks, Path.GetFileNameWithoutExtension(src), LinkTarget(src))) return;
+                    File.Copy(src, Path.Combine(desks[0], Path.GetFileName(src)), true);
+                    if (log != null) log("   acceso directo en el escritorio: " + Path.GetFileNameWithoutExtension(src));
                 }
-                File.Copy(src, Path.Combine(desks[0], Path.GetFileName(src)), true);
-                if (log != null) log("   acceso directo en el escritorio: " + Path.GetFileNameWithoutExtension(src));
+                else if (exe != null)
+                {
+                    if (OnDesktop(desks, a.Desk[0], exe)) return;
+                    MakeLink(Path.Combine(desks[0], a.Desk[0] + ".lnk"), exe, null, exe + ",0", Path.GetDirectoryName(exe));
+                    if (log != null) log("   acceso directo en el escritorio: " + a.Desk[0]);
+                }
+                else if (a.AppId != null)       // app MSIX: abre shell:AppsFolder\<AppId>. Va al escritorio del usuario: el paquete se instala solo para él
+                {
+                    if (OnDesktop(desks, a.Desk[0], null)) return;
+                    MakeLink(Path.Combine(desks[1], a.Desk[0] + ".lnk"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "shell:AppsFolder\\" + a.AppId, MsixIcon(a.AppId), null);
+                    if (log != null) log("   acceso directo en el escritorio: " + a.Desk[0]);
+                }
+                else if (log != null) log("   (no se encontró el programa para ponerlo en el escritorio)");
             }
             catch (Exception ex) { if (log != null) log("   (no se pudo poner el acceso en el escritorio: " + ex.Message + ")"); }
+        }
+        // Acceso del menú Inicio: primero el nombre exacto, luego el que empiece así (p. ej. «PotPlayer 64 bit»)
+        static string StartLink(KitApp a)
+        {
+            var lnks = new List<string>();
+            foreach (var d in new[] { Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), Environment.GetFolderPath(Environment.SpecialFolder.Programs) })
+                try { lnks.AddRange(Directory.GetFiles(d, "*.lnk", SearchOption.AllDirectories)); } catch { }
+            foreach (var n in a.Desk)
+            {
+                string f = lnks.FirstOrDefault(x => string.Equals(Path.GetFileNameWithoutExtension(x), n, StringComparison.OrdinalIgnoreCase))
+                        ?? lnks.FirstOrDefault(x => Path.GetFileNameWithoutExtension(x).StartsWith(n, StringComparison.OrdinalIgnoreCase) && !Junk(x));
+                if (f != null) return f;
+            }
+            return null;
+        }
+        // .exe del programa: rutas conocidas (%PF%, %PF86%, %LAD%, %AD%)
+        static string ExePath(KitApp a)
+        {
+            if (a.DeskExe == null) return null;
+            string pf = Environment.GetEnvironmentVariable("ProgramW6432") ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            foreach (var p in a.DeskExe)
+            {
+                string f = p.Replace("%PF86%", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)).Replace("%PF%", pf)
+                            .Replace("%LAD%", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)).Replace("%AD%", Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+                if (File.Exists(f)) return f;
+            }
+            return null;
+        }
+        static bool OnDesktop(string[] desks, string name, string target)
+        {
+            foreach (var d in desks)
+            {
+                string[] have; try { have = Directory.GetFiles(d, "*.lnk"); } catch { continue; }
+                if (have.Any(f => string.Equals(Path.GetFileNameWithoutExtension(f), name, StringComparison.OrdinalIgnoreCase) || (target != null && string.Equals(LinkTarget(f), target, StringComparison.OrdinalIgnoreCase)))) return true;
+            }
+            return false;
+        }
+        static void MakeLink(string lnk, string target, string args, string icon, string dir)
+        {
+            Type t = Type.GetTypeFromProgID("WScript.Shell"); object sh = Activator.CreateInstance(t);
+            try
+            {
+                object sc = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, sh, new object[] { lnk });
+                var st = sc.GetType(); var set = System.Reflection.BindingFlags.SetProperty;
+                st.InvokeMember("TargetPath", set, null, sc, new object[] { target });
+                if (args != null) st.InvokeMember("Arguments", set, null, sc, new object[] { args });
+                if (icon != null) st.InvokeMember("IconLocation", set, null, sc, new object[] { icon });
+                if (dir != null) st.InvokeMember("WorkingDirectory", set, null, sc, new object[] { dir });
+                st.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, sc, null);
+            }
+            finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(sh); }
+        }
+        // Carpeta de un paquete MSIX instalado para este usuario (AppId «Familia_editor!App»)
+        public static string MsixRoot(string appId)
+        {
+            string pkg = appId.Split('!')[0], fam = pkg.Split('_')[0] + "_", pub = pkg.Split('_')[1];
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
+                {
+                    string full = k == null ? null : k.GetSubKeyNames().Where(n => n.StartsWith(fam, StringComparison.OrdinalIgnoreCase) && n.EndsWith(pub, StringComparison.OrdinalIgnoreCase)).OrderByDescending(n => n).FirstOrDefault();
+                    if (full != null) using (var p = k.OpenSubKey(full)) return p.GetValue("PackageRootFolder") as string;
+                }
+            }
+            catch { }
+            return null;
+        }
+        static string MsixIcon(string appId)
+        {
+            try
+            {
+                string root = MsixRoot(appId); if (root == null) return null;
+                var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(root, "AppxManifest.xml")), "<Application[^>]*Executable=\"([^\"]+)\"");
+                string exe = m.Success ? Path.Combine(root, m.Groups[1].Value) : null;
+                return exe != null && File.Exists(exe) ? exe + ",0" : null;
+            }
+            catch { return null; }
         }
         static bool Junk(string f)
         {
