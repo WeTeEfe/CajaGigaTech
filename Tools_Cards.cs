@@ -245,10 +245,70 @@ namespace CajaGigaTech
         }
     }
 
+    // Barra de carga grande del Kit: porcentaje enorme, qué programa se instala y avance suave (entre programas "avanza sola" hacia el siguiente tramo)
+    class BigBar : Control
+    {
+        double val, target, ceil; string title = "", sub = ""; readonly System.Windows.Forms.Timer t; readonly Func<int, int> sc;
+        public BigBar(Func<int, int> sc)
+        {
+            this.sc = sc; Height = sc(64); Dock = DockStyle.Bottom; Visible = false;
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
+            t = new System.Windows.Forms.Timer { Interval = 40 };
+            t.Tick += delegate
+            {
+                if (val < target) val += Math.Max((target - val) * 0.25, 0.002);
+                else if (val < ceil - 0.004) val += (ceil - val) * 0.004;      // avanza despacio dentro del programa actual
+                if (val > target && val > ceil) val = ceil;
+                Invalidate();
+            };
+        }
+        public void Start() { val = target = ceil = 0; title = "Preparando…"; sub = ""; Visible = true; t.Start(); Invalidate(); }
+        // from..to = tramo (0-1) que ocupa el programa actual
+        public void Step(double from, double to, string ttl, string s) { target = from; ceil = to; title = ttl; sub = s; Invalidate(); }
+        public void Finish(string ttl, string s) { target = ceil = 1; title = ttl; sub = s; Invalidate(); }
+        protected override void Dispose(bool disposing) { if (disposing && t != null) t.Dispose(); base.Dispose(disposing); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.Clear(Brand.Bg);
+            var r = new Rectangle(sc(12), sc(6), Width - sc(24), Height - sc(12)); if (r.Width < 20) return;
+            int rad = r.Height / 2;
+            Func<Rectangle, System.Drawing.Drawing2D.GraphicsPath> pill = delegate (Rectangle q)
+            {
+                var p = new System.Drawing.Drawing2D.GraphicsPath(); int d = Math.Min(rad * 2, q.Height);
+                p.AddArc(q.X, q.Y, d, d, 90, 180); p.AddArc(q.Right - d, q.Y, d, d, 270, 180); p.CloseFigure(); return p;
+            };
+            using (var p = pill(r)) using (var b = new SolidBrush(Color.FromArgb(52, 58, 54))) g.FillPath(b, p);
+            int fw = (int)(r.Width * Math.Min(1.0, val));
+            if (fw > 4)
+            {
+                var fr = new Rectangle(r.X, r.Y, fw, r.Height);
+                using (var p = pill(fr)) using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(fr, Color.FromArgb(150, 220, 30), Brand.Lima, 90f)) g.FillPath(b, p);
+            }
+            string pct = (int)(Math.Min(1.0, val) * 100) + " %";
+            using (var fb = new Font("Segoe UI Semibold", 15f)) using (var ft = new Font("Segoe UI Semibold", 10f)) using (var fs = new Font("Segoe UI", 8.5f))
+            {
+                var sf = new StringFormat(StringFormatFlags.NoWrap) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+                float pw = g.MeasureString(pct, fb).Width;
+                var rp = new RectangleF(r.Right - pw - rad * 0.6f, r.Y, pw + 4, r.Height);
+                var rt = new RectangleF(r.X + rad * 0.7f, r.Y + 2, Math.Max(10, rp.X - r.X - rad), r.Height * 0.55f);
+                var rs = new RectangleF(r.X + rad * 0.7f, r.Y + r.Height * 0.52f, rt.Width, r.Height * 0.40f);
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    if (pass == 1) { if (fw <= 4) break; g.SetClip(new Rectangle(r.X, r.Y, fw, r.Height)); }
+                    Color c1 = pass == 0 ? Color.White : Color.FromArgb(25, 40, 10), c2 = pass == 0 ? Color.FromArgb(205, 212, 207) : Color.FromArgb(45, 70, 15);
+                    using (var b = new SolidBrush(c1)) { g.DrawString(pct, fb, b, rp, sf); g.DrawString(title, ft, b, rt, sf); }
+                    using (var b = new SolidBrush(c2)) g.DrawString(sub, fs, b, rs, sf);
+                    if (pass == 1) g.ResetClip();
+                }
+            }
+        }
+    }
+
     // ============================================================ KIT POST-FORMATEO (tarjetas, winget)
     class PostFormatForm : ToolBase
     {
-        CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Label st; Button bGo; volatile bool busy;
+        CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Label st; Button bGo; volatile bool busy; BigBar big;
 
         public PostFormatForm() : base("Kit post-formateo", "Instala programas básicos en lote con winget. Los marcados «Recomendado» son los de un equipo recién formateado", 1180, 760)
         {
@@ -264,7 +324,8 @@ namespace CajaGigaTech
             bar.Controls.AddRange(new Control[] { bGo, bNone, bDef, st });
             Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bGo, bNone, bDef }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } st.Width = Math.Max(Sc(60), x - Sc(12)); };
             bar.Resize += delegate { place(); };
-            Compose(list, logHost, bar, strip); place();
+            big = new BigBar(Sc);
+            Compose(list, big, logHost, bar, strip); place();
             bGo.Click += delegate { Go(); };
             bNone.Click += delegate { foreach (var c in list.Cards) c.Checked = false; };
             bDef.Click += delegate { foreach (var c in list.Cards) if (c.Enabled) c.Checked = ((KitApp)c.Data).Def; };
@@ -335,7 +396,7 @@ namespace CajaGigaTech
         {
             if (busy) return; var sel = list.Checked.Select(c => (KitApp)c.Data).ToList(); if (sel.Count == 0) { st.Text = "Marca al menos un programa."; return; }
             if (GigaBox.Show(this, "Se instalarán " + sel.Count + " programas:\n\n" + string.Join("\n", sel.Take(14).Select(a => "  • " + a.Name).ToArray()) + "\n\nCon internet se baja la última versión; sin internet se usa la caché.", "Instalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true;
+            busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true; big.Start();
             try { Directory.CreateDirectory(Kit.CacheDir); File.AppendAllText(LogFile, "\r\n==== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + " · " + Environment.MachineName + " · Caja " + AppInfo.Version + " ====\r\n", new System.Text.UTF8Encoding(false)); } catch { }
             var th = Brand.Work(this, delegate ()
             {
@@ -345,6 +406,7 @@ namespace CajaGigaTech
                 {
                     i++; UI(delegate { st.Text = "Instalando " + a.Name + " (" + i + "/" + sel.Count + ")…"; }); L("▶ " + a.Name);
                     Brand.Percent(this, (i - 1) * 100 / sel.Count); Brand.Status(this, "Instalando " + a.Name + " (" + i + " de " + sel.Count + ")");
+                    { int ci = i, cn = sel.Count; UI(delegate { big.Step((ci - 1) / (double)cn, ci / (double)cn, "Instalando " + a.Name, "Programa " + ci + " de " + cn + "  ·  " + (cn - ci) + " pendientes después de este"); }); }
 
                     if (a.Own != null)           // programa nuestro incluido en la Caja
                     {
@@ -386,6 +448,7 @@ namespace CajaGigaTech
                     else if (!a.Winget) L("   ✖ no se pudo instalar");
                 }
                 Brand.Percent(this, 100);
+                { int fok = ok, fn = sel.Count; UI(delegate { big.Finish(fok == fn ? "Instalación terminada" : "Instalación terminada, con avisos", fok + " de " + fn + " programas instalados"); }); }
                 L(""); L("Terminado: " + ok + " de " + sel.Count + " instalados.");
                 UI(delegate { log.AppendText("(registro guardado en " + LogFile + ")\n"); });
 

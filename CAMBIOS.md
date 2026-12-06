@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.31.6
+- **Kit post-formateo: barra de carga grande.** Al instalar aparece una barra con el porcentaje en grande, el programa que se está instalando y cuántos faltan; al terminar queda al 100 % con el resumen.
+
 ## 1.31.5
 - **El Kit post-formateo guarda su registro** en `KitCache\registro-instalaciones.log` (junto a la Caja): lo que se instaló, lo que falló y por qué, con fecha y nombre del equipo. Cada instalación se agrega al final.
 
