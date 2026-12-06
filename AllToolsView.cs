@@ -145,7 +145,7 @@ namespace CajaGigaTech
         readonly Font fCat, fName, fGlyph, fCatGlyph;
         readonly List<Cell> cells = new List<Cell>();
         Func<Tool, bool> filter; Tool hot; int sel = -1;      // sel = índice en Tools()
-        int layoutW = -1;
+        int layoutW = -1, layoutH = -1;
 
         public event Action<Tool> Pointed, Picked;
         public Tool Selected { get { var l = Tools(); return sel >= 0 && sel < l.Count ? l[sel].T : null; } }
@@ -202,12 +202,18 @@ namespace CajaGigaTech
 
         void Layout0()
         {
-            int W = ClientSize.Width, H = ClientSize.Height; if (W == layoutW && cells.Count > 0) return; layoutW = W;
-            var groups = Catalog.Tabs.Select(tab => new { Tab = tab, Items = Catalog.All.Where(t => t.Tab == tab).ToList() }).Where(g => g.Items.Count > 0).ToList();
-            // Primero con el tamaño normal; si no cabe en la ventana (saldría barra de desplazamiento), se compacta filas y columnas hasta que quepa
+            // El ancho se toma SIN contar la barra de desplazamiento (si está puesta se le suma): así que aparezca o no no cambia el reparto
+            // y no hay bucle «aparece la barra → se achica → cabe → desaparece → se agranda…» que la hacía parpadear.
+            int sb = SystemInformation.VerticalScrollBarWidth, full = ClientSize.Width + (VerticalScroll.Visible ? sb : 0), H = ClientSize.Height;
+            if (full == layoutW && H == layoutH && cells.Count > 0) return; layoutW = full; layoutH = H;
+            var tabs = new List<string>(); var its = new List<List<Tool>>();
+            foreach (var tab in Catalog.Tabs) { var l = Catalog.All.Where(t => t.Tab == tab).ToList(); if (l.Count > 0) { tabs.Add(tab); its.Add(l); } }
+            // Primero con el tamaño normal; si no cabe en la ventana, se compacta filas y columnas hasta que quepa
             int[][] tries = { new[] { 23, 30, 215 }, new[] { 21, 28, 215 }, new[] { 21, 28, 195 }, new[] { 19, 26, 195 }, new[] { 19, 26, 180 } };
-            for (int k = 0; k < tries.Length; k++)
-                if (Build(groups.Select(g => g.Tab).ToList(), groups.Select(g => g.Items).ToList(), W, Sc(tries[k][0]), Sc(tries[k][1]), Sc(tries[k][2])) <= H || k == tries.Length - 1) break;
+            bool fits = false;
+            for (int k = 0; k < tries.Length && !fits; k++)
+                fits = Build(tabs, its, full, Sc(tries[k][0]), Sc(tries[k][1]), Sc(tries[k][2])) <= H;
+            if (!fits) Build(tabs, its, full - sb, Sc(tries[tries.Length - 1][0]), Sc(tries[tries.Length - 1][1]), Sc(tries[tries.Length - 1][2]));      // no cabe: habrá barra y se reparte en lo que queda
         }
 
         // Reparte las categorías en columnas con esos tamaños y devuelve el alto que ocupa
@@ -297,7 +303,7 @@ namespace CajaGigaTech
             var c = At(e.Location); if (c != null && Picked != null) Picked(c.T);
         }
 
-        protected override void OnResize(EventArgs e) { base.OnResize(e); layoutW = -1; Invalidate(); }
+        protected override void OnResize(EventArgs e) { base.OnResize(e); layoutW = -1; layoutH = -1; Invalidate(); }
         protected override void OnScroll(ScrollEventArgs se) { base.OnScroll(se); Invalidate(); }
         protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Invalidate(); }
     }

@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.32.2
+- **«Todos»: la barra de desplazamiento vertical ya no parpadea.** Al aparecer la barra el reparto cambiaba, cabía, la barra desaparecía y volvía a empezar. Ahora el reparto no depende de si la barra está visible.
+
 ## 1.32.1
 - **Perfiles rehechos: tú eliges qué se hace.** Cada ajuste de «Optimizar Windows» y cada programa del Kit se marca por separado (con «✔ instalado / aplicado» donde ya está). Lo que marcas se recuerda solo, por perfil; se puede **guardar como perfil nuevo** (p. ej. «Oficina»), cambiar de perfil desde la lista y eliminarlo (el de fábrica, «Equipo recién formateado», se restablece). Se ejecuta en orden y con las confirmaciones antes de empezar.
 - **Cada herramienta tiene su propio icono en la barra de tareas** (color de su categoría y el símbolo de su tarjeta), en vez de la misma cajita para todas.
