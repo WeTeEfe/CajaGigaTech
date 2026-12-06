@@ -629,7 +629,7 @@ namespace CajaGigaTech
                 foreach (var card in cards)
                 {
                     if (gen != sizeGen || IsDisposed) return;
-                    var b = (BackupItem)card.Data; string src = Src(p, b); Brand.Status(this, "Midiendo " + b.Name); Brand.Percent(this, hecho++ * 100 / cards.Count);
+                    var b = (BackupItem)card.Data; string src = Src(p, b); Brand.Plain(this, true); Brand.Percent(this, hecho++ * 100 / cards.Count);
                     if (!Directory.Exists(src)) continue;
                     long c = 0; long s = SpaceScanner.DirSize(src, ref c, delegate { return IsDisposed || gen != sizeGen; });
                     if (gen != sizeGen) return;
@@ -688,7 +688,7 @@ namespace CajaGigaTech
         static string Plural(long n, string one, string many) { return n.ToString("N0") + " " + (n == 1 ? one : many); }
 
         // Pone el progreso en la ventana: barra grande + barra de la cabecera con el mismo porcentaje
-        void Progress(int pct, string label, string extra) { UI(delegate { pbar.Set(pct, label, extra); }); Brand.Percent(this, pct); Brand.Status(this, label); }
+        void Progress(int pct, string label, string extra) { UI(delegate { pbar.Set(pct, label, extra); }); Brand.Percent(this, pct); Brand.Plain(this, true); }
 
         void SetBusy(bool on)
         {

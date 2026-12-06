@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Text;
 using System.IO;
@@ -214,6 +214,16 @@ namespace CajaGigaTech
             }
             catch { }
         }
+        // La ventana ya tiene su propio indicador (banner «Cargando…», barra grande): la barra del encabezado solo anima, sin texto ni círculo
+        public static void Plain(Control owner, bool on)
+        {
+            try
+            {
+                if (owner == null || owner.IsDisposed) return;
+                owner.BeginInvoke(new Action(delegate { var s = FindStrip(owner); if (s != null) s.Plain = on; }));
+            }
+            catch { }
+        }
         // Texto que se escribe sobre la barra (qué se está haciendo); null/"" lo quita
         public static void Status(Control owner, string text)
         {
@@ -229,7 +239,7 @@ namespace CajaGigaTech
         // mientras hay trabajo se ve una barra con relleno y, si se conoce, el porcentaje y lo que se está haciendo.
         class ProgressStrip : Control
         {
-            int count, pct = -1; public DateTime Started = DateTime.MinValue; float ang; System.Windows.Forms.Timer t; string text = "";
+            int count, pct = -1; public DateTime Started = DateTime.MinValue; public bool Plain; float ang; System.Windows.Forms.Timer t; string text = "";
             public override string Text { get { return text; } set { text = value ?? ""; Invalidate(); } }
             public ProgressStrip()
             {
@@ -242,7 +252,7 @@ namespace CajaGigaTech
             {
                 count = Math.Max(0, count + d);
                 if (count > 0) { if (!t.Enabled) { t.Start(); Started = DateTime.Now; } }
-                else { t.Stop(); pct = -1; text = ""; }
+                else { t.Stop(); pct = -1; text = ""; Plain = false; }
                 Taskbar();
                 Invalidate();
             }
@@ -271,6 +281,18 @@ namespace CajaGigaTech
                 using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(all, Color.FromArgb(84, 92, 87), Color.FromArgb(46, 50, 48), 0f)) g.FillRectangle(b, all);
                 Rectangle fill = Pct >= 0 ? new Rectangle(0, 0, (int)(w * Math.Min(100, Pct) / 100.0), h) : Rectangle.Empty;
                 if (fill.Width > 0) using (var b = new SolidBrush(Lima)) g.FillRectangle(b, fill);
+                // sin texto (o con otro indicador en la ventana): solo el relleno y un brillo que recorre la barra, sin repetir «Trabajando…»
+                if (Plain || (text.Length == 0 && Pct < 0))
+                {
+                    float sx = (ang / 360f) * (w + h * 6) - h * 3;
+                    var sr = new RectangleF(sx, 0, h * 3, h);
+                    using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(sr, Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 0f))
+                    {
+                        b.InterpolationColors = new System.Drawing.Drawing2D.ColorBlend(3) { Colors = new[] { Color.FromArgb(0, 255, 255, 255), Color.FromArgb(120, 255, 255, 255), Color.FromArgb(0, 255, 255, 255) }, Positions = new[] { 0f, 0.5f, 1f } };
+                        g.FillRectangle(b, sr);
+                    }
+                    return;
+                }
                 // texto: «Qué se hace · 37 %», claro sobre lo vacío y oscuro sobre el relleno
                 string label = (text.Length > 0 ? text : "Trabajando…") + (Pct >= 0 ? "   " + Math.Min(100, Pct) + " %" : "");
                 using (var f = new Font("Segoe UI Semibold", 8.5f))

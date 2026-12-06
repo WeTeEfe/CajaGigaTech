@@ -498,7 +498,7 @@ namespace CajaGigaTech
         {
             SetBusy(true); bool batch = progs.Count > 1; wiz.Visible = true; wiz.Active = true; wiz.Set(-1, "Preparando…", "");
             bool restorePoint = cRestore.Checked;
-            Action<int, string> stage = delegate (int pct, string text) { UI(delegate { wiz.Set(pct, text, batch ? "" : ""); st.Text = text; }); Brand.Percent(this, pct); Brand.Status(this, text); };
+            Action<int, string> stage = delegate (int pct, string text) { UI(delegate { wiz.Set(pct, text, batch ? "" : ""); st.Text = text; }); Brand.Percent(this, pct); Brand.Plain(this, true); };
             var th = Brand.Work(this, delegate ()
             {
                 var found = new List<Leftover>(); var skipped = new List<string>(); bool skipAll = false; int n = 0; var toScan = new List<ProgInfo>();

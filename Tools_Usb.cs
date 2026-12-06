@@ -617,7 +617,7 @@ namespace CajaGigaTech
             L("Analizando " + root + " …");
             var th = Brand.Work(this, delegate ()
             {
-                var s = UsbFix.Analyze(root, delegate (string t) { Brand.Status(this, t); });
+                var s = UsbFix.Analyze(root, delegate (string t) { Brand.Plain(this, true); });
                 UI(delegate { scan = s; Render(s); busy = false; bScan.Enabled = true; });
             });
             th.IsBackground = true; th.Start();
@@ -697,12 +697,12 @@ namespace CajaGigaTech
             var th = Brand.Work(this, delegate ()
             {
                 string q = (thr && s.Threats.Count > 0) || (start && s.Startup.Count > 0) ? UsbFix.NewQuarantine() : null;
-                int steps = 9, i = 0; Action<string> step = delegate (string t) { Brand.Percent(this, i++ * 100 / steps); Brand.Status(this, t); L("▶ " + t); };
+                int steps = 9, i = 0; Action<string> step = delegate (string t) { Brand.Percent(this, i++ * 100 / steps); Brand.Plain(this, true); L("▶ " + t); };
                 if (proc && s.Procs.Count > 0) { step("Deteniendo el virus"); UsbFix.KillProcs(s, L); }
                 if (start && s.Startup.Count > 0) { step("Limpiando el arranque del PC"); UsbFix.CleanStartup(s, q, L); }
                 if (thr && s.Threats.Count > 0) { step("Moviendo a cuarentena"); UsbFix.QuarantineThreats(s, q, L); }
                 if (blank && s.BlankFolders.Count > 0) { step("Sacando los archivos de la carpeta escondida"); UsbFix.RescueBlank(s, L); }
-                if (unh) { step("Mostrando los archivos ocultos"); UsbFix.Unhide(s.Root, s.Vaccinated, L, delegate (string t) { Brand.Status(this, t); }); }
+                if (unh) { step("Mostrando los archivos ocultos"); UsbFix.Unhide(s.Root, s.Vaccinated, L, delegate (string t) { Brand.Plain(this, true); }); }
                 if (vac) { step("Vacunando la USB"); UsbFix.Vaccinate(s.Root, L); }
                 if (auto) { step("Desactivando la reproducción automática"); UsbFix.DisableAutoplay(L); }
                 if (hosts) { step("Bloqueando los servidores de virus conocidos"); UsbFix.BlockC2(L); }

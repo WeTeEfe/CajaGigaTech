@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.31.7
+- **Menos textos repetidos al trabajar:** la barra bajo la cabecera ya no escribe «Trabajando…» ni repite lo que dice la propia ventana (Kit post-formateo, limpieza, drivers, USB, desinstalación y acciones). Solo anima y muestra el avance.
+
 ## 1.31.6
 - **Kit post-formateo: barra de carga grande.** Al instalar aparece una barra con el porcentaje en grande, el programa que se está instalando y cuántos faltan; al terminar queda al 100 % con el resumen.
 

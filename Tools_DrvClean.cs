@@ -267,9 +267,9 @@ namespace CajaGigaTech
             busy = true; bGo.Enabled = false; st.Text = "Revisando el almacén de drivers y los dispositivos…";
             var th = Brand.Work(this, delegate ()
             {
-                Brand.Status(this, "Leyendo el almacén de drivers…");
+                Brand.Plain(this, true);
                 int t; var o = DrvClean.OldDrivers(out t);
-                Brand.Status(this, "Buscando dispositivos desconectados…");
+                Brand.Plain(this, true);
                 var g = DrvClean.Ghosts();
                 var b = DrvClean.Backups();
                 UI(delegate { old = o; ghosts = g; backups = b; total = t; Render(); busy = false; });
@@ -352,7 +352,7 @@ namespace CajaGigaTech
                     string bk = DrvClean.NewBackup(); L("▶ Versiones antiguas de drivers (respaldo en " + bk + ")");
                     foreach (var p in drv)
                     {
-                        Brand.Percent(this, i++ * 100 / n); Brand.Status(this, "Quitando " + p.Original + " v" + p.Ver);
+                        Brand.Percent(this, i++ * 100 / n); Brand.Plain(this, true);
                         if (DrvClean.RemoveDriver(p, bk, L)) { okD++; freed += p.Size; }
                     }
                     try { if (!Directory.EnumerateFileSystemEntries(bk).Any()) Directory.Delete(bk); } catch { }
@@ -363,7 +363,7 @@ namespace CajaGigaTech
                     foreach (var g in gh.GroupBy(x => x.Cls ?? ""))
                     {
                         int ok = 0;
-                        foreach (var x in g) { Brand.Percent(this, i++ * 100 / n); Brand.Status(this, "Quitando " + (x.Name ?? x.Id)); if (DrvClean.RemoveGhost(x)) ok++; }
+                        foreach (var x in g) { Brand.Percent(this, i++ * 100 / n); Brand.Plain(this, true); if (DrvClean.RemoveGhost(x)) ok++; }
                         okG += ok; L("   " + (ok == g.Count() ? "✔ " : "⚠ ") + DrvClean.ClassName(g.Key) + ": " + ok + " de " + g.Count());
                     }
                 }
@@ -373,7 +373,7 @@ namespace CajaGigaTech
                     L("▶ Respaldos de drivers quitados");
                     foreach (var b in bks)
                     {
-                        Brand.Status(this, "Borrando el respaldo del " + b.When.ToString("dd/MM/yyyy"));
+                        Brand.Plain(this, true);
                         if (DrvClean.DeleteBackup(b)) { okB++; freed += b.Size; L("   ✔ borrado el respaldo del " + b.When.ToString("dd/MM/yyyy HH:mm") + " (" + Sys.Fmt(b.Size) + ")"); }
                         else L("   ✖ no se pudo borrar " + b.Folder);
                     }

@@ -281,7 +281,7 @@ namespace CajaGigaTech
                 if (busy) return;
                 if (confirm != null && GigaBox.Show(this, confirm, text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 lock (runLines) runLines.Clear(); resSet = false; resOk = true; resTitle = resDetail = null; DateTime t0 = DateTime.Now;
-                busy = true; foreach (var x in all) x.Enabled = false; status.Text = "Trabajando…"; status.ForeColor = Brand.Muted; SetLog(true); log.AppendText((log.TextLength > 0 ? "\n" : "") + "▶ " + text + "\n"); Brand.Status(this, text);
+                busy = true; foreach (var x in all) x.Enabled = false; status.Text = "Trabajando…"; status.ForeColor = Brand.Muted; SetLog(true); log.AppendText((log.TextLength > 0 ? "\n" : "") + "▶ " + text + "\n"); Brand.Plain(this, true);
                 var th = Brand.Work(this, delegate ()
                 {
                     try { run(Log); } catch (Exception ex) { Log("ERROR: " + ex.Message); }

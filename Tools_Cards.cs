@@ -65,7 +65,7 @@ namespace CajaGigaTech
                 Brand.Percent(this, 0);
                 foreach (var card in todos)
                 {
-                    var c = (CleanCat)card.Data; Brand.Status(this, "Analizando: " + c.Name); CleanerCore.Measure(c); Brand.Percent(this, ++hecho * 100 / todos.Count);
+                    var c = (CleanCat)card.Data; Brand.Plain(this, true); CleanerCore.Measure(c); Brand.Percent(this, ++hecho * 100 / todos.Count);
                     UI(delegate { card.SetRight(c.Size > 0 ? Sys.Fmt(c.Size) : "0 KB", c.Size > 1073741824L ? 2 : 0); card.Sub = c.Note + (c.Files > 0 ? "  ·  " + c.Files.ToString("N0") + " archivos" : ""); UpdateTotal(); });
                 }
                 UI(delegate { busy = false; bScan.Enabled = bClean.Enabled = true; st.Text = "Análisis terminado"; UpdateTotal(); });
@@ -84,7 +84,7 @@ namespace CajaGigaTech
             {
                 long freed = 0;
                 int hecho = 0; Brand.Percent(this, 0);
-                foreach (var c in sel) { UI(delegate { st.Text = "Limpiando: " + c.Name + "…"; }); Brand.Status(this, "Limpiando: " + c.Name); freed += CleanerCore.Clean(c, null); Brand.Percent(this, ++hecho * 100 / sel.Count); }
+                foreach (var c in sel) { UI(delegate { st.Text = "Limpiando: " + c.Name + "…"; }); Brand.Plain(this, true); freed += CleanerCore.Clean(c, null); Brand.Percent(this, ++hecho * 100 / sel.Count); }
                 Brand.Done(this, "Limpieza terminada", "Se liberaron " + Sys.Fmt(freed) + " en " + sel.Count + (sel.Count == 1 ? " categoría." : " categorías.") + "\nLos archivos que estaban en uso se dejaron.", true);
                 UI(delegate { busy = false; bScan.Enabled = bClean.Enabled = true; st.Text = "Liberado: " + Sys.Fmt(freed); Scan(); });
             });
@@ -207,7 +207,7 @@ namespace CajaGigaTech
                 foreach (string name in names)
                 {
                     n++; string nm = Nice(name); UI(delegate { st.Text = "Quitando " + n + " de " + names.Count + ": " + nm + " …"; });
-                    Brand.Percent(this, (n - 1) * 100 / names.Count); Brand.Status(this, "Quitando " + nm + " (" + n + " de " + names.Count + ")");
+                    Brand.Percent(this, (n - 1) * 100 / names.Count); Brand.Plain(this, true);
                     // Cada paquete por su nombre completo: primero para todos los usuarios y, si Windows no deja, al menos para este.
                     // Luego se quita el aprovisionado (para que no vuelva en cuentas nuevas) y se revisa dónde sigue INSTALADO de verdad:
                     // un paquete «Staged» o de una cuenta ya borrada no cuenta como instalado (antes eso hacía decir «0 de 12»).
@@ -396,7 +396,7 @@ namespace CajaGigaTech
         {
             if (busy) return; var sel = list.Checked.Select(c => (KitApp)c.Data).ToList(); if (sel.Count == 0) { st.Text = "Marca al menos un programa."; return; }
             if (GigaBox.Show(this, "Se instalarán " + sel.Count + " programas:\n\n" + string.Join("\n", sel.Take(14).Select(a => "  • " + a.Name).ToArray()) + "\n\nCon internet se baja la última versión; sin internet se usa la caché.", "Instalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true; big.Start();
+            busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true; big.Start(); Brand.Plain(this, true);
             try { Directory.CreateDirectory(Kit.CacheDir); File.AppendAllText(LogFile, "\r\n==== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + " · " + Environment.MachineName + " · Caja " + AppInfo.Version + " ====\r\n", new System.Text.UTF8Encoding(false)); } catch { }
             var th = Brand.Work(this, delegate ()
             {
@@ -405,7 +405,7 @@ namespace CajaGigaTech
                 foreach (var a in sel)
                 {
                     i++; UI(delegate { st.Text = "Instalando " + a.Name + " (" + i + "/" + sel.Count + ")…"; }); L("▶ " + a.Name);
-                    Brand.Percent(this, (i - 1) * 100 / sel.Count); Brand.Status(this, "Instalando " + a.Name + " (" + i + " de " + sel.Count + ")");
+                    Brand.Percent(this, (i - 1) * 100 / sel.Count);
                     { int ci = i, cn = sel.Count; UI(delegate { big.Step((ci - 1) / (double)cn, ci / (double)cn, "Instalando " + a.Name, "Programa " + ci + " de " + cn + "  ·  " + (cn - ci) + " pendientes después de este"); }); }
 
                     if (a.Own != null)           // programa nuestro incluido en la Caja
