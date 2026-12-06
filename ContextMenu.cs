@@ -79,7 +79,7 @@ namespace CajaGigaTech
 
         // iconos de las herramientas: por categoria, y algunos propios
         public static readonly Dictionary<string, string> TabIcons = new Dictionary<string, string> {
-            { "Sistema", "imageres.dll,104" }, { "Discos", "imageres.dll,28" }, { "Programas", "imageres.dll,84" }, { "Reparación", "imageres.dll,109" },
+            { "Perfiles", "imageres.dll,84" }, { "Sistema", "imageres.dll,104" }, { "Discos", "imageres.dll,28" }, { "Programas", "imageres.dll,84" }, { "Reparación", "imageres.dll,109" },
             { "Respaldos", "imageres.dll,277" }, { "Seguridad", "imageres.dll,73" },
             { "Red", "imageres.dll,20" }, { "Rendimiento", "imageres.dll,144" }, { "Utilidades", "imageres.dll,124" } };
         public static readonly Dictionary<string, string> ToolIcons = new Dictionary<string, string> {

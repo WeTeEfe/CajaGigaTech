@@ -29,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.31.7";
+        public const string Version = "1.32.0";
 
         public static void About(IWin32Window owner)
         {
@@ -48,8 +48,10 @@ namespace CajaGigaTech
 
     static class Catalog
     {
-        public static readonly string[] Tabs = { "Sistema", "Discos", "Programas", "Reparación", "Respaldos", "Seguridad", "Red", "Rendimiento", "Utilidades" };
+        public static readonly string[] Tabs = { "Perfiles", "Sistema", "Discos", "Programas", "Reparación", "Respaldos", "Seguridad", "Red", "Rendimiento", "Utilidades" };
         public static List<Tool> All = new List<Tool> {
+            // ---- Perfiles
+            new Tool("profiles", "Perfiles", "Equipo recién formateado", "Secuencia completa: restauración, ajustes, programas, predeterminados e informe", delegate { return new ProfilesForm(); }),
             // ---- Sistema
             new Tool("hw", "Sistema", "Info de Hardware", "Placa, BIOS, RAM, canal y VT-x", delegate { return new HardwareForm(); }),
             new Tool("report", "Sistema", "Informe completo del equipo", "Hardware, discos, red y programas en un solo informe", delegate { return new ReportForm("Informe completo", "Hardware, discos, red y programas del equipo", FullReport.Run, 780, 640); }),
@@ -284,6 +286,7 @@ namespace CajaGigaTech
             {
                 case AllTab: return "";
 
+                case "Perfiles": return "";
                 case "Sistema": return "";     case "Discos": return "";      case "Programas": return "";
                 case "Reparación": return "";  case "Respaldos": return "";   case "Seguridad": return "";
                 case "Red": return "";         case "Rendimiento": return ""; default: return "";
@@ -296,6 +299,7 @@ namespace CajaGigaTech
             string c;
             switch (id)
             {
+                case "profiles": c = ""; break;
                 case "hw": c = ""; break;        case "report": c = ""; break;     case "licenses": c = ""; break;
                 case "win11": c = ""; break;     case "diag": c = ""; break;
                 case "search": c = ""; break;    case "space": c = ""; break;     case "diskhealth": c = ""; break;

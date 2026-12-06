@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -202,33 +202,43 @@ namespace CajaGigaTech
 
         void Layout0()
         {
-            int W = ClientSize.Width; if (W == layoutW && cells.Count > 0) return; layoutW = W;
-            cells.Clear();
-            int pad = Sc(10), rowH = Sc(23), headH = Sc(30), gap = Sc(10);
+            int W = ClientSize.Width, H = ClientSize.Height; if (W == layoutW && cells.Count > 0) return; layoutW = W;
             var groups = Catalog.Tabs.Select(tab => new { Tab = tab, Items = Catalog.All.Where(t => t.Tab == tab).ToList() }).Where(g => g.Items.Count > 0).ToList();
-            Func<int, int> hOf = i => headH + groups[i].Items.Count * rowH;
+            // Primero con el tamaño normal; si no cabe en la ventana (saldría barra de desplazamiento), se compacta filas y columnas hasta que quepa
+            int[][] tries = { new[] { 23, 30, 215 }, new[] { 21, 28, 215 }, new[] { 21, 28, 195 }, new[] { 19, 26, 195 }, new[] { 19, 26, 180 } };
+            for (int k = 0; k < tries.Length; k++)
+                if (Build(groups.Select(g => g.Tab).ToList(), groups.Select(g => g.Items).ToList(), W, Sc(tries[k][0]), Sc(tries[k][1]), Sc(tries[k][2])) <= H || k == tries.Length - 1) break;
+        }
 
-            int cols = Math.Max(1, Math.Min(groups.Count, (W - 2 * pad) / Sc(215)));
+        // Reparte las categorías en columnas con esos tamaños y devuelve el alto que ocupa
+        int Build(List<string> tabs, List<List<Tool>> items, int W, int rowH, int headH, int colMin)
+        {
+            cells.Clear();
+            int pad = Sc(10), gap = Sc(10), n = tabs.Count;
+            Func<int, int> hOf = i => headH + items[i].Count * rowH;
+
+            int cols = Math.Max(1, Math.Min(n, (W - 2 * pad) / colMin));
             // el menor alto de columna que permite repartir las categorías (en orden) en «cols» columnas
-            int cap = groups.Select((g, i) => hOf(i)).Max();
+            int cap = Enumerable.Range(0, n).Select(hOf).Max();
             for (; ; cap += Sc(4))
             {
                 int used = 1, h = 0;
-                for (int i = 0; i < groups.Count; i++) { int gh = hOf(i); if (h > 0 && h + gap + gh > cap) { used++; h = gh; } else h += (h > 0 ? gap : 0) + gh; }
+                for (int i = 0; i < n; i++) { int gh = hOf(i); if (h > 0 && h + gap + gh > cap) { used++; h = gh; } else h += (h > 0 ? gap : 0) + gh; }
                 if (used <= cols) break;
             }
             int colW = (W - 2 * pad) / cols, col = 0, y = pad, maxY = 0;
-            for (int i = 0; i < groups.Count; i++)
+            for (int i = 0; i < n; i++)
             {
                 int gh = hOf(i);
                 if (y > pad && y - pad + gap + gh > cap) { col++; y = pad; }
                 else if (y > pad) y += gap;
                 int x = pad + col * colW;
-                cells.Add(new Cell { R = new Rectangle(x, y, colW - Sc(12), headH), Tab = groups[i].Tab }); y += headH;
-                foreach (var t in groups[i].Items) { cells.Add(new Cell { R = new Rectangle(x, y, colW - Sc(12), rowH), T = t, Tab = groups[i].Tab }); y += rowH; }
+                cells.Add(new Cell { R = new Rectangle(x, y, colW - Sc(12), headH), Tab = tabs[i] }); y += headH;
+                foreach (var t in items[i]) { cells.Add(new Cell { R = new Rectangle(x, y, colW - Sc(12), rowH), T = t, Tab = tabs[i] }); y += rowH; }
                 maxY = Math.Max(maxY, y);
             }
             AutoScrollMinSize = new Size(0, maxY + pad);
+            return maxY + pad;
         }
 
         protected override void OnPaint(PaintEventArgs e)

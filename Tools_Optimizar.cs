@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -423,6 +423,39 @@ namespace CajaGigaTech
             return l;
         }
 
+        // Aplica los ajustes uno tras otro (guardando cómo estaba cada cosa para «Deshacer») y devuelve cuántos se aplicaron.
+        // Lo usan la ventana «Optimizar Windows» y los Perfiles. step(n, total, título) avisa antes de cada ajuste.
+        public static int ApplyAll(List<OptTweak> sel, List<string> fail, out bool explorer, Action<int, int, string> step)
+        {
+            int done = 0; explorer = false; Action<string> lg = delegate (string s) { };
+            var undo = LoadUndo();
+            try
+            {
+                LoadDefault(delegate (string s) { fail.Add(s); });
+                int n = 0;
+                foreach (var t in sel)
+                {
+                    n++; string tt = t.Title; step(n, sel.Count, tt);
+                    bool ok = true;
+                    foreach (var op in t.Ops)
+                    {
+                        if (op.Def && !DefLoaded) continue;
+                        try
+                        {
+                            if (op.Applied()) continue;
+                            string tok = op.Apply(lg);
+                            if (tok != null && op.Undo != null && !undo.ContainsKey(op.Key)) undo[op.Key] = tok;     // se guarda el estado ORIGINAL: aplicar dos veces no lo pisa
+                        }
+                        catch (Exception ex) { ok = false; fail.Add(tt + ": " + ex.Message); break; }
+                    }
+                    if (ok) { done++; if (t.Explorer) explorer = true; }
+                    try { SaveUndo(undo); } catch { }
+                }
+            }
+            finally { UnloadDefault(); }
+            return done;
+        }
+
         public static bool Applied(OptTweak t) { return t.Ops.Where(o => !o.Def).All(o => { try { return o.Applied(); } catch { return false; } }); }
         public static bool Recommended(OptTweak t) { return t.Recommend != null ? t.Profile && t.Recommend() : t.Profile; }
     }
@@ -498,7 +531,7 @@ namespace CajaGigaTech
         }
 
         // punto de restauración: la red de seguridad además de «Deshacer»
-        static bool RestorePoint()
+        public static bool RestorePoint()
         {
             string e; return Ps.Out("$k='HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore';" +
                 "$old=(Get-ItemProperty $k -ErrorAction SilentlyContinue).SystemRestorePointCreationFrequency;" +
@@ -518,36 +551,15 @@ namespace CajaGigaTech
             busy = true; Enable(false);
             var th = Brand.Work(this, delegate ()
             {
-                var fail = new List<string>(); int done = 0; bool rp; bool explorer = false;
+                var fail = new List<string>(); bool rp; bool explorer = false;
                 Action<string> lg = delegate (string s) { };
                 UI(delegate { st.Text = "Creando punto de restauración…"; }); Brand.Status(this, "Creando punto de restauración");
                 rp = RestorePoint();
-                var undo = Optimizar.LoadUndo();
-                try
+                int done = Optimizar.ApplyAll(sel, fail, out explorer, delegate (int n, int total, string tt)
                 {
-                    Optimizar.LoadDefault(delegate (string s) { fail.Add(s); });
-                    int n = 0;
-                    foreach (var t in sel)
-                    {
-                        n++; string tt = t.Title; UI(delegate { st.Text = "Aplicando " + n + " de " + sel.Count + ": " + tt + "…"; });
-                        Brand.Percent(this, (n - 1) * 100 / sel.Count); Brand.Status(this, tt);
-                        bool ok = true;
-                        foreach (var op in t.Ops)
-                        {
-                            if (op.Def && !Optimizar.DefLoaded) continue;
-                            try
-                            {
-                                if (op.Applied()) continue;
-                                string tok = op.Apply(lg);
-                                if (tok != null && op.Undo != null && !undo.ContainsKey(op.Key)) undo[op.Key] = tok;     // se guarda el estado ORIGINAL: aplicar dos veces no lo pisa
-                            }
-                            catch (Exception ex) { ok = false; fail.Add(tt + ": " + ex.Message); break; }
-                        }
-                        if (ok) { done++; if (t.Explorer) explorer = true; }
-                        try { Optimizar.SaveUndo(undo); } catch { }
-                    }
-                }
-                finally { Optimizar.UnloadDefault(); }
+                    UI(delegate { st.Text = "Aplicando " + n + " de " + total + ": " + tt + "…"; });
+                    Brand.Percent(this, (n - 1) * 100 / total);
+                });
                 UI(delegate
                 {
                     busy = false;

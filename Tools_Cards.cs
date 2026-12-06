@@ -385,11 +385,63 @@ namespace CajaGigaTech
         }
 
         // Lo que sale en pantalla también queda en KitCache\registro-instalaciones.log (cada instalación se agrega al final con fecha y equipo)
-        static string LogFile { get { return Path.Combine(Kit.CacheDir, "registro-instalaciones.log"); } }
+        public static string LogFile { get { return Path.Combine(Kit.CacheDir, "registro-instalaciones.log"); } }
         void L(string s)
         {
             try { Directory.CreateDirectory(Kit.CacheDir); File.AppendAllText(LogFile, s + "\r\n", new System.Text.UTF8Encoding(false)); } catch { }
             UI(delegate { log.AppendText(s + "\n"); log.SelectionStart = log.TextLength; log.ScrollToCaret(); });
+        }
+
+        // Instala los programas uno tras otro (caché, winget, Store o característica de Windows) y devuelve cuántos quedaron instalados.
+        // step(n, total, programa) avisa antes de cada uno. Lo usan este Kit y los Perfiles.
+        public static int InstallBatch(List<KitApp> sel, Action<string> L, Action<int, int, KitApp> step)
+        {
+            bool wg = Kit.HasWinget(); int ok = 0, i = 0;
+            Action<string> quiet = delegate (string s) { };
+            foreach (var a in sel)
+            {
+                i++; step(i, sel.Count, a); L("▶ " + a.Name);
+
+                if (a.Own != null)           // programa nuestro incluido en la Caja
+                {
+                    if (a.Own(L)) ok++;
+                    continue;
+                }
+                if (a.Feature != null)       // característica de Windows: se activa con DISM
+                {
+                    L("   activando la característica de Windows (la baja Windows Update, puede tardar)…");
+                    int fr = Kit.EnableFeature(a, quiet);
+                    if (Kit.InstallOk(fr)) { ok++; L("   ✔ activado" + (fr != 0 ? " (pide reiniciar)" : "")); }
+                    else L("   ✖ no se pudo activar (código " + fr + "). Necesita internet o el DVD/USB de Windows.");
+                    continue;
+                }
+                if (a.StorePkg != null)      // app de la Microsoft Store: sin caché, solo con internet
+                {
+                    if (!wg) { L("   ✖ sin winget no se puede instalar desde la Microsoft Store"); continue; }
+                    L("   instalando desde la Microsoft Store (necesita internet)…");
+                    int sr = Kit.InstallStore(a, quiet);
+                    if (sr == 0 || sr == unchecked((int)0x8A150061) || Kit.StoreInstalled(a.StorePkg)) { ok++; L("   ✔ instalado (lo encuentras en el menú Inicio; se actualiza solo desde la Store)"); }
+                    else L("   ✖ no se pudo instalar (código " + sr + "). Revisa la conexión o instálalo desde la Microsoft Store.");
+                    continue;
+                }
+                // con internet, primero se actualiza la caché; si no se puede, se usa lo que ya había
+                bool fresh = wg && Kit.Download(a, quiet);
+                var c = Kit.Find(a);
+                if (c != null) L("   " + (fresh ? "descargada la versión " : "sin conexión: se usa la caché, versión ") + (c.Version ?? "?") + " (" + Sys.Fmt(c.Size) + ")");
+                int rc = c != null ? Kit.InstallCached(c, quiet) : -1;
+                if (Kit.InstallOk(rc)) { ok++; L("   ✔ instalado" + (rc != 0 ? " (pide reiniciar)" : "")); Kit.AfterInstall(a, L); continue; }
+                if (c != null) L("   instalador de la caché falló (código " + rc + ")");
+                if (wg && a.Winget)
+                {
+                    L("   probando con winget install…");
+                    rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e -s winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", quiet, 1800000, false);
+                    if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ instalado con winget"); Kit.AfterInstall(a, L); continue; }
+                    L("   ✖ winget también falló (código " + rc + ")");
+                }
+                else if (c == null) L("   ✖ sin internet y sin copia en la caché");
+                else if (!a.Winget) L("   ✖ no se pudo instalar");
+            }
+            return ok;
         }
 
         void Go()
@@ -400,53 +452,12 @@ namespace CajaGigaTech
             try { Directory.CreateDirectory(Kit.CacheDir); File.AppendAllText(LogFile, "\r\n==== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + " · " + Environment.MachineName + " · Caja " + AppInfo.Version + " ====\r\n", new System.Text.UTF8Encoding(false)); } catch { }
             var th = Brand.Work(this, delegate ()
             {
-                bool wg = Kit.HasWinget(); int ok = 0, i = 0;
-                Action<string> quiet = delegate (string s) { };
-                foreach (var a in sel)
+                int ok = InstallBatch(sel, L, delegate (int ci, int cn, KitApp a)
                 {
-                    i++; UI(delegate { st.Text = "Instalando " + a.Name + " (" + i + "/" + sel.Count + ")…"; }); L("▶ " + a.Name);
-                    Brand.Percent(this, (i - 1) * 100 / sel.Count);
-                    { int ci = i, cn = sel.Count; UI(delegate { big.Step((ci - 1) / (double)cn, ci / (double)cn, "Instalando " + a.Name, "Programa " + ci + " de " + cn + "  ·  " + (cn - ci) + " pendientes después de este"); }); }
-
-                    if (a.Own != null)           // programa nuestro incluido en la Caja
-                    {
-                        if (a.Own(L)) ok++;
-                        continue;
-                    }
-                    if (a.Feature != null)       // característica de Windows: se activa con DISM
-                    {
-                        L("   activando la característica de Windows (la baja Windows Update, puede tardar)…");
-                        int fr = Kit.EnableFeature(a, quiet);
-                        if (Kit.InstallOk(fr)) { ok++; L("   ✔ activado" + (fr != 0 ? " (pide reiniciar)" : "")); }
-                        else L("   ✖ no se pudo activar (código " + fr + "). Necesita internet o el DVD/USB de Windows.");
-                        continue;
-                    }
-                    if (a.StorePkg != null)      // app de la Microsoft Store: sin caché, solo con internet
-                    {
-                        if (!wg) { L("   ✖ sin winget no se puede instalar desde la Microsoft Store"); continue; }
-                        L("   instalando desde la Microsoft Store (necesita internet)…");
-                        int sr = Kit.InstallStore(a, quiet);
-                        if (sr == 0 || sr == unchecked((int)0x8A150061) || Kit.StoreInstalled(a.StorePkg)) { ok++; L("   ✔ instalado (lo encuentras en el menú Inicio; se actualiza solo desde la Store)"); }
-                        else L("   ✖ no se pudo instalar (código " + sr + "). Revisa la conexión o instálalo desde la Microsoft Store.");
-                        continue;
-                    }
-                    // con internet, primero se actualiza la caché; si no se puede, se usa lo que ya había
-                    bool fresh = wg && Kit.Download(a, quiet);
-                    var c = Kit.Find(a);
-                    if (c != null) L("   " + (fresh ? "descargada la versión " : "sin conexión: se usa la caché, versión ") + (c.Version ?? "?") + " (" + Sys.Fmt(c.Size) + ")");
-                    int rc = c != null ? Kit.InstallCached(c, quiet) : -1;
-                    if (Kit.InstallOk(rc)) { ok++; L("   ✔ instalado" + (rc != 0 ? " (pide reiniciar)" : "")); Kit.AfterInstall(a, L); continue; }
-                    if (c != null) L("   instalador de la caché falló (código " + rc + ")");
-                    if (wg && a.Winget)
-                    {
-                        L("   probando con winget install…");
-                        rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e -s winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", quiet, 1800000, false);
-                        if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ instalado con winget"); Kit.AfterInstall(a, L); continue; }
-                        L("   ✖ winget también falló (código " + rc + ")");
-                    }
-                    else if (c == null) L("   ✖ sin internet y sin copia en la caché");
-                    else if (!a.Winget) L("   ✖ no se pudo instalar");
-                }
+                    UI(delegate { st.Text = "Instalando " + a.Name + " (" + ci + "/" + cn + ")…"; });
+                    Brand.Percent(this, (ci - 1) * 100 / cn);
+                    UI(delegate { big.Step((ci - 1) / (double)cn, ci / (double)cn, "Instalando " + a.Name, "Programa " + ci + " de " + cn + "  ·  " + (cn - ci) + " pendientes después de este"); });
+                });
                 Brand.Percent(this, 100);
                 { int fok = ok, fn = sel.Count; UI(delegate { big.Finish(fok == fn ? "Instalación terminada" : "Instalación terminada, con avisos", fok + " de " + fn + " programas instalados"); }); }
                 L(""); L("Terminado: " + ok + " de " + sel.Count + " instalados.");

@@ -295,7 +295,7 @@ namespace CajaGigaTech
         // Quita el límite de 260 caracteres para los programas que lo admiten (7-Zip, robocopy, PowerShell, programas
         // modernos y la Caja). El Explorador de Windows y los programas antiguos siguen con el límite.
         const string FsKey = @"SYSTEM\CurrentControlSet\Control\FileSystem";
-        static void LongPaths(int v, Action<string> l)
+        public static void LongPaths(int v, Action<string> l)
         {
             try
             {

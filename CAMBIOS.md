@@ -2,6 +2,10 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.32.0
+- **Nueva pestaña «Perfiles»**, con el perfil **«Equipo recién formateado»**: una secuencia de pasos que se ejecutan uno tras otro con una barra de carga grande. Punto de restauración → rutas largas → Optimizar Windows (perfil GigaTech) → programas básicos del Kit → programas predeterminados → informe del equipo guardado en `C:\GigaTech\Informes`. Se marca o desmarca cada paso; pide una confirmación al empezar y otra para los pasos delicados (antes de arrancar, para no interrumpir después). Si un paso falla, sigue con el siguiente y al final da el resumen.
+- **«Todos» ya no muestra barra de desplazamiento** si el contenido cabe compactando filas y columnas.
+
 ## 1.31.7
 - **Menos textos repetidos al trabajar:** la barra bajo la cabecera ya no escribe «Trabajando…» ni repite lo que dice la propia ventana (Kit post-formateo, limpieza, drivers, USB, desinstalación y acciones). Solo anima y muestra el avance.
 
