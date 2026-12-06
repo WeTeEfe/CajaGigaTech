@@ -29,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.32.0";
+        public const string Version = "1.32.1";
 
         public static void About(IWin32Window owner)
         {
@@ -51,7 +51,7 @@ namespace CajaGigaTech
         public static readonly string[] Tabs = { "Perfiles", "Sistema", "Discos", "Programas", "Reparación", "Respaldos", "Seguridad", "Red", "Rendimiento", "Utilidades" };
         public static List<Tool> All = new List<Tool> {
             // ---- Perfiles
-            new Tool("profiles", "Perfiles", "Equipo recién formateado", "Secuencia completa: restauración, ajustes, programas, predeterminados e informe", delegate { return new ProfilesForm(); }),
+            new Tool("profiles", "Perfiles", "Perfiles de configuración", "Marca qué instalar y ajustar, guárdalo como perfil (p. ej. equipo recién formateado) y repítelo en cada equipo", delegate { return new ProfilesForm(); }),
             // ---- Sistema
             new Tool("hw", "Sistema", "Info de Hardware", "Placa, BIOS, RAM, canal y VT-x", delegate { return new HardwareForm(); }),
             new Tool("report", "Sistema", "Informe completo del equipo", "Hardware, discos, red y programas en un solo informe", delegate { return new ReportForm("Informe completo", "Hardware, discos, red y programas del equipo", FullReport.Run, 780, 640); }),
@@ -118,6 +118,7 @@ namespace CajaGigaTech
             {
                 var f = t.Make();
                 if (f == null) return;               // herramienta que abre su propia ventana (Respaldo de Impresoras)
+                try { var wi = WinIcon.For(t.Id, t.Tab, Launcher.Glyph(t.Id)); if (wi != null) f.Icon = wi; } catch { }
                 if (blocking) { f.Shown += delegate { UiWatch.Start(f); }; Application.Run(f); } else f.Show();
                 return;
             }

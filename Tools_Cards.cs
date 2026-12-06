@@ -256,10 +256,13 @@ namespace CajaGigaTech
             t = new System.Windows.Forms.Timer { Interval = 40 };
             t.Tick += delegate
             {
+                double before = val;
                 if (val < target) val += Math.Max((target - val) * 0.25, 0.002);
                 else if (val < ceil - 0.004) val += (ceil - val) * 0.004;      // avanza despacio dentro del programa actual
                 if (val > target && val > ceil) val = ceil;
-                Invalidate();
+                if (val > 1) val = 1;
+                // solo se redibuja si cambió algo visible (el píxel del relleno o el porcentaje): sin parpadeo ni temblor en reposo
+                if (Width > 0 && ((int)(Width * val) != (int)(Width * before) || (int)(val * 100) != (int)(before * 100))) Invalidate();
             };
         }
         public void Start() { val = target = ceil = 0; title = "Preparando…"; sub = ""; Visible = true; t.Start(); Invalidate(); }
@@ -288,16 +291,17 @@ namespace CajaGigaTech
             using (var fb = new Font("Segoe UI Semibold", 15f)) using (var ft = new Font("Segoe UI Semibold", 10f)) using (var fs = new Font("Segoe UI", 8.5f))
             {
                 var sf = new StringFormat(StringFormatFlags.NoWrap) { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
-                float pw = g.MeasureString(pct, fb).Width;
-                var rp = new RectangleF(r.Right - pw - rad * 0.6f, r.Y, pw + 4, r.Height);
-                var rt = new RectangleF(r.X + rad * 0.7f, r.Y + 2, Math.Max(10, rp.X - r.X - rad), r.Height * 0.55f);
+                float pw = (float)Math.Ceiling(g.MeasureString("100 %", fb).Width);     // ancho fijo: el porcentaje no se mueve al cambiar de dígitos
+                var rp = new RectangleF((float)Math.Round(r.Right - pw - rad * 0.6f), r.Y, pw + 4, r.Height);
+                var sfr = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+                var rt = new RectangleF((float)Math.Round(r.X + rad * 0.7f), r.Y + 2, Math.Max(10, rp.X - r.X - rad), r.Height * 0.55f);
                 var rs = new RectangleF(r.X + rad * 0.7f, r.Y + r.Height * 0.52f, rt.Width, r.Height * 0.40f);
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                 for (int pass = 0; pass < 2; pass++)
                 {
                     if (pass == 1) { if (fw <= 4) break; g.SetClip(new Rectangle(r.X, r.Y, fw, r.Height)); }
                     Color c1 = pass == 0 ? Color.White : Color.FromArgb(25, 40, 10), c2 = pass == 0 ? Color.FromArgb(205, 212, 207) : Color.FromArgb(45, 70, 15);
-                    using (var b = new SolidBrush(c1)) { g.DrawString(pct, fb, b, rp, sf); g.DrawString(title, ft, b, rt, sf); }
+                    using (var b = new SolidBrush(c1)) { g.DrawString(pct, fb, b, rp, sfr); g.DrawString(title, ft, b, rt, sf); }
                     using (var b = new SolidBrush(c2)) g.DrawString(sub, fs, b, rs, sf);
                     if (pass == 1) g.ResetClip();
                 }

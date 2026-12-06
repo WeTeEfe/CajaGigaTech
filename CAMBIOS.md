@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.32.1
+- **Perfiles rehechos: tú eliges qué se hace.** Cada ajuste de «Optimizar Windows» y cada programa del Kit se marca por separado (con «✔ instalado / aplicado» donde ya está). Lo que marcas se recuerda solo, por perfil; se puede **guardar como perfil nuevo** (p. ej. «Oficina»), cambiar de perfil desde la lista y eliminarlo (el de fábrica, «Equipo recién formateado», se restablece). Se ejecuta en orden y con las confirmaciones antes de empezar.
+- **Cada herramienta tiene su propio icono en la barra de tareas** (color de su categoría y el símbolo de su tarjeta), en vez de la misma cajita para todas.
+- **La barra de carga grande ya no tiembla**: el porcentaje y el título no se mueven al cambiar de dígitos y solo se redibuja cuando algo cambia.
+
 ## 1.32.0
 - **Nueva pestaña «Perfiles»**, con el perfil **«Equipo recién formateado»**: una secuencia de pasos que se ejecutan uno tras otro con una barra de carga grande. Punto de restauración → rutas largas → Optimizar Windows (perfil GigaTech) → programas básicos del Kit → programas predeterminados → informe del equipo guardado en `C:\GigaTech\Informes`. Se marca o desmarca cada paso; pide una confirmación al empezar y otra para los pasos delicados (antes de arrancar, para no interrumpir después). Si un paso falla, sigue con el siguiente y al final da el resumen.
 - **«Todos» ya no muestra barra de desplazamiento** si el contenido cabe compactando filas y columnas.

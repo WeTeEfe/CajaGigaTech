@@ -297,7 +297,7 @@ namespace CajaGigaTech
                 string label = (text.Length > 0 ? text : "Trabajando…") + (Pct >= 0 ? "   " + Math.Min(100, Pct) + " %" : "");
                 using (var f = new Font("Segoe UI Semibold", 8.5f))
                 {
-                    float d = h - 6, lw = Math.Min(w - d - 30, g.MeasureString(label, f).Width);
+                    float d = h - 6, lw = Math.Min(w - d - 30, g.MeasureString((text.Length > 0 ? text : "Trabajando…") + (Pct >= 0 ? "   100 %" : ""), f).Width);     // ancho con «100 %»: el texto no se corre al cambiar de dígitos
                     float x0 = Math.Max(6, (w - (d + 8 + lw)) / 2);
                     // círculo blanco con el arco que gira (el mismo dibujo que la animación de carga)
                     using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, x0, 3, d, d);
@@ -372,6 +372,51 @@ namespace CajaGigaTech
                 if (state == 2) tb.SetProgressValue(hwnd, (ulong)pct, 100);
             }
             catch { broken = true; }
+        }
+    }
+    // Icono propio de la ventana de cada herramienta (barra de tareas, vista previa y Alt+Tab): un cuadro redondeado del color de su
+    // categoría con el mismo símbolo de su tarjeta. Así, varias ventanas abiertas a la vez no se ven todas iguales.
+    static class WinIcon
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
+        static readonly System.Collections.Generic.Dictionary<string, Icon> cache = new System.Collections.Generic.Dictionary<string, Icon>();
+        static Color TabColor(string tab)
+        {
+            switch (tab)
+            {
+                case "Perfiles": return Color.FromArgb(24, 160, 8);     case "Sistema": return Color.FromArgb(37, 99, 235);
+                case "Discos": return Color.FromArgb(226, 112, 0);      case "Programas": return Color.FromArgb(70, 140, 10);
+                case "Reparación": return Color.FromArgb(196, 52, 46);  case "Respaldos": return Color.FromArgb(118, 78, 196);
+                case "Seguridad": return Color.FromArgb(14, 118, 118);  case "Red": return Color.FromArgb(0, 140, 196);
+                case "Rendimiento": return Color.FromArgb(206, 140, 0); default: return Color.FromArgb(84, 96, 106);
+            }
+        }
+        public static Icon For(string id, string tab, string glyph)
+        {
+            Icon ic; if (cache.TryGetValue(id, out ic)) return ic;
+            try
+            {
+                using (var bmp = new Bitmap(32, 32))
+                {
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit; g.Clear(Color.Transparent);
+                        using (var p = new System.Drawing.Drawing2D.GraphicsPath())
+                        {
+                            int r = 8, d = r * 2, W = 31;
+                            p.AddArc(0, 0, d, d, 180, 90); p.AddArc(W - d, 0, d, d, 270, 90); p.AddArc(W - d, W - d, d, d, 0, 90); p.AddArc(0, W - d, d, d, 90, 90); p.CloseFigure();
+                            using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, 32, 32), ControlPaint.Light(TabColor(tab), 0.2f), ControlPaint.Dark(TabColor(tab), 0.1f), 90f)) g.FillPath(b, p);
+                        }
+                        using (var f = new Font("Segoe MDL2 Assets", 19f, FontStyle.Regular, GraphicsUnit.Pixel))
+                        using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                            g.DrawString(glyph ?? "", f, Brushes.White, new RectangleF(0, 1, 32, 32), sf);
+                    }
+                    IntPtr h = bmp.GetHicon();
+                    try { using (var tmp = Icon.FromHandle(h)) ic = (Icon)tmp.Clone(); } finally { DestroyIcon(h); }
+                }
+            }
+            catch { ic = null; }
+            cache[id] = ic; return ic;
         }
     }
 }
