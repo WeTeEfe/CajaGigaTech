@@ -145,7 +145,7 @@ namespace CajaGigaTech
         readonly Font fCat, fName, fGlyph, fCatGlyph;
         readonly List<Cell> cells = new List<Cell>();
         Func<Tool, bool> filter; Tool hot; int sel = -1;      // sel = índice en Tools()
-        int layoutW = -1, layoutH = -1;
+        int layoutW = -1, layoutH = -1, lastNeed;
 
         public event Action<Tool> Pointed, Picked;
         public Tool Selected { get { var l = Tools(); return sel >= 0 && sel < l.Count ? l[sel].T : null; } }
@@ -212,8 +212,11 @@ namespace CajaGigaTech
             int[][] tries = { new[] { 23, 30, 215 }, new[] { 21, 28, 215 }, new[] { 21, 28, 195 }, new[] { 19, 26, 195 }, new[] { 19, 26, 180 } };
             bool fits = false;
             for (int k = 0; k < tries.Length && !fits; k++)
-                fits = Build(tabs, its, full, Sc(tries[k][0]), Sc(tries[k][1]), Sc(tries[k][2])) <= H;
-            if (!fits) Build(tabs, its, full - sb, Sc(tries[tries.Length - 1][0]), Sc(tries[tries.Length - 1][1]), Sc(tries[tries.Length - 1][2]));      // no cabe: habrá barra y se reparte en lo que queda
+                { lastNeed = Build(tabs, its, full, Sc(tries[k][0]), Sc(tries[k][1]), Sc(tries[k][2])); fits = lastNeed <= H; }
+            int need;
+            if (!fits) need = Build(tabs, its, full - sb, Sc(tries[tries.Length - 1][0]), Sc(tries[tries.Length - 1][1]), Sc(tries[tries.Length - 1][2]));      // no cabe: habrá barra y se reparte en lo que queda
+            else need = lastNeed;
+            AutoScrollMinSize = new Size(0, need);      // UNA sola vez y con el resultado final: las pruebas intermedias no deben encender la barra
         }
 
         // Reparte las categorías en columnas con esos tamaños y devuelve el alto que ocupa
@@ -243,7 +246,6 @@ namespace CajaGigaTech
                 foreach (var t in items[i]) { cells.Add(new Cell { R = new Rectangle(x, y, colW - Sc(12), rowH), T = t, Tab = tabs[i] }); y += rowH; }
                 maxY = Math.Max(maxY, y);
             }
-            AutoScrollMinSize = new Size(0, maxY + pad);
             return maxY + pad;
         }
 

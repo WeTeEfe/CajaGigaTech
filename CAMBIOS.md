@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.32.3
+- **«Todos»: arreglado de verdad el parpadeo de la barra de desplazamiento vertical.** Al repartir las columnas, cada prueba intermedia cambiaba el alto del contenido y encendía la barra, lo que disparaba otro reparto sin fin. Ahora el alto se fija una sola vez con el resultado final (medido: de ~4 cambios por segundo a ninguno).
+
 ## 1.32.2
 - **«Todos»: la barra de desplazamiento vertical ya no parpadea.** Al aparecer la barra el reparto cambiaba, cabía, la barra desaparecía y volvía a empezar. Ahora el reparto no depende de si la barra está visible.
 
