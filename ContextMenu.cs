@@ -94,7 +94,7 @@ namespace CajaGigaTech
             // Seguridad
             { "security", "imageres.dll,99" }, { "accounts", "imageres.dll,83" }, { "hosts", "imageres.dll,242" }, { "identity", "imageres.dll,104" },
             // Red
-            { "lan", "imageres.dll,20" }, { "dns", "imageres.dll,114" }, { "wifi", "imageres.dll,170" }, { "netfix", "imageres.dll,94" }, { "mac", "imageres.dll,74" },
+            { "lan", "imageres.dll,20" }, { "ipcfg", "imageres.dll,20" }, { "dns", "imageres.dll,114" }, { "wifi", "imageres.dll,170" }, { "netfix", "imageres.dll,94" }, { "mac", "imageres.dll,74" },
             // Rendimiento
             { "tweaks", "imageres.dll,252" }, { "cpulimit", "imageres.dll,144" }, { "nosleep", "imageres.dll,193" },
             // Utilidades

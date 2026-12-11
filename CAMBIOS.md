@@ -2,6 +2,15 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.33.0
+- **Herramienta nueva «Cambiar IP» (pestaña Red).** Muestra IP, máscara, puerta, DNS y MAC del adaptador y avisa si Windows detectó un conflicto de IP. Pone IP fija o vuelve a automático, busca una IP libre, dice quién usa una IP, guarda perfiles y permite deshacer. Si antes había red y con el cambio no, restaura solo lo anterior.
+- **«Buscar router»** para cuando cambió la puerta de enlace y no hay DHCP: pregunta en las redes que la PC ya usó y las comunes, después en todo 192.168.x y 172.16–31.x, dice cuál da internet y permite conectarse y abrir su página. Al terminar restaura la configuración que había.
+- **Perfiles: ahora los construyes tú, paso a paso.** Una lista ordenable (agregar, editar, quitar, subir y bajar, y una casilla para saltarse un paso sin quitarlo) que se ejecuta de arriba abajo con la barra grande. Se guarda sola en el perfil elegido y puedes guardar perfiles con nombre, cambiar entre ellos y eliminarlos. Los perfiles de la 1.32.1 se convierten solos.
+- **Pasos que puedes agregar:** punto de restauración, ajustes de Windows (Optimizar, los que elijas o «los recomendados»), rutas largas, plan de energía, nunca suspender, desactivar hibernación, pausar Windows Update, nombre del equipo, limpiar Windows, programas del Kit (los que elijas o «los recomendados»), programa de winget por su id, instalador propio (.exe/.msi con parámetros), programas predeterminados, informe del equipo, y pasos propios: comando de PowerShell, script (.ps1/.bat/.cmd), copiar archivos o carpetas y abrir una herramienta de la Caja como paso manual.
+- Antes de ejecutar pide una confirmación con el orden de los pasos y otra para los delicados (ajustes, comandos, instaladores, copias), con los ajustes que no se pueden deshacer a la vista.
+- **Info de Hardware: RAM soldada o reemplazable.** Cada módulo indica si es «Soldada» (LPDDR o chips en la placa, no ampliable) o «Reemplazable» (DIMM / SO-DIMM), deducido de lo que declara la BIOS; si no se puede saber, lo dice. Sale un chip en la tarjeta de RAM, la etiqueta en cada módulo y una línea «tipo de montaje» en Copiar, Guardar e Informe.
+- **Info de Hardware: marca de la tarjeta de video.** Muestra el fabricante del chip (NVIDIA, AMD, Intel) aunque el nombre del driver no lo traiga, y la marca de la tarjeta o placa (ASUS, MSI, Gigabyte, etc.) cuando se reconoce.
+
 ## 1.32.3
 - **«Todos»: arreglado de verdad el parpadeo de la barra de desplazamiento vertical.** Al repartir las columnas, cada prueba intermedia cambiaba el alto del contenido y encendía la barra, lo que disparaba otro reparto sin fin. Ahora el alto se fija una sola vez con el resultado final (medido: de ~4 cambios por segundo a ninguno).
 

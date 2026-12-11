@@ -38,8 +38,18 @@ namespace CajaGigaTech
             return Regex.Replace(s, @"\s+", " ").Trim();
         }
     }
-    class HwMod { public string Loc = "", Type = "", Form = "", Maker = "", Part = ""; public ulong Bytes, Mhz; }
-    class HwGpu { public string Name = "", Driver = ""; public ulong Bytes; }
+    class HwMod
+{
+    public string Loc = "", Type = "", Form = "", Maker = "", Part = ""; public ulong Bytes, Mhz;
+    public int Fix;   // 0 = no se puede saber, 1 = reemplazable (módulo en ranura), 2 = soldada a la placa
+    public string FixText { get { return Fix == 2 ? "Soldada" : Fix == 1 ? "Reemplazable" : ""; } }
+    public string FixLong { get { return Fix == 2 ? "Soldada a la placa (no se puede cambiar)" : Fix == 1 ? "Reemplazable (módulo en ranura)" : "No determinado"; } }
+}
+    class HwGpu
+{
+    public string Name = "", Driver = "", Chip = "", Board = ""; public ulong Bytes;   // Chip = fabricante del chip (NVIDIA/AMD/Intel), Board = marca de la tarjeta o placa
+    public string Brands { get { return string.Join(" · ", new[] { Chip, Board != "" ? "tarjeta " + Board : "" }.Where(x => x != "").ToArray()); } }
+}
     class HwDisk { public string Name = "", Media = "", Bus = ""; public ulong Bytes; }
 
     class HwInfo
@@ -99,6 +109,7 @@ namespace CajaGigaTech
             {
                 i++;
                 add(RM, "Módulo " + i + " (" + m.Loc + ")", Collector.Gb(m.Bytes) + (m.Type != "" ? "  " + m.Type : "") + (m.Form != "" ? "  " + m.Form : "") + (m.Mhz > 0 ? "  " + m.Mhz + " MHz" : ""));
+                add(RM, "     tipo de montaje", m.FixLong);
                 add(RM, "     fabricante / parte", (m.Maker + " " + m.Part).Trim());
             }
 
@@ -106,6 +117,7 @@ namespace CajaGigaTech
             foreach (var g in Gpus)
             {
                 add(GP, "Adaptador", g.Name + (g.Bytes > 0 ? "  (" + Collector.Gb(g.Bytes) + ")" : ""));
+                add(GP, "     marca", g.Brands);
                 add(GP, "     controlador", g.Driver);
             }
 
@@ -158,6 +170,37 @@ namespace CajaGigaTech
                 case 27: return "LPDDR"; case 28: return "LPDDR2"; case 29: return "LPDDR3"; case 30: return "LPDDR4"; case 35: return "LPDDR5";
                 default: return "";
             }
+        }
+        static string PnpHex(string pnp, string key)
+        {
+            var m = Regex.Match(pnp ?? "", key + "([0-9A-Fa-f]+)"); return m.Success ? m.Groups[1].Value.ToUpperInvariant() : "";
+        }
+        // ID de fabricante PCI -> nombre (los que no están en la lista no se muestran)
+        static string Vendor(string id)
+        {
+            switch ((id ?? "").ToUpperInvariant())
+            {
+                case "10DE": return "NVIDIA"; case "1002": case "1022": return "AMD"; case "8086": return "Intel";
+                case "1043": return "ASUS"; case "1462": return "MSI"; case "1458": return "Gigabyte"; case "3842": return "EVGA";
+                case "19DA": return "Zotac"; case "1569": return "Palit"; case "10B0": return "Gainward"; case "1682": return "XFX";
+                case "1DA2": return "Sapphire"; case "148C": return "PowerColor"; case "1787": return "HIS"; case "7377": return "Colorful";
+                case "1B4C": return "KFA2 / Galax"; case "196E": return "PNY"; case "107D": return "Leadtek";
+                case "103C": return "HP"; case "1028": return "Dell"; case "17AA": return "Lenovo"; case "1025": return "Acer";
+                case "144D": return "Samsung"; case "1179": return "Toshiba"; case "104D": return "Sony"; case "1414": return "Microsoft";
+                case "1849": return "ASRock"; case "1565": return "Biostar"; case "15BD": return "DFI";
+                case "1558": return "Clevo"; case "1854": return "LG"; case "19E5": return "Huawei"; case "1297": return "Shuttle";
+                default: return "";
+            }
+        }
+        // Soldada o en ranura: Windows no lo dice, se deduce de lo que declara la BIOS (SMBIOS)
+        static int Fijacion(ulong form, ulong smType, string loc)
+        {
+            if (smType >= 27 && smType != 34 && smType <= 35 && smType != 31 && smType != 32 && smType != 33) return 2;   // LPDDR / LPDDR2-5: casi siempre soldada
+            if (form == 8 || form == 12 || form == 13) return 1;                                                         // DIMM, SO-DIMM, Micro-DIMM
+            if (form == 9 || form == 14 || form == 16 || form == 17 || form == 18 || form == 21 || form == 22 || form == 23) return 2;   // chips: TSOP, SMD, QFP, SOIC, BGA...
+            if (Regex.IsMatch(loc ?? "", @"on-?board|solder|memory ?down|soldad", RegexOptions.IgnoreCase)) return 2;
+            if (Regex.IsMatch(loc ?? "", @"DIMM|slot", RegexOptions.IgnoreCase)) return 1;
+            return 0;
         }
         static string Form(ulong f) { return f == 8 ? "DIMM" : f == 12 ? "SO-DIMM" : f == 13 ? "Micro-DIMM" : f == 0 || f == 2 ? "" : "Tipo " + f; }
 
@@ -229,6 +272,7 @@ namespace CajaGigaTech
                 d.Mhz = U(m, "ConfiguredClockSpeed") > 0 ? U(m, "ConfiguredClockSpeed") : U(m, "Speed");
                 d.Type = MemType(U(m, "SMBIOSMemoryType")); d.Form = Form(U(m, "FormFactor"));
                 d.Loc = S(m, "DeviceLocator"); if (d.Loc == "") d.Loc = S(m, "BankLabel");
+                d.Fix = Fijacion(U(m, "FormFactor"), U(m, "SMBIOSMemoryType"), d.Loc + " " + S(m, "BankLabel"));
                 d.Maker = S(m, "Manufacturer"); d.Part = S(m, "PartNumber");
                 h.Mods.Add(d);
             }
@@ -237,6 +281,11 @@ namespace CajaGigaTech
             foreach (var g in Q("Win32_VideoController"))
             {
                 var v = new HwGpu { Name = S(g, "Name"), Driver = S(g, "DriverVersion") };
+                string pnp = S(g, "PNPDeviceID"), ven = PnpHex(pnp, "VEN_"), sub = PnpHex(pnp, "SUBSYS_");
+                v.Chip = Vendor(ven);
+                if (v.Chip == "") { string ac = S(g, "AdapterCompatibility"); if (!ac.StartsWith("Microsoft", StringComparison.OrdinalIgnoreCase)) v.Chip = ac; }
+                if (sub.Length == 8) v.Board = Vendor(sub.Substring(4, 4));      // SUBSYS = ID del dispositivo (4) + ID del fabricante de la tarjeta (4)
+                if (string.Equals(v.Board, v.Chip, StringComparison.OrdinalIgnoreCase)) v.Board = "";
                 v.Bytes = VramReg(v.Name);                       // AdapterRAM de WMI es de 32 bits: se queda en 4 GB
                 if (v.Bytes == 0) v.Bytes = U(g, "AdapterRAM");
                 if (v.Name != "") h.Gpus.Add(v);
@@ -448,12 +497,15 @@ namespace CajaGigaTech
             // ---- Memoria RAM
             var pills = new List<Row>();
             if (h.Channel != "") pills.Add(new Row("", ShortChannel(h.Channel).Replace("ACTIVO", "activo"), h.ChannelKind == 0 ? 1 : h.ChannelKind == 1 ? 2 : 4));
+            if (h.Mods.Count > 0 && h.Mods.All(m => m.Fix == 2)) pills.Add(new Row("", "RAM soldada · no ampliable", 3));
+            else if (h.Mods.Any(m => m.Fix == 2)) pills.Add(new Row("", "Parte soldada, parte con ranura", 2));
+            else if (h.Mods.Count > 0 && h.Mods.All(m => m.Fix == 1)) pills.Add(new Row("", "RAM reemplazable", 1));
             pills.Add(new Row("", h.Mods.Count + " de " + nSlots + " slots ocupados", 4));
             if (nSlots > h.Mods.Count) pills.Add(new Row("", (nSlots - h.Mods.Count) + (nSlots - h.Mods.Count == 1 ? " libre" : " libres"), 1));
             var rm = new List<Row>();
             if (h.Channel.IndexOf('(') > 0) add(rm, "Modo de canal", h.Channel.Replace("ACTIVO", "activo"));
             int i = 0;
-            foreach (var m in h.Mods) { i++; add(rm, "Módulo " + i, Join(" ", m.Maker, m.Part)); }
+            foreach (var m in h.Mods) { i++; add(rm, "Módulo " + i, Join(" · ", Join(" ", m.Maker, m.Part), m.FixText)); }
             cards.Add(new Card
             {
                 Glyph = "", Title = "Memoria RAM", Col = 1,
@@ -473,7 +525,7 @@ namespace CajaGigaTech
             cards.Add(new Card { Glyph = "", Title = "Almacenamiento", Col = 1, Body = delegate (Graphics g, bool p, int x, int y, int w) { return Devs(g, p, dd, x, y, w); } });
 
             // ---- Gráficos
-            var dg = h.Gpus.Select(v => new Dev { Title = v.Name, Right = v.Bytes > 0 ? Collector.Gb(v.Bytes) : "", Sub = v.Driver != "" ? "Controlador " + v.Driver : "" }).ToList();
+            var dg = h.Gpus.Select(v => new Dev { Title = v.Name, Right = v.Bytes > 0 ? Collector.Gb(v.Bytes) : "", Sub = v.Driver != "" ? "Controlador " + v.Driver : "", Chips = new[] { v.Chip, v.Board != "" ? "Tarjeta " + v.Board : "" }.Where(c => c != "").ToArray() }).ToList();
             cards.Add(new Card { Glyph = "", Title = "Gráficos", Col = 1, Body = delegate (Graphics g, bool p, int x, int y, int w) { return Devs(g, p, dg, x, y, w); } });
 
             // ---- Sistema operativo
@@ -673,7 +725,7 @@ namespace CajaGigaTech
                         Box(g, r, Sc(5), Color.FromArgb(236, 247, 233), Color.FromArgb(120, 190, 110));
                         using (var b = new SolidBrush(Brand.Green)) g.FillRectangle(b, bx + Sc(8), by + bh - Sc(5), bw - Sc(16), Sc(2));   // contactos del modulo
                         T(g, Collector.Gb(m.Bytes), fSlot, Brand.Dark, bx + Sc(6), by + Sc(5), bw - Sc(12), Sc(22), sfLine);
-                        T(g, string.Join(" · ", new[] { m.Type, m.Mhz > 0 ? m.Mhz + " MHz" : "" }.Where(s => s != "").ToArray()), fSmall, LabelC, bx + Sc(7), by + Sc(28), bw - Sc(12), Sc(16), sfLine);
+                        T(g, string.Join(" · ", new[] { m.Type, m.Mhz > 0 ? m.Mhz + " MHz" : "", m.FixText }.Where(s => s != "").ToArray()), fSmall, LabelC, bx + Sc(7), by + Sc(28), bw - Sc(12), Sc(16), sfLine);
                         T(g, m.Loc, fSmall, Soft, bx + Sc(7), by + Sc(44), bw - Sc(12), Sc(16), sfLine);
                     }
                     else

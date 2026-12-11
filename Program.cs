@@ -29,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.32.3";
+        public const string Version = "1.33.0";
 
         public static void About(IWin32Window owner)
         {
@@ -94,6 +94,7 @@ namespace CajaGigaTech
             new Tool("hosts", "Seguridad", "Editor de hosts", "Redirige o bloquea nombres de sitios", delegate { return new HostsForm(); }),
             // ---- Red
             new Tool("lan", "Red", "Escáner de LAN", "Equipos de la red y qué son: PC, impresora, cámara, teléfono, TV…", delegate { return new LanScanForm(); }),
+            new Tool("ipcfg", "Red", "Cambiar IP", "IP fija o automática, IP libre, conflictos y buscar el router", delegate { return new IpForm(); }),
             new Tool("dns", "Red", "Cambiador de DNS", "Cambia y mide servidores DNS", delegate { return new DnsForm(); }),
             new Tool("wifi", "Red", "Claves Wi-Fi", "Redes guardadas y sus contraseñas", delegate { return new WifiForm(); }),
             new Tool("netfix", "Red", "Reparar red", "Diagnóstico y restablecimiento de la red", delegate { return new NetRepairForm(); }),
@@ -318,6 +319,7 @@ namespace CajaGigaTech
             switch (id)     // herramientas nuevas (los glifos se escriben con \u para no depender de la codificación)
             {
                 case "assoc": c = "\uE7AC"; break;
+                case "ipcfg": c = "\uE968"; break;
                 case "optimize": c = "\uE9F5"; break;
                 case "usbfix": c = "\uE88E"; break;
                 case "drvclean": c = "\uE74D"; break;
