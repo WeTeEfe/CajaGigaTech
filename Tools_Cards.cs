@@ -312,7 +312,8 @@ namespace CajaGigaTech
     // ============================================================ KIT POST-FORMATEO (tarjetas, winget)
     class PostFormatForm : ToolBase
     {
-        CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Label st; Button bGo; volatile bool busy; BigBar big;
+        CardList list; SummaryStrip strip; RichTextBox log; Panel logHost; Label st; Button bGo, bNone, bDef, bPause, bSkip, bStop; volatile bool busy; BigBar big; Action relayout;
+        void Relayout() { if (relayout != null) relayout(); }
 
         public PostFormatForm() : base("Kit post-formateo", "Instala programas básicos en lote con winget. Los marcados «Recomendado» son los de un equipo recién formateado", 1180, 760)
         {
@@ -323,14 +324,29 @@ namespace CajaGigaTech
             var logFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(Sc(8), Sc(6), Sc(8), Sc(6)) }; logFrame.Controls.Add(log);
             logHost = new Panel { Dock = DockStyle.Bottom, Height = Sc(170), Padding = new Padding(Sc(12), Sc(2), Sc(12), Sc(6)), BackColor = Brand.Bg, Visible = false }; logHost.Controls.Add(logFrame);      // el registro solo aparece al instalar
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
-            bGo = Btn("Instalar lo marcado", true, 180); var bNone = Btn("Desmarcar todo", false, 130); var bDef = Btn("Marcar recomendados", false, 170);
+            bGo = Btn("Instalar lo marcado", true, 180); bNone = Btn("Desmarcar todo", false, 130); bDef = Btn("Marcar recomendados", false, 170);
+            bPause = Btn("Pausar", false, 110); bSkip = Btn("Saltar este", false, 120); bStop = Btn("Detener", false, 110);
+            bPause.Visible = bSkip.Visible = bStop.Visible = false;      // solo aparecen mientras se instala
             st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
-            bar.Controls.AddRange(new Control[] { bGo, bNone, bDef, st });
-            Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bGo, bNone, bDef }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } st.Width = Math.Max(Sc(60), x - Sc(12)); };
+            bar.Controls.AddRange(new Control[] { bGo, bNone, bDef, bPause, bSkip, bStop, st });
+            Action place = null; relayout = delegate { place(); };
+            place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bGo, bNone, bDef, bStop, bSkip, bPause }.Where(q => q.Visible)) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } st.Width = Math.Max(Sc(60), x - Sc(12)); };
             bar.Resize += delegate { place(); };
             big = new BigBar(Sc);
             Compose(list, big, logHost, bar, strip); place();
             bGo.Click += delegate { Go(); };
+            bPause.Click += delegate
+            {
+                bool p = !InstallCtl.Paused; InstallCtl.SetPaused(p);
+                bPause.Text = p ? "Reanudar" : "Pausar"; st.Text = p ? "En pausa: el instalador actual está detenido hasta que reanudes" : "Instalando…";
+                L(p ? "⏸ En pausa" : "▶ Reanudado");
+            };
+            bSkip.Click += delegate { L("⏭ Saltando el programa actual…"); InstallCtl.Skip(); bPause.Text = "Pausar"; };
+            bStop.Click += delegate
+            {
+                if (GigaBox.Show(this, "Se cancela el programa que se está instalando y no se instala ninguno más.\n\nLos que ya terminaron se quedan instalados.", "Detener", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                L("■ Deteniendo…"); InstallCtl.Stop(); bPause.Text = "Pausar";
+            };
             bNone.Click += delegate { foreach (var c in list.Cards) c.Checked = false; };
             bDef.Click += delegate { foreach (var c in list.Cards) if (c.Enabled) c.Checked = ((KitApp)c.Data).Def; };
             Shown += delegate { Detect(); };
@@ -404,6 +420,8 @@ namespace CajaGigaTech
             Action<string> quiet = delegate (string s) { };
             foreach (var a in sel)
             {
+                InstallCtl.NextProgram();
+                if (InstallCtl.StopAll) { L("■ Detenido por el usuario: quedan sin instalar los programas siguientes."); break; }
                 i++; step(i, sel.Count, a); L("▶ " + a.Name);
 
                 if (a.Own != null)           // programa nuestro incluido en la Caja
@@ -415,6 +433,7 @@ namespace CajaGigaTech
                 {
                     L("   activando la característica de Windows (la baja Windows Update, puede tardar)…");
                     int fr = Kit.EnableFeature(a, quiet);
+                    if (fr == -5) { L("   ⏭ omitido"); continue; }
                     if (Kit.InstallOk(fr)) { ok++; L("   ✔ activado" + (fr != 0 ? " (pide reiniciar)" : "")); }
                     else L("   ✖ no se pudo activar (código " + fr + "). Necesita internet o el DVD/USB de Windows.");
                     continue;
@@ -424,21 +443,25 @@ namespace CajaGigaTech
                     if (!wg) { L("   ✖ sin winget no se puede instalar desde la Microsoft Store"); continue; }
                     L("   instalando desde la Microsoft Store (necesita internet)…");
                     int sr = Kit.InstallStore(a, quiet);
+                    if (sr == -5) { L("   ⏭ omitido"); continue; }
                     if (sr == 0 || sr == unchecked((int)0x8A150061) || Kit.StoreInstalled(a.StorePkg)) { ok++; L("   ✔ instalado (lo encuentras en el menú Inicio; se actualiza solo desde la Store)"); }
                     else L("   ✖ no se pudo instalar (código " + sr + "). Revisa la conexión o instálalo desde la Microsoft Store.");
                     continue;
                 }
                 // con internet, primero se actualiza la caché; si no se puede, se usa lo que ya había
                 bool fresh = wg && Kit.Download(a, quiet);
+                if (InstallCtl.SkipCur) { L("   ⏭ omitido"); continue; }
                 var c = Kit.Find(a);
                 if (c != null) L("   " + (fresh ? "descargada la versión " : "sin conexión: se usa la caché, versión ") + (c.Version ?? "?") + " (" + Sys.Fmt(c.Size) + ")");
                 int rc = c != null ? Kit.InstallCached(c, quiet) : -1;
+                if (rc == -5 || InstallCtl.SkipCur) { L("   ⏭ omitido"); continue; }
                 if (Kit.InstallOk(rc)) { ok++; L("   ✔ instalado" + (rc != 0 ? " (pide reiniciar)" : "")); Kit.AfterInstall(a, L); continue; }
                 if (c != null) L("   instalador de la caché falló (código " + rc + ")");
                 if (wg && a.Winget)
                 {
                     L("   probando con winget install…");
                     rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e -s winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", quiet, 1800000, false);
+                    if (rc == -5) { L("   ⏭ omitido"); continue; }
                     if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ instalado con winget"); Kit.AfterInstall(a, L); continue; }
                     L("   ✖ winget también falló (código " + rc + ")");
                 }
@@ -452,7 +475,7 @@ namespace CajaGigaTech
         {
             if (busy) return; var sel = list.Checked.Select(c => (KitApp)c.Data).ToList(); if (sel.Count == 0) { st.Text = "Marca al menos un programa."; return; }
             if (GigaBox.Show(this, "Se instalarán " + sel.Count + " programas:\n\n" + string.Join("\n", sel.Take(14).Select(a => "  • " + a.Name).ToArray()) + "\n\nCon internet se baja la última versión; sin internet se usa la caché.", "Instalar", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            busy = true; bGo.Enabled = false; log.Clear(); logHost.Visible = true; big.Start(); Brand.Plain(this, true);
+            busy = true; InstallCtl.Begin(); bGo.Visible = bNone.Visible = bDef.Visible = false; bPause.Visible = bSkip.Visible = bStop.Visible = true; bPause.Text = "Pausar"; Relayout(); log.Clear(); logHost.Visible = true; big.Start(); Brand.Plain(this, true);
             try { Directory.CreateDirectory(Kit.CacheDir); File.AppendAllText(LogFile, "\r\n==== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + " · " + Environment.MachineName + " · Caja " + AppInfo.Version + " ====\r\n", new System.Text.UTF8Encoding(false)); } catch { }
             var th = Brand.Work(this, delegate ()
             {
@@ -478,7 +501,7 @@ namespace CajaGigaTech
                 }
                 Brand.Done(this, ok == sel.Count ? "Instalación terminada" : "Instalación terminada, con avisos",
                     ok + " de " + sel.Count + " programas instalados." + (ok < sel.Count ? "\nLos que fallaron salen con ✖ en el registro." : ""), ok == sel.Count);
-                UI(delegate { busy = false; bGo.Enabled = true; st.Text = "Terminado"; Detect(); });
+                UI(delegate { busy = false; InstallCtl.End(); bPause.Visible = bSkip.Visible = bStop.Visible = false; bGo.Visible = bNone.Visible = bDef.Visible = true; bGo.Enabled = true; Relayout(); st.Text = "Terminado"; Detect(); });
             });
             th.IsBackground = true; th.Start();
         }

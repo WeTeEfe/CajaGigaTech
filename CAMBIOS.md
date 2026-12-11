@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.33.1
+- **Kit post-formateo: ahora se puede pausar, saltar y detener.** Mientras instala aparecen tres botones: **Pausar / Reanudar** (congela el instalador actual y espera antes de pasar al siguiente), **Saltar este** (cancela el programa trabado con todos sus procesos y sigue con el siguiente) y **Detener** (cancela el actual y no instala más, pide confirmación). Sirve para cuando algo se cuelga, como WhatsApp esperando a la Microsoft Store. El tiempo en pausa no cuenta para el límite de espera.
+
 ## 1.33.0
 - **Herramienta nueva «Cambiar IP» (pestaña Red).** Muestra IP, máscara, puerta, DNS y MAC del adaptador y avisa si Windows detectó un conflicto de IP. Pone IP fija o vuelve a automático, busca una IP libre, dice quién usa una IP, guarda perfiles y permite deshacer. Si antes había red y con el cambio no, restaura solo lo anterior.
 - **«Buscar router»** para cuando cambió la puerta de enlace y no hay DHCP: pregunta en las redes que la PC ya usó y las comunes, después en todo 192.168.x y 172.16–31.x, dice cuál da internet y permite conectarse y abrir su página. Al terminar restaura la configuración que había.

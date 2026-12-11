@@ -12,6 +12,53 @@ using System.Windows.Forms;
 
 namespace CajaGigaTech
 {
+    // ------------------------------------------------------------ control de instalaciones en lote (pausar / saltar / detener)
+    // Solo actúa mientras una pantalla lo activa con Begin(); el resto de Sys.Run no se ve afectado.
+    static class InstallCtl
+    {
+        [System.Runtime.InteropServices.DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
+        public static volatile bool Active, Paused, SkipCur, StopAll;
+        static Process cur; static readonly object lk = new object();
+
+        public static void Begin() { Paused = false; SkipCur = false; StopAll = false; Active = true; }
+        public static void End() { Active = false; Paused = false; SkipCur = false; StopAll = false; lock (lk) cur = null; }
+        public static void NextProgram() { SkipCur = false; while (Paused && !StopAll) Thread.Sleep(200); }   // al empezar cada programa: espera si está en pausa
+        public static void Register(Process p) { if (Active) lock (lk) cur = p; }
+        public static void Unregister(Process p) { lock (lk) if (cur == p) cur = null; }
+
+        public static void Skip() { if (Paused) SetPaused(false); SkipCur = true; }
+        public static void Stop() { StopAll = true; Skip(); }
+        public static void SetPaused(bool pause)
+        {
+            Paused = pause;
+            Process p; lock (lk) p = cur; if (p == null) return;
+            foreach (int pid in Tree(p.Id))
+            {
+                try { using (var q = Process.GetProcessById(pid)) { if (pause) NtSuspendProcess(q.Handle); else NtResumeProcess(q.Handle); } } catch { }
+            }
+        }
+        // el proceso y todos sus descendientes (los instaladores lanzan otros procesos)
+        static List<int> Tree(int root)
+        {
+            var all = new Dictionary<int, int>();
+            try
+            {
+                using (var s = new System.Management.ManagementObjectSearcher("SELECT ProcessId, ParentProcessId FROM Win32_Process"))
+                    foreach (System.Management.ManagementObject o in s.Get()) all[Convert.ToInt32(o["ProcessId"])] = Convert.ToInt32(o["ParentProcessId"]);
+            }
+            catch { }
+            var r = new List<int> { root };
+            for (int i = 0; i < r.Count; i++) foreach (var kv in all) if (kv.Value == r[i] && !r.Contains(kv.Key)) r.Add(kv.Key);
+            return r;
+        }
+        public static void KillTree(Process p)
+        {
+            try { foreach (int pid in Tree(p.Id).AsEnumerable().Reverse()) { try { using (var q = Process.GetProcessById(pid)) { if (Paused) NtResumeProcess(q.Handle); q.Kill(); } } catch { } } } catch { }
+            try { p.Kill(); } catch { }
+        }
+    }
+
     // ------------------------------------------------------------ utilidades de sistema
     static class Sys
     {
@@ -41,8 +88,20 @@ namespace CajaGigaTech
                         if (t.Trim().Length > 0) log(t);
                     };
                     p.OutputDataReceived += h; p.ErrorDataReceived += h; p.BeginOutputReadLine(); p.BeginErrorReadLine();
-                    if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } if (log != null) log("Tiempo agotado."); return -1; }
-                    p.WaitForExit(); return p.ExitCode;
+                    InstallCtl.Register(p);
+                    try
+                    {
+                        // el tiempo en pausa no cuenta para el límite; «Saltar» o «Detener» matan el proceso y sus hijos
+                        long ms = 0;
+                        while (!p.WaitForExit(250))
+                        {
+                            if (InstallCtl.Active && InstallCtl.SkipCur) { InstallCtl.KillTree(p); if (log != null) log("Omitido."); return -5; }
+                            if (!InstallCtl.Paused) ms += 250;
+                            if (ms >= timeoutMs) { InstallCtl.KillTree(p); if (log != null) log("Tiempo agotado."); return -1; }
+                        }
+                        p.WaitForExit(); return p.ExitCode;
+                    }
+                    finally { InstallCtl.Unregister(p); }
                 }
             }
             catch (Exception ex) { if (log != null) log("No se pudo ejecutar " + exe + ": " + ex.Message); return -2; }
