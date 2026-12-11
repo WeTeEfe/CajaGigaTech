@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.33.2
+- **Optimizar Windows: ahora se elige qué ajustes deshacer.** «Deshacer» ya no devuelve todo de golpe: muestra la lista de los ajustes que la Caja aplicó en este equipo y que se pueden devolver, con casillas. Marcas los que quieras (o «Marcar todo») y pulsas «Deshacer lo marcado»; antes de ejecutar pide confirmación con la lista. Los que no marques conservan su estado guardado para deshacerlos más tarde.
+
 ## 1.33.1
 - **Kit post-formateo: ahora se puede pausar, saltar y detener.** Mientras instala aparecen tres botones: **Pausar / Reanudar** (congela el instalador actual y espera antes de pasar al siguiente), **Saltar este** (cancela el programa trabado con todos sus procesos y sigue con el siguiente) y **Detener** (cancela el actual y no instala más, pide confirmación). Sirve para cuando algo se cuelga, como WhatsApp esperando a la Microsoft Store. El tiempo en pausa no cuenta para el límite de espera.
 

@@ -462,7 +462,7 @@ namespace CajaGigaTech
 
     class OptimizarForm : ToolBase
     {
-        ToolTip tip = new ToolTip { AutoPopDelay = 15000, InitialDelay = 300 }; CardList list; SummaryStrip strip; Label st; Button bGo, bProfile, bNone, bUndo; volatile bool busy;
+        ToolTip tip = new ToolTip { AutoPopDelay = 15000, InitialDelay = 300 }; CardList list; SummaryStrip strip; Label st; Button bGo, bProfile, bNone, bUndo; volatile bool busy, undoMode;      // undoMode: la lista muestra solo lo que se puede deshacer
         List<OptTweak> shown = new List<OptTweak>();
 
         public OptimizarForm() : base("Optimizar Windows", "Lo mismo que el Windows personalizado de GigaTech, en un equipo ya instalado", 1180, 760)
@@ -470,22 +470,22 @@ namespace CajaGigaTech
             strip = new SummaryStrip(Sc); strip.Set("…", "revisando el equipo", "", Brand.Green);
             list = new CardList(Sc) { MinCardWidth = 300, MaxColumns = 2, Sections = true };   // grupos en dos columnas, un ajuste por fila
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Sc(48) };
-            bGo = Btn("Aplicar lo marcado", true, 170); bProfile = Btn("Marcar perfil GigaTech", false, 180); bNone = Btn("Desmarcar todo", false, 130); bUndo = Btn("Deshacer", false, 150);
+            bGo = Btn("Aplicar lo marcado", true, 190); bProfile = Btn("Marcar perfil GigaTech", false, 180); bNone = Btn("Desmarcar todo", false, 130); bUndo = Btn("Deshacer", false, 150);
             st = new Label { AutoSize = false, AutoEllipsis = true, Height = Sc(18), ForeColor = Brand.Muted, Font = Brand.Body(8f), Location = new Point(Sc(12), Sc(16)) };
             bar.Controls.AddRange(new Control[] { bGo, bProfile, bNone, bUndo, st });
             Action place = delegate { int x = bar.ClientSize.Width - Sc(12); foreach (var b in new[] { bGo, bProfile, bNone, bUndo }) { x -= b.Width; b.Location = new Point(x, Sc(8)); x -= Sc(8); } st.Width = Math.Max(Sc(60), x - Sc(12)); };
             bar.Resize += delegate { place(); };
             Compose(list, bar, strip); place();
-            bProfile.Click += delegate { foreach (var c in list.Cards) { var t = (OptTweak)c.Data; c.Checked = !applied.Contains(t) && recommended.Contains(t); } };
+            bProfile.Click += delegate { if (undoMode) { foreach (var c in list.Cards) c.Checked = true; return; } foreach (var c in list.Cards) { var t = (OptTweak)c.Data; c.Checked = !applied.Contains(t) && recommended.Contains(t); } };
             bNone.Click += delegate { foreach (var c in list.Cards) c.Checked = false; };
-            bGo.Click += delegate { Go(); };
-            bUndo.Click += delegate { UndoAll(); };
+            bGo.Click += delegate { if (undoMode) UndoSelected(); else Go(); };
+            bUndo.Click += delegate { if (undoMode) { SetMode(false); Check(false); } else EnterUndo(); };
             Shown += delegate { Check(true); };
         }
 
         HashSet<OptTweak> applied = new HashSet<OptTweak>(), recommended = new HashSet<OptTweak>();
 
-        void Enable(bool on) { bGo.Enabled = bProfile.Enabled = bNone.Enabled = on; bUndo.Enabled = on && Optimizar.LoadUndo().Count > 0; }
+        void Enable(bool on) { bGo.Enabled = bProfile.Enabled = bNone.Enabled = on; bUndo.Enabled = on && (undoMode || Optimizar.LoadUndo().Count > 0); }
 
         // Revisa qué está puesto (lento por PowerShell: en segundo plano) y arma las tarjetas; markProfile = marcar el perfil al terminar
         void Check(bool markProfile)
@@ -522,8 +522,41 @@ namespace CajaGigaTech
             th.IsBackground = true; th.Start();
         }
 
+        void SetMode(bool undo)
+        {
+            undoMode = undo;
+            bGo.Text = undo ? "Deshacer lo marcado" : "Aplicar lo marcado";
+            bProfile.Text = undo ? "Marcar todo" : "Marcar perfil GigaTech";
+            if (undo) bUndo.Text = "Volver";
+        }
+
+        // Lista solo los ajustes que la Caja aplicó y se pueden devolver, para elegir cuáles deshacer
+        void EnterUndo()
+        {
+            var undo = Optimizar.LoadUndo();
+            var items = Optimizar.All.Where(t => t.Ops.Any(o => o.Undo != null && undo.ContainsKey(o.Key))).ToList();
+            if (items.Count == 0) { st.Text = "No hay cambios de la Caja para deshacer."; return; }
+            list.SuspendLayout(); list.Clear(); string g = null;
+            foreach (var t in items)
+            {
+                if (t.Group != g) { g = t.Group; string gg = g; list.Header(g + "   ·   " + items.Count(x => x.Group == gg)); }
+                var c = list.Add(t.Title, "", t.Glyph, t, false); c.Height = Sc(46);
+                tip.SetToolTip(c, t.Info + "\nSe devolverá a como estaba antes de aplicarlo.");
+                c.CheckedChanged += delegate { Count(); };
+            }
+            list.ResumeLayout(); list.Fit(); list.AutoScrollPosition = new Point(0, 0);
+            SetMode(true); Count();
+        }
+
         void Count()
         {
+            if (undoMode)
+            {
+                int m = list.Checked.Count(), tot = list.Cards.Count();
+                strip.Set(m.ToString(), m == 1 ? "ajuste marcado para deshacer" : "ajustes marcados para deshacer", tot + " se pueden deshacer  ·  marca los que quieras devolver a como estaban", m > 0 ? Brand.Primary : Brand.Muted);
+                if (!busy) st.Text = "Marca los ajustes a deshacer y pulsa «Deshacer lo marcado», o «Volver».";
+                return;
+            }
             int n = list.Checked.Count(), ok = shown.Count(t => applied.Contains(t)), undo = Optimizar.LoadUndo().Count;
             strip.Set(ok + "/" + shown.Count, "ya optimizado en este equipo", n == 0 ? "nada marcado" : n == 1 ? "1 ajuste marcado para aplicar" : n + " ajustes marcados para aplicar", ok == shown.Count ? Brand.Green : Brand.Primary);
             bUndo.Text = undo > 0 ? "Deshacer (" + undo + ")" : "Deshacer";
@@ -576,11 +609,19 @@ namespace CajaGigaTech
             th.IsBackground = true; th.Start();
         }
 
-        void UndoAll()
+        void UndoSelected()
+        {
+            var sel = list.Checked.Select(c => (OptTweak)c.Data).ToList();
+            if (sel.Count == 0) { st.Text = "Marca al menos un ajuste para deshacer."; return; }
+            if (GigaBox.Show(this, "Se devolverán a como estaban " + sel.Count + " ajustes:\n\n" + string.Join("\n", sel.Take(14).Select(t => "  •  " + t.Title).ToArray()) + (sel.Count > 14 ? "\n  …y " + (sel.Count - 14) + " más" : "") + "\n\nOneDrive y los componentes quitados no vuelven: se reinstalan aparte.\n\n¿Continuar?",
+                    "Deshacer ajustes", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            var keys = new HashSet<string>(sel.SelectMany(t => t.Ops.Select(o => o.Key)));
+            DoUndo(keys);
+        }
+
+        void DoUndo(HashSet<string> only)
         {
             var undo = Optimizar.LoadUndo(); if (undo.Count == 0) { st.Text = "No hay cambios de la Caja para deshacer."; return; }
-            if (GigaBox.Show(this, "Se devolverán a como estaban " + undo.Count + " cambios hechos por «Optimizar Windows» en este equipo (registro, servicios, tareas y energía).\n\nOneDrive y los componentes quitados no vuelven: se reinstalan aparte.\n\n¿Continuar?",
-                    "Deshacer optimización", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             busy = true; Enable(false); st.Text = "Deshaciendo…";
             var th = Brand.Work(this, delegate ()
             {
@@ -592,6 +633,7 @@ namespace CajaGigaTech
                     Optimizar.LoadDefault(delegate (string s) { fail.Add(s); });
                     foreach (var kv in undo.ToList())
                     {
+                        if (only != null && !only.Contains(kv.Key)) continue;
                         OptOp op;
                         if (!ops.TryGetValue(kv.Key, out op)) { if (kv.Key.StartsWith("HKCU:")) otherUser++; continue; }      // HKCU de otra cuenta: se deshace desde esa cuenta
                         if (op.Def && !Optimizar.DefLoaded) continue;
@@ -602,11 +644,11 @@ namespace CajaGigaTech
                 finally { Optimizar.UnloadDefault(); try { Optimizar.SaveUndo(undo); } catch { } }
                 UI(delegate
                 {
-                    busy = false;
+                    busy = false; SetMode(false);
                     string msg = ok + " cambios devueltos a como estaban." + (otherUser > 0 ? "\n\n" + otherUser + " cambios son de otra cuenta de usuario: abre la Caja desde esa cuenta para deshacerlos." : "") +
                                  "\n\nReinicia el equipo para que todo vuelva del todo.";
                     if (fail.Count > 0) msg += "\n\nNo se pudieron devolver:\n" + string.Join("\n", fail.Take(8).ToArray());
-                    Brand.Done(this, "Optimización deshecha", msg, fail.Count == 0);
+                    Brand.Done(this, only != null ? "Ajustes deshechos" : "Optimización deshecha", msg, fail.Count == 0);
                     Check(false);
                 });
             });
