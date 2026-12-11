@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.33.3
+- **Optimizar Windows: deshacer un ajuste directamente desde la lista.** Si marcas un ajuste que ya está aplicado (✔) y la Caja guardó cómo estaba, el botón de abajo pasa a «Deshacer lo marcado (n)» y lo devuelve a como estaba, sin tener que entrar a la otra pantalla (p. ej. «Efectos visuales mínimos»). Con nada marcado, «Deshacer» sigue abriendo la lista para elegir.
+
 ## 1.33.2
 - **Optimizar Windows: ahora se elige qué ajustes deshacer.** «Deshacer» ya no devuelve todo de golpe: muestra la lista de los ajustes que la Caja aplicó en este equipo y que se pueden devolver, con casillas. Marcas los que quieras (o «Marcar todo») y pulsas «Deshacer lo marcado»; antes de ejecutar pide confirmación con la lista. Los que no marques conservan su estado guardado para deshacerlos más tarde.
 
