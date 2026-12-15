@@ -266,7 +266,7 @@ namespace CajaGigaTech
                     }
                 case "winget":
                     if (!Kit.HasWinget()) { L("   ✖ winget no está disponible en este equipo"); return false; }
-                    rc = Sys.Run("winget.exe", "install --id " + s.Arg + " -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", L, 1800000, false);
+                    rc = Sys.Run(Kit.WingetExe, "install --id " + s.Arg + " -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", L, 1800000, false);
                     if (rc == 0 || rc == unchecked((int)0x8A150061)) { L("   ✔ instalado"); return true; }
                     L("   ✖ winget falló (código " + rc + ")"); return false;
                 case "installer":

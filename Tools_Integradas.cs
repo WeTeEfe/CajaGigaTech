@@ -103,7 +103,7 @@ namespace CajaGigaTech
             if (c != null) { log("   instalando .NET Desktop Runtime 8 desde la caché…"); if (Kit.InstallOk(Kit.InstallCached(c, null)) && HasDesktop8()) return true; }
             if (!Kit.HasWinget()) return false;
             log("   instalando .NET Desktop Runtime 8 con winget…");
-            Sys.Run("winget.exe", "install --id " + app.Id + " -e -s winget --silent --scope machine --accept-package-agreements --accept-source-agreements --disable-interactivity", null, 1800000, false);
+            Sys.Run(Kit.WingetExe, "install --id " + app.Id + " -e -s winget --silent --scope machine --accept-package-agreements --accept-source-agreements --disable-interactivity", null, 1800000, false);
             return HasDesktop8();
         }
 

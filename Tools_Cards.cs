@@ -416,7 +416,10 @@ namespace CajaGigaTech
         // step(n, total, programa) avisa antes de cada uno. Lo usan este Kit y los Perfiles.
         public static int InstallBatch(List<KitApp> sel, Action<string> L, Action<int, int, KitApp> step)
         {
-            bool wg = Kit.HasWinget(); int ok = 0, i = 0;
+            bool net = Kit.HasInternet(), wg = Kit.HasWinget(); int ok = 0, i = 0;
+            if (!net) L("⚠ Sin conexión a internet: se instala solo lo que haya en la caché.");
+            // tras formatear, winget suele faltar o no estar registrado todavía: se activa o se instala antes de empezar
+            if (!wg && sel.Any(a => a.Winget || a.StorePkg != null)) { wg = Kit.EnsureWinget(L); L(""); }
             Action<string> quiet = delegate (string s) { };
             foreach (var a in sel)
             {
@@ -449,23 +452,26 @@ namespace CajaGigaTech
                     continue;
                 }
                 // con internet, primero se actualiza la caché; si no se puede, se usa lo que ya había
-                bool fresh = wg && Kit.Download(a, quiet);
+                // las descargas directas (a.Url) no necesitan winget
+                bool fresh = net && (wg || !a.Winget) && Kit.Download(a, quiet);
                 if (InstallCtl.SkipCur) { L("   ⏭ omitido"); continue; }
                 var c = Kit.Find(a);
-                if (c != null) L("   " + (fresh ? "descargada la versión " : "sin conexión: se usa la caché, versión ") + (c.Version ?? "?") + " (" + Sys.Fmt(c.Size) + ")");
+                if (c != null) L("   " + (fresh ? "descargada la versión " : (net ? "no se pudo bajar la última: se usa la caché, versión " : "sin conexión: se usa la caché, versión ")) + (c.Version ?? "?") + " (" + Sys.Fmt(c.Size) + ")");
                 int rc = c != null ? Kit.InstallCached(c, quiet) : -1;
                 if (rc == -5 || InstallCtl.SkipCur) { L("   ⏭ omitido"); continue; }
                 if (Kit.InstallOk(rc)) { ok++; L("   ✔ instalado" + (rc != 0 ? " (pide reiniciar)" : "")); Kit.AfterInstall(a, L); continue; }
                 if (c != null) L("   instalador de la caché falló (código " + rc + ")");
-                if (wg && a.Winget)
+                if (net && wg && a.Winget)
                 {
                     L("   probando con winget install…");
-                    rc = Sys.Run("winget.exe", "install --id " + a.Id + " -e -s winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", quiet, 1800000, false);
+                    rc = Sys.Run(Kit.WingetExe, "install --id " + a.Id + " -e -s winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", quiet, 1800000, false);
                     if (rc == -5) { L("   ⏭ omitido"); continue; }
                     if (rc == 0 || rc == unchecked((int)0x8A150061)) { ok++; L("   ✔ instalado con winget"); Kit.AfterInstall(a, L); continue; }
                     L("   ✖ winget también falló (código " + rc + ")");
                 }
-                else if (c == null) L("   ✖ sin internet y sin copia en la caché");
+                else if (c == null) L(!net ? "   ✖ sin internet y sin copia en la caché"
+                                     : a.Winget && !wg ? "   ✖ sin winget no se puede descargar y no hay copia en la caché"
+                                     : "   ✖ no se pudo descargar y no hay copia en la caché");
                 else if (!a.Winget) L("   ✖ no se pudo instalar");
             }
             return ok;

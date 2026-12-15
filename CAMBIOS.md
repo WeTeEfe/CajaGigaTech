@@ -2,6 +2,13 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.33.4
+- **Kit post-formateo: arreglado «sin internet y sin copia en la caché» en equipos recién formateados que sí tenían internet.** La Caja no encontraba winget (tras formatear todavía no está en el PATH, o App Installer no se ha registrado) y por eso no bajaba nada, ni siquiera los programas que se descargan directo de su web y no necesitan winget (AIMP, RustDesk, DirectX…).
+  - Ahora busca winget también en el alias del usuario y en la carpeta de App Installer. Si falta, lo activa; si no se puede, lo instala desde el GitHub oficial de Microsoft (o desde la caché, sin internet) antes de empezar.
+  - Los programas con descarga directa se bajan aunque no haya winget.
+  - Los mensajes dicen la causa real: «sin internet», «sin winget» o «no se pudo descargar».
+  - «Actualizar caché del Kit» guarda también el instalador de winget en `KitCache\_WinGet`, para ponerlo en equipos sin internet.
+
 ## 1.33.3
 - **Optimizar Windows: deshacer un ajuste directamente desde la lista.** Si marcas un ajuste que ya está aplicado (✔) y la Caja guardó cómo estaba, el botón de abajo pasa a «Deshacer lo marcado (n)» y lo devuelve a como estaba, sin tener que entrar a la otra pantalla (p. ej. «Efectos visuales mínimos»). Con nada marcado, «Deshacer» sigue abriendo la lista para elegir.
 

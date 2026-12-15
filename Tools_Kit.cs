@@ -138,7 +138,7 @@ namespace CajaGigaTech
         // Instala una app de la Microsoft Store con winget (fuente msstore). No pide cuenta Microsoft para las gratuitas
         public static int InstallStore(KitApp a, Action<string> log)
         {
-            return Sys.Run("winget.exe", "install --id " + a.Id + " -e -s msstore --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", log, 1800000, false);
+            return Sys.Run(Kit.WingetExe, "install --id " + a.Id + " -e -s msstore --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", log, 1800000, false);
         }
 
         // Activa una característica de Windows con DISM (la baja de Windows Update)
@@ -167,9 +167,109 @@ namespace CajaGigaTech
             logos[id] = img; return img;
         }
 
+        // Ruta de winget que se usa en todas las llamadas (en un Windows recién formateado no siempre está en el PATH)
+        static string wingetExe;
+        public static string WingetExe { get { return wingetExe ?? "winget.exe"; } }
+
         public static bool HasWinget()
         {
-            string o = Sys.Out("cmd.exe", "/c where winget", 15000); return o.ToLower().Contains("winget.exe");
+            if (wingetExe != null && File.Exists(wingetExe)) return true;
+            wingetExe = FindWinget(); return wingetExe != null;
+        }
+
+        static string FindWinget()
+        {
+            // 1) en el PATH
+            foreach (string l in Sys.Out("cmd.exe", "/c where winget", 15000).Split('\n'))
+            { string p = l.Trim(); if (p.EndsWith("winget.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(p)) return p; }
+            // 2) el alias del usuario, que no siempre entra en el PATH de un proceso de administrador
+            try { string p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\winget.exe"); if (File.Exists(p)) return p; } catch { }
+            // 3) la carpeta del paquete App Installer (el alias aún no existe tras formatear, o la Caja corre con otra cuenta)
+            string e;
+            foreach (string l in Ps.Out("Get-AppxPackage -AllUsers -Name Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue | Sort-Object Version -Descending | ForEach-Object { $_.InstallLocation }", 60000, out e).Split('\n'))
+            { string d = l.Trim(); if (d.Length > 0) try { string p = Path.Combine(d, "winget.exe"); if (File.Exists(p)) return p; } catch { } }
+            return null;
+        }
+
+        // ¿Hay internet? (la misma prueba que usa Windows para el icono de red)
+        public static bool HasInternet()
+        {
+            try
+            {
+                var q = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("http://www.msftconnecttest.com/connecttest.txt");
+                q.Timeout = 8000; q.UserAgent = "CajaGigaTech";
+                using (var r = (System.Net.HttpWebResponse)q.GetResponse()) return r.StatusCode == System.Net.HttpStatusCode.OK;
+            }
+            catch { }
+            try { System.Net.Dns.GetHostEntry("www.microsoft.com"); return true; } catch { return false; }
+        }
+
+        static string WingetDir { get { return Path.Combine(CacheDir, "_WinGet"); } }
+        const string WingetBundle = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle", WingetDeps = "DesktopAppInstaller_Dependencies.zip";
+
+        // Baja el instalador oficial de winget (GitHub de Microsoft) a KitCache\_WinGet, para poder ponerlo también sin internet
+        public static bool DownloadWinget(Action<string> L)
+        {
+            try
+            {
+                System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072;
+                string json;
+                using (var wc = new System.Net.WebClient())
+                { wc.Headers["User-Agent"] = "CajaGigaTech"; wc.Encoding = System.Text.Encoding.UTF8; json = wc.DownloadString("https://api.github.com/repos/microsoft/winget-cli/releases/latest"); }
+                var t = System.Text.RegularExpressions.Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([^\"]+)\"");
+                string ver = t.Success ? t.Groups[1].Value : "?", bundle = null, deps = null;
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\""))
+                {
+                    string u = m.Groups[1].Value;
+                    if (u.EndsWith("/" + WingetBundle, StringComparison.OrdinalIgnoreCase)) bundle = u;
+                    else if (u.EndsWith("/" + WingetDeps, StringComparison.OrdinalIgnoreCase)) deps = u;
+                }
+                if (bundle == null || deps == null) { L("   no se encontró el instalador de winget en GitHub"); return false; }
+                string vf = Path.Combine(WingetDir, "version.txt");
+                if (File.Exists(vf) && File.ReadAllText(vf).Trim() == ver && File.Exists(Path.Combine(WingetDir, WingetBundle)) && File.Exists(Path.Combine(WingetDir, WingetDeps)))
+                { L("   winget " + ver + " ya está en la caché"); return true; }
+                string tmp = WingetDir + ".nuevo";
+                try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { }
+                Directory.CreateDirectory(tmp);
+                L("   descargando winget " + ver + " de github.com (unos 300 MB)…");
+                using (var wc = new System.Net.WebClient()) { wc.DownloadFile(deps, Path.Combine(tmp, WingetDeps)); wc.DownloadFile(bundle, Path.Combine(tmp, WingetBundle)); }
+                File.WriteAllText(Path.Combine(tmp, "version.txt"), ver);
+                if (Directory.Exists(WingetDir)) Directory.Delete(WingetDir, true);
+                Directory.Move(tmp, WingetDir); return true;
+            }
+            catch (Exception ex) { L("   no se pudo descargar winget: " + ex.Message); return false; }
+        }
+
+        // Deja winget listo: registra App Installer si ya viene en Windows; si no, lo instala desde la caché o lo baja
+        public static bool EnsureWinget(Action<string> L)
+        {
+            if (HasWinget()) return true;
+            L("winget no está disponible: intento activarlo…");
+            string e;
+            Ps.Out("Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction SilentlyContinue", 180000, out e);
+            for (int i = 0; i < 6 && !HasWinget(); i++) System.Threading.Thread.Sleep(2000);
+            if (HasWinget()) { L("   ✔ winget activado"); return true; }
+
+            bool cached = File.Exists(Path.Combine(WingetDir, WingetBundle)) && File.Exists(Path.Combine(WingetDir, WingetDeps));
+            if (HasInternet()) { if (DownloadWinget(L)) cached = true; }
+            else if (!cached) { L("   ✖ sin internet y sin winget en la caché (usa «Actualizar caché del Kit» en otro equipo)"); return false; }
+            if (!cached) return false;
+
+            L("   instalando winget…");
+            string d = Ps.Q(WingetDir);
+            string err; string o = Ps.Out(
+                "$d='" + d + "'; $x=Join-Path $env:TEMP 'CajaWinGetDeps'; Remove-Item $x -Recurse -Force -ErrorAction SilentlyContinue;" +
+                " Expand-Archive -Force (Join-Path $d '" + WingetDeps + "') $x;" +
+                " $a = if ([Environment]::Is64BitOperatingSystem) { 'x64' } else { 'x86' };" +
+                " $deps = @(Get-ChildItem (Join-Path $x $a) -Filter *.appx -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName });" +
+                " $b = Join-Path $d '" + WingetBundle + "';" +
+                " try { Add-AppxPackage -Path $b -DependencyPath $deps -ForceApplicationShutdown -ErrorAction Stop; 'OK' } catch { $_.Exception.Message };" +
+                " try { Add-AppxProvisionedPackage -Online -PackagePath $b -DependencyPackagePath $deps -SkipLicense -ErrorAction Stop | Out-Null } catch { }", 900000, out err);
+            for (int i = 0; i < 10 && !HasWinget(); i++) System.Threading.Thread.Sleep(2000);
+            if (HasWinget()) { L("   ✔ winget instalado"); return true; }
+            string why = (o + " " + err).Replace("OK", "").Trim();
+            L("   ✖ no se pudo instalar winget" + (why.Length > 0 ? ": " + why.Split('\n')[0].Trim() : ""));
+            return false;
         }
 
         public static CachedInstaller Find(KitApp a)
@@ -222,8 +322,8 @@ namespace CajaGigaTech
             // winget escribe en UTF-8 y Sys.Run lee en OEM: se recodifica para que salgan bien las tildes
             var oem = System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
             Action<string> f = delegate (string s) { string t = System.Text.Encoding.UTF8.GetString(oem.GetBytes(s)).Trim(); if (log != null && t.Length > 3 && !t.StartsWith("-") && t.IndexOf('█') < 0 && t.IndexOf('▒') < 0) log("   " + t); };
-            int rc = Sys.Run("winget.exe", args + " --scope machine", f, 1800000, false);
-            if (rc != 0) rc = Sys.Run("winget.exe", args, f, 1800000, false);        // hay paquetes que solo se publican para el usuario
+            int rc = Sys.Run(Kit.WingetExe, args + " --scope machine", f, 1800000, false);
+            if (rc != 0) rc = Sys.Run(Kit.WingetExe, args, f, 1800000, false);        // hay paquetes que solo se publican para el usuario
             bool got = rc == 0 && Directory.Exists(tmp) && Directory.GetFiles(tmp).Any(x => !x.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase));
             if (!got) { try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); } catch { } return false; }
             try { if (Directory.Exists(AppDir(a))) Directory.Delete(AppDir(a), true); Directory.Move(tmp, AppDir(a)); return true; }
@@ -557,7 +657,10 @@ namespace CajaGigaTech
             busy = true; bGo.Enabled = false; logBox.Clear(); logHost.Visible = true;
             var th = Brand.Work(this, delegate ()
             {
-                bool wg = Kit.HasWinget();
+                if (!Kit.HasInternet()) { L("Sin conexión a internet: no se puede actualizar la caché."); UI(delegate { busy = false; bGo.Enabled = true; }); return; }
+                bool wg = Kit.HasWinget() || (sel.Any(a => a.Winget) && Kit.EnsureWinget(L));
+                L("▶ WinGet (para instalarlo en equipos recién formateados, también sin internet)");
+                Kit.DownloadWinget(L);
                 if (!wg && sel.All(a => a.Winget)) { L("winget no está disponible en este equipo: no se puede descargar."); UI(delegate { busy = false; bGo.Enabled = true; }); return; }
                 int ok = 0, i = 0;
                 foreach (var a in sel)
