@@ -107,12 +107,24 @@ namespace CajaGigaTech
     {
         public static string Ask(IWin32Window owner, string title, string prompt, string def, bool password)
         {
-            using (var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(400, 138), MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, BackColor = Brand.Bg, Font = Brand.Body(9f) })
+            // Desde un hilo de trabajo (acciones de ActionForm) el cuadro se abre en el hilo de la ventana: si no, queda
+            // escondido detrás o no sale, y la acción se queda esperando sin avisar nada.
+            var oc = owner as Control;
+            if (oc != null && oc.InvokeRequired)
             {
-                var l = new Label { Text = prompt, AutoSize = false, Location = new Point(14, 12), Size = new Size(372, 38) };
-                var t = new TextBox { Location = new Point(14, 54), Width = 372, Text = def ?? "", UseSystemPasswordChar = password };
-                var ok = new Button { Text = "Aceptar", DialogResult = DialogResult.OK, Location = new Point(216, 94), Size = new Size(84, 30) }; Brand.StyleButton(ok, true);
-                var no = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Location = new Point(306, 94), Size = new Size(84, 30) }; Brand.StyleButton(no, false);
+                string r = null;
+                try { oc.Invoke((Action)delegate { r = Ask(owner, title, prompt, def, password); }); } catch { }
+                return r;
+            }
+            using (var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, BackColor = Brand.Bg, Font = Brand.Body(9f) })
+            {
+                // el texto puede ocupar varias líneas: el cuadro crece con él
+                int ph = Math.Max(38, TextRenderer.MeasureText(prompt ?? "", f.Font, new Size(372, 1000), TextFormatFlags.WordBreak).Height + 4);
+                f.ClientSize = new Size(400, ph + 100);
+                var l = new Label { Text = prompt, AutoSize = false, Location = new Point(14, 12), Size = new Size(372, ph) };
+                var t = new TextBox { Location = new Point(14, 16 + ph), Width = 372, Text = def ?? "", UseSystemPasswordChar = password };
+                var ok = new Button { Text = "Aceptar", DialogResult = DialogResult.OK, Location = new Point(216, 56 + ph), Size = new Size(84, 30) }; Brand.StyleButton(ok, true);
+                var no = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Location = new Point(306, 56 + ph), Size = new Size(84, 30) }; Brand.StyleButton(no, false);
                 f.Controls.AddRange(new Control[] { l, t, ok, no }); f.AcceptButton = ok; f.CancelButton = no;
                 return f.ShowDialog(owner) == DialogResult.OK ? t.Text : null;
             }

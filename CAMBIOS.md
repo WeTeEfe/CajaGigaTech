@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.33.8
+- **«Bajar consumo de Defender» ahora avisa y queda marcado.** El cuadro que pide las carpetas a excluir podía quedar escondido detrás de la ventana, y entonces la acción se quedaba esperando sin avisar nada. Ahora se abre siempre delante; al terminar se comprueba si Windows aceptó los ajustes y se avisa de una forma u otra (aplicado, o rechazado por la «Protección contra manipulaciones» o por una directiva). Cuando está puesto, el botón sale marcado como «actual» y el estado muestra «Bajo consumo: ✔ puesto».
+
 ## 1.33.7
 - **Si algo falla, la Caja ya no se cierra sin avisar.** Antes, un error inesperado en una herramienta mostraba el cuadro gris de Windows y la Caja se cerraba sin dejar rastro. Ahora avisa con un mensaje propio, sigue abierta y anota el detalle (versión, ventanas abiertas y dónde falló) en `%LOCALAPPDATA%\GigaTech\crasheos-caja.log`, para poder encontrar y corregir la causa.
 

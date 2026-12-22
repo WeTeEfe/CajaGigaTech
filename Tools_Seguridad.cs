@@ -312,6 +312,18 @@ namespace CajaGigaTech
             return -1;
         }
 
+        // Ajustes de bajo consumo: 1 puestos (sin exámenes de recuperación y examen con poca CPU), 0 no, -1 no se sabe
+        public static int LowImpactOn()
+        {
+            try
+            {
+                foreach (System.Management.ManagementObject m in new System.Management.ManagementObjectSearcher(MpNs, "SELECT DisableCatchupQuickScan, ScanAvgCPULoadFactor FROM MSFT_MpPreference").Get())
+                    return Convert.ToBoolean(m["DisableCatchupQuickScan"]) && Convert.ToInt32(m["ScanAvgCPULoadFactor"]) <= 10 ? 1 : 0;
+            }
+            catch { }
+            return -1;
+        }
+
         public static bool DefenderActive()
         {
             var d = Csv.Records(Ps.Out("Get-MpComputerStatus -ErrorAction SilentlyContinue | Select-Object AntivirusEnabled | ConvertTo-Csv -NoTypeInformation"));
@@ -366,6 +378,8 @@ namespace CajaGigaTech
             r.Add(new Item("Microsoft Defender", "Protección contra manipulaciones", t == -1 ? "sin datos" : (t == 5 || t == 1) ? "activa (normal: protege de cambios no autorizados)" : "apagada"));
             var third = ThirdPartyAv();
             r.Add(new Item("Microsoft Defender", "Otro antivirus detectado", third.Count == 0 ? "ninguno" : "✔ " + string.Join(", ", third.ToArray())));
+            int lo = LowImpactOn();
+            if (lo != -1) r.Add(new Item("Microsoft Defender", "Bajo consumo", lo == 1 ? "✔ puesto (examen a poca CPU, sin exámenes al encender)" : "no (ajustes de fábrica)"));
             var ex = Exclusions();
             r.Add(new Item("Microsoft Defender", "Exclusiones de bajo consumo", ex.Count == 0 ? "ninguna" : ex.Count + " ruta(s): " + string.Join("; ", ex.Take(4).ToArray()) + (ex.Count > 4 ? "…" : "")));
             return r;
@@ -390,14 +404,20 @@ namespace CajaGigaTech
                 l(activo ? "Defender SIGUE activo. Revisa que el otro antivirus esté bien instalado y registrado en el Centro de seguridad; cuando Windows lo reconozca, Defender se retira solo (no hace falta forzarlo)."
                           : "Defender ya está apagado por Windows porque reconoce al otro antivirus. No hace falta tocar nada más: así se queda, sin que vuelva a encenderse.");
             }, null, true, 270);
-            AddAction("Bajar consumo de Defender (sin otro antivirus)", delegate (Action<string> l)
+            var bLow = AddAction("Bajar consumo de Defender (sin otro antivirus)", delegate (Action<string> l)
             {
-                string carpetas = Dlg.Ask(this, "Bajar consumo de Defender", "Carpetas a excluir del análisis en tiempo real, una por línea o separadas por ;\n(usa solo carpetas de confianza: de programas conocidos, no de descargas)", @"C:\ProgramData\GigaTech", false);
-                if (carpetas == null) return;
+                string carpetas = Dlg.Ask(this, "Bajar consumo de Defender", "Carpetas a excluir del análisis en tiempo real, separadas por ;\n(usa solo carpetas de confianza: de programas conocidos, no de descargas)", @"C:\ProgramData\GigaTech", false);
+                if (carpetas == null) { l("Cancelado: no se cambió nada."); return; }
                 var paths = carpetas.Split(new[] { '\n', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
                 DefenderPolicy.LowImpact(paths, 3, l);
-            }, "Para equipos flojos (4 GB). Esto NO apaga Defender (sin otro antivirus, apagarlo del todo deja la PC expuesta y Windows lo reactiva solo consumiendo recursos). En su lugar deja la protección en tiempo real activa pero: programa el examen a las 3 de la madrugada con poca CPU y solo en reposo, QUITA los exámenes de recuperación que se lanzan al encender la PC (lo que más la ahoga), y excluye las carpetas de confianza que indiques. ¿Continuar?", false, 300);
-            AddAction("Quitar exclusiones y horario", delegate (Action<string> l) { DefenderPolicy.ClearLowImpact(l); }, null, false, 200);
+                System.Threading.Thread.Sleep(1000);
+                int lo = DefenderPolicy.LowImpactOn();
+                if (lo == 1) Result("Bajo consumo de Defender aplicado", "Examen a las 03:00 con poca CPU y solo en reposo, sin exámenes al encender. " + paths.Length + " carpeta(s) excluida(s). La protección en tiempo real sigue activa.", true);
+                else if (lo == 0) Result("No se aplicó el bajo consumo", "Windows rechazó los ajustes de Defender (puede ser la «Protección contra manipulaciones» o una directiva de la empresa). Las exclusiones sí quedaron.", false);
+                else Result("Bajo consumo: no se pudo comprobar", "No se pudo leer la configuración de Defender para confirmar los cambios (el servicio no responde). Revisa el registro.", false);
+            },"Para equipos flojos (4 GB). Esto NO apaga Defender (sin otro antivirus, apagarlo del todo deja la PC expuesta y Windows lo reactiva solo consumiendo recursos). En su lugar deja la protección en tiempo real activa pero: programa el examen a las 3 de la madrugada con poca CPU y solo en reposo, QUITA los exámenes de recuperación que se lanzan al encender la PC (lo que más la ahoga), y excluye las carpetas de confianza que indiques. ¿Continuar?", false, 300);
+            var bLowOff = AddAction("Quitar exclusiones y horario", delegate (Action<string> l) { DefenderPolicy.ClearLowImpact(l); }, null, false, 200);
+            Current(bLow, delegate { return lowOn == 1; }); Current(bLowOff, delegate { return lowOn == 0 && DefenderPolicy.Exclusions().Count == 0; });
             var bPause = AddAction("Pausar Defender por completo", delegate (Action<string> l)
             {
                 if (DefenderPolicy.TamperOn())
@@ -478,6 +498,7 @@ namespace CajaGigaTech
         }
 
         volatile int rt = -1;     // protección en tiempo real: 1 activa, 0 apagada, -1 no se sabe
+        volatile int lowOn = -1;  // ajustes de bajo consumo: 1 puestos, 0 no, -1 no se sabe
         volatile int fwOn, fwTotal;
         // 0 = nunca notificar, 5 = predeterminado, -1 = otro
         static int UacLevel()
@@ -556,6 +577,7 @@ namespace CajaGigaTech
                 r.Add(new Item("Microsoft Defender", "Protección en tiempo real", t("RealTimeProtectionEnabled") ? "✔ activa" : "apagada"));
                 string up; if (x.TryGetValue("AntivirusSignatureLastUpdated", out up) && up != "") r.Add(new Item("Microsoft Defender", "Firmas actualizadas", up));
             }
+            lowOn = DefenderPolicy.LowImpactOn();
             foreach (var it in DefenderPolicy.Describe()) r.Add(it);
             r.Add(new Item("Control de cuentas (UAC)", "Nivel", UacText()));
             string fw = Ps.Out("Get-NetFirewallProfile | Select-Object Name,Enabled | ConvertTo-Csv -NoTypeInformation", 60000, out e);
