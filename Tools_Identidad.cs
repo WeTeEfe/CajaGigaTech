@@ -60,7 +60,7 @@ namespace CajaGigaTech
             else k.SetValue(name, val.Trim(), RegistryValueKind.String);
         }
 
-        public IdentityForm() : base("Identidad del equipo", "Nombre, grupo de trabajo, imagen de usuario, fabricante y logo que muestra «Sistema»", 1000, 760)
+        public IdentityForm() : base("Identidad del equipo", "Nombre del equipo, grupo de trabajo, nombre e imagen de usuario, fabricante y logo de «Sistema»", 1000, 760)
         {
             // ---- campos
             var tbl = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 4, RowCount = 5, Height = Sc(5 * 36 + 20), Padding = new Padding(Sc(12), Sc(10), Sc(12), Sc(4)) };
@@ -80,12 +80,13 @@ namespace CajaGigaTech
             var bankBar = new Panel { Dock = DockStyle.Top, Height = Sc(40) };
             var lblBank = new Label { Text = "Banco de logos", AutoSize = true, Location = new Point(0, Sc(10)), ForeColor = Brand.Green, Font = Brand.Sub(10f) };
             var lblBankHint = new Label { Text = "elige uno y pulsa «Aplicar fabricante y logo»", AutoSize = true, ForeColor = Gris, Font = Brand.Body(8.25f) };
+            var bKnown = MiniBtn("Marcas conocidas", 0xE8B9, 150);
             var bAdd = MiniBtn("Agregar…", 0xE710, 102); var bDel = MiniBtn("Quitar", 0xE74D, 84); var bOpen = MiniBtn("Abrir carpeta", 0xE838, 126);
-            bankBar.Controls.AddRange(new Control[] { lblBank, lblBankHint, bAdd, bDel, bOpen });
+            bankBar.Controls.AddRange(new Control[] { lblBank, lblBankHint, bKnown, bAdd, bDel, bOpen });
             Action placeBank = delegate
             {
                 int x = bankBar.ClientSize.Width;
-                foreach (var b in new[] { bOpen, bDel, bAdd }) { x -= b.Width; b.Location = new Point(x, Sc(5)); x -= Sc(6); }
+                foreach (var b in new[] { bOpen, bDel, bAdd, bKnown }) { x -= b.Width; b.Location = new Point(x, Sc(5)); x -= Sc(6); }
                 lblBankHint.Location = new Point(lblBank.Right + Sc(6), Sc(13)); lblBankHint.Visible = lblBankHint.Right < x;
             };
             bankBar.Resize += delegate { placeBank(); };
@@ -100,7 +101,7 @@ namespace CajaGigaTech
             var cId = NewCard(bar, 0xE7F4, "Nombre y grupo", "Nombre del equipo, descripción y grupo de trabajo (campos de la izquierda).");
             var bIdent = CardMain(cId, "Aplicar nombre y grupo", 0xE73E);
 
-            var cPic = NewCard(bar, 0xE77B, "Imagen de usuario", null);
+            var cPic = NewCard(bar, 0xE77B, "Cuenta de usuario", null);
             pbUser = new Avatar { Location = new Point(Sc(12), cPic.Y + Sc(2)), Size = new Size(Sc(72), Sc(72)), BackColor = Brand.Panel, Cursor = Cursors.Hand };
             var lblUser = new Label { Text = "Cuenta", Location = new Point(Sc(96), cPic.Y + Sc(12)), AutoSize = true, ForeColor = Gris, Font = Brand.Body(8.25f), BackColor = Brand.Panel };
             cbUser = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(Sc(96), cPic.Y + Sc(32)), Width = Sc(142) };
@@ -108,6 +109,7 @@ namespace CajaGigaTech
             cPic.Y += Sc(84);
             var bPic = CardMain(cPic, "Cambiar imagen…", 0xE722);
             var bPicOff = CardQuiet(cPic, "Quitar imagen", 0xE74D);
+            var bRen = CardQuiet(cPic, "Cambiar nombre de usuario…", 0xE8AC);
             // resultado del ultimo cambio, a la vista dentro de la tarjeta
             lPicMsg = new Label { Location = new Point(Sc(12), cPic.Y + Sc(2)), Size = new Size(Sc(228), Sc(34)), Font = Brand.Body(8.25f), ForeColor = Gris, BackColor = Brand.Panel, Text = "Se aplica al pulsar «Aplicar imagen» en el editor." };
             cPic.Controls.Add(lPicMsg); cPic.Y += Sc(38); cPic.Height = cPic.Y + Sc(6);
@@ -115,6 +117,7 @@ namespace CajaGigaTech
             pbUser.Click += delegate { SetUserPic(); };
             bPic.Click += delegate { SetUserPic(); };
             bPicOff.Click += delegate { RemoveUserPic(); };
+            bRen.Click += delegate { RenameUser(); };
 
             var cOem = NewCard(bar, 0xE8EC, "Fabricante y logo", "Datos de la derecha y el logo que elijas en el banco.");
             var bOem = CardMain(cOem, "Aplicar fabricante y logo", 0xE73E);
@@ -132,11 +135,12 @@ namespace CajaGigaTech
             bIdent.Click += delegate { ApplyIdentity(); };
             bOem.Click += delegate { ApplyOem(); };
             bOemOff.Click += delegate { RemoveOem(); };
+            bKnown.Click += delegate { AddKnown(true); };
             bAdd.Click += delegate { AddImages(); };
             bDel.Click += delegate { DeleteImage(); };
             bOpen.Click += delegate { try { System.Diagnostics.Process.Start("explorer.exe", "\"" + BankDir + "\""); } catch (Exception ex) { st.Text = ex.Message; } };
             bRe.Click += delegate { LoadCurrent(); };
-            Shown += delegate { LoadCurrent(); LoadBank(); LoadUsers(); };
+            Shown += delegate { LoadCurrent(); AddKnown(false); LoadBank(); LoadUsers(); };
         }
 
         // ------------------------------------------------------------ piezas de la barra lateral
@@ -252,7 +256,8 @@ namespace CajaGigaTech
         // ------------------------------------------------------------ imagen de la cuenta de usuario
         class UserItem { public string Name, Sid; public override string ToString() { return Name; } }
 
-        void LoadUsers()
+        void LoadUsers() { LoadUsers(null); }
+        void LoadUsers(string keepSid)
         {
             cbUser.Items.Clear();
             string me = "", inter = "";
@@ -272,10 +277,22 @@ namespace CajaGigaTech
             catch { }
             if (me != "" && !cbUser.Items.Cast<UserItem>().Any(x => x.Sid == me)) cbUser.Items.Add(new UserItem { Name = Environment.UserName, Sid = me });   // cuenta de dominio
             int sel = -1;
-            for (int i = 0; i < cbUser.Items.Count; i++) if (string.Equals(((UserItem)cbUser.Items[i]).Name, inter, StringComparison.OrdinalIgnoreCase)) sel = i;
+            if (keepSid != null) for (int i = 0; i < cbUser.Items.Count; i++) if (((UserItem)cbUser.Items[i]).Sid == keepSid) sel = i;
+            if (sel < 0) for (int i = 0; i < cbUser.Items.Count; i++) if (string.Equals(((UserItem)cbUser.Items[i]).Name, inter, StringComparison.OrdinalIgnoreCase)) sel = i;
             if (sel < 0) for (int i = 0; i < cbUser.Items.Count; i++) if (((UserItem)cbUser.Items[i]).Sid == me) sel = i;
             if (sel < 0 && cbUser.Items.Count > 0) sel = 0;
             cbUser.SelectedIndex = sel;
+        }
+
+        // Mismo cambio de nombre que «Cuentas locales» (UserRename, en Tools_Seguridad.cs): conserva el SID y no toca C:\Users
+        void RenameUser()
+        {
+            var u = cbUser.SelectedItem as UserItem; if (u == null) { st.Text = "Elige primero una cuenta."; return; }
+            string nn; string msg = UserRename.Run(this, u.Sid, u.Name, out nn);
+            if (msg == null) return;
+            st.Text = msg;
+            if (nn != null) { PicMsg(true, "✔ Ahora se llama «" + nn + "». Se verá al cerrar sesión."); LoadUsers(u.Sid); }
+            else PicMsg(false, "✖ No se cambió el nombre (detalle abajo).");
         }
 
         void ShowUserPic()
@@ -407,6 +424,48 @@ namespace CajaGigaTech
             if (lv.Items.Count == 0) st.Text = "El banco está vacío: usa «Agregar imagen al banco…» (PNG, JPG, BMP o ICO). Carpeta: " + dir;
         }
 
+        // Guarda la imagen como BMP de 120x120 con fondo blanco (lo que muestra el Panel de control), centrada y con margen
+        static void SaveLogo(Image src, string dest, int margin)
+        {
+            using (var bmp = new Bitmap(120, 120, PixelFormat.Format24bppRgb))
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.White); g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.SmoothingMode = SmoothingMode.HighQuality; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                float box = 120 - 2 * margin, sc = Math.Min(box / src.Width, box / src.Height); float w = src.Width * sc, h = src.Height * sc;
+                g.DrawImage(src, (120 - w) / 2, (120 - h) / 2, w, h);
+                bmp.Save(dest, ImageFormat.Bmp);
+            }
+        }
+
+        // Logos de marcas conocidas que van dentro del .exe (assets\logos, recursos «marca_<Nombre>.png»).
+        // Se agregan solos la primera vez que se abre el banco; despues solo con el boton (asi no vuelven los que se quitaron a proposito).
+        // Nunca pisan un archivo del banco con el mismo nombre.
+        void AddKnown(bool manual)
+        {
+            string dir; try { dir = BankDir; } catch (Exception ex) { if (manual) st.Text = "No se pudo abrir el banco: " + ex.Message; return; }
+            string mark = Path.Combine(dir, ".conocidas");
+            if (!manual && File.Exists(mark)) return;
+            var asm = System.Reflection.Assembly.GetExecutingAssembly();
+            int added = 0, total = 0; string last = null;
+            foreach (string res in asm.GetManifestResourceNames().Where(r => r.StartsWith("marca_") && r.EndsWith(".png")).OrderBy(r => r))
+            {
+                total++;
+                string dest = Path.Combine(dir, res.Substring(6, res.Length - 10) + ".bmp");
+                if (File.Exists(dest)) continue;
+                try
+                {
+                    using (var s = asm.GetManifestResourceStream(res)) using (var im = Image.FromStream(s)) SaveLogo(im, dest, 10);
+                    added++; last = dest;
+                }
+                catch { }
+            }
+            try { File.WriteAllText(mark, ""); File.SetAttributes(mark, FileAttributes.Hidden); } catch { }
+            if (!manual) return;
+            LoadBank();
+            if (last != null) foreach (ListViewItem it in lv.Items) if ((string)it.Tag == last) { it.Selected = true; it.EnsureVisible(); }
+            st.Text = added > 0 ? added + " logo(s) de marcas conocidas agregado(s) al banco." : "Ya están en el banco los " + total + " logos de marcas conocidas.";
+        }
+
         void AddImages()
         {
             using (var d = new OpenFileDialog { Title = "Imágenes para el banco", Multiselect = true, Filter = "Imágenes|*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.gif|Todos|*.*" })
@@ -420,15 +479,7 @@ namespace CajaGigaTech
                         string name = Regex.Replace(Path.GetFileNameWithoutExtension(f), "[^\\w\\- ]", "_");
                         string dest = Path.Combine(BankDir, name + ".bmp"); int n = 2;
                         while (File.Exists(dest)) dest = Path.Combine(BankDir, name + "_" + (n++) + ".bmp");
-                        using (var src = f.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ? new Icon(f, 256, 256).ToBitmap() : LoadImg(f))
-                        using (var bmp = new Bitmap(120, 120, PixelFormat.Format24bppRgb))      // 120x120: lo que muestra el Panel de control
-                        using (var g = Graphics.FromImage(bmp))
-                        {
-                            g.Clear(Color.White); g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.SmoothingMode = SmoothingMode.HighQuality;
-                            float sc = Math.Min(120f / src.Width, 120f / src.Height); float w = src.Width * sc, h = src.Height * sc;
-                            g.DrawImage(src, (120 - w) / 2, (120 - h) / 2, w, h);
-                            bmp.Save(dest, ImageFormat.Bmp);
-                        }
+                        using (var src = f.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ? new Icon(f, 256, 256).ToBitmap() : LoadImg(f)) SaveLogo(src, dest, 0);
                         ok++; last = dest;
                     }
                     catch (Exception ex) { st.Text = "No se pudo agregar «" + Path.GetFileName(f) + "»: " + ex.Message; }

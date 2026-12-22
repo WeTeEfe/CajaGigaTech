@@ -29,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.33.5";
+        public const string Version = "1.33.6";
 
         public static void About(IWin32Window owner)
         {
@@ -59,7 +59,7 @@ namespace CajaGigaTech
             new Tool("win11", "Sistema", "Compatibilidad con Windows 11", "TPM, Secure Boot, UEFI, CPU, RAM y disco", delegate { return new ReportForm("Compatibilidad con Windows 11", "Comprueba si el equipo puede pasar a Windows 11", Win11Check.Run, 900, 640, Win11Check.Verdict); }),
             new Tool("bsod", "Sistema", "Pantallazos azules", "Qué código falló, cuándo y qué hacer", delegate { return new ReportForm("Pantallazos azules", "Historial de pantallazos azules y apagados inesperados", Bsod.Run, 860, 640); }),
             new Tool("diag", "Sistema", "Recolectar Diagnóstico", "Informe del equipo para soporte", delegate { return new DiagForm(); }),
-            new Tool("identity", "Sistema", "Identidad del equipo", "Nombre, grupo de trabajo, imagen de usuario, fabricante y logo de «Sistema»", delegate { return new IdentityForm(); }),
+            new Tool("identity", "Sistema", "Identidad del equipo", "Nombre del equipo, grupo, nombre e imagen de usuario, fabricante y logo", delegate { return new IdentityForm(); }),
             // ---- Discos
             new Tool("search", "Discos", "Buscador de archivos", "Búsqueda instantánea con vista previa", delegate { return new FileSearchForm(); }),
             new Tool("space", "Discos", "Mapa de espacio", "Qué carpetas ocupan más (bloques)", delegate { return new SpaceForm(); }),
@@ -89,7 +89,7 @@ namespace CajaGigaTech
             new Tool("restore", "Respaldos", "Restauración y registro", "Punto de restauración y respaldo del registro", delegate { return new RestoreForm(); }),
             // ---- Seguridad
             new Tool("security", "Seguridad", "Defender, UAC y Firewall", "Ver y cambiar las protecciones de Windows", delegate { return new SecurityForm(); }),
-            new Tool("accounts", "Seguridad", "Cuentas locales", "Activar, contraseñas, permisos y cuentas nuevas", delegate { return new AccountsForm(); }),
+            new Tool("accounts", "Seguridad", "Cuentas locales", "Activar, contraseñas, permisos, cambiar nombre y cuentas nuevas", delegate { return new AccountsForm(); }),
             new Tool("usbfix", "Seguridad", "Recuperar USB", "Quita el virus de accesos directos y devuelve los archivos ocultos", delegate { return new UsbFixForm(); }),
             new Tool("hosts", "Seguridad", "Editor de hosts", "Redirige o bloquea nombres de sitios", delegate { return new HostsForm(); }),
             // ---- Red

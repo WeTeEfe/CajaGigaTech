@@ -10,6 +10,7 @@ $marca = "/resource:$p\assets\logo_icono.png,logo_icono.png","/resource:$p\asset
          "/resource:$p\assets\Quadrillion-Sb.otf,Quadrillion-Sb.otf","/resource:$p\assets\Arboria-Medium.otf,Arboria-Medium.otf",
          "/resource:$p\CAMBIOS.md,CAMBIOS.md","/resource:$p\assets\oui.gz,oui.gz"   # Novedades (GigaBox.cs: Cambios)
 $marca += Get-ChildItem "$p\assets\kit\*.png" -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),kit_$($_.Name)" }
+$marca += Get-ChildItem "$p\assets\logos\*.png" -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),marca_$($_.Name)" }   # banco de logos: marcas conocidas (Identidad del equipo)
 $marca += Get-ChildItem "$p\assets\scripts\*.ps1" -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),script_$($_.Name)" }   # herramientas que son scripts (Diagnóstico, Impresoras)
 # Calculadora: se vuelve a generar desde su proyecto (versión pequeña que usa el .NET 8 del equipo); si no se puede, se usa la que ya está en assets\apps
 $calc = Join-Path (Split-Path $p) "Calculadora\Calculadora.csproj"

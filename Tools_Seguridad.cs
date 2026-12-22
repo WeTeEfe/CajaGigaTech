@@ -737,6 +737,61 @@ namespace CajaGigaTech
     }
 
     // ============================================================ CUENTAS LOCALES
+    // ============================================================ CAMBIAR NOMBRE DE UNA CUENTA LOCAL
+    // Renombra la cuenta SIN crear otra: el SID no cambia, y los permisos y propietarios de los archivos van atados al SID,
+    // asi que todo lo que era de la cuenta sigue siendo suyo (a diferencia de crear un usuario nuevo y mover los archivos).
+    // Lo usan «Cuentas locales» e «Identidad del equipo». Devuelve el mensaje para la barra de estado, o null si se cancelo.
+    static class UserRename
+    {
+        const string WinlogonKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
+
+        public static string Run(IWin32Window owner, string sid, string oldName, out string newName)
+        {
+            newName = null;
+            string nn = Dlg.Ask(owner, "Cambiar nombre de usuario", "Nuevo nombre para «" + oldName + "»:", oldName, false); if (nn == null) return null; nn = nn.Trim();
+            if (nn.Length == 0 || nn.Length > 20 || nn.IndexOfAny("\"/\\[]:;|=,+*?<>@".ToCharArray()) >= 0 || nn.EndsWith("."))
+                return "Nombre no válido: máximo 20 caracteres y sin \" / \\ [ ] : ; | = , + * ? < > @";
+            if (nn == oldName) return "Es el mismo nombre.";
+            if (!string.Equals(nn, oldName, StringComparison.OrdinalIgnoreCase))
+                try
+                {
+                    using (var ctx = new PrincipalContext(ContextType.Machine))
+                    using (var other = Principal.FindByIdentity(ctx, IdentityType.SamAccountName, nn))
+                        if (other != null && other.Sid.Value != sid) return "Ya existe una cuenta o grupo llamado «" + nn + "».";
+                }
+                catch { }
+            if (GigaBox.Show(owner, "«" + oldName + "» pasará a llamarse «" + nn + "».\n\n• La cuenta conserva su identidad interna (SID): sus archivos y permisos siguen siendo suyos.\n• La carpeta C:\\Users\\" + oldName + " mantiene su nombre (es lo normal y funciona bien; renombrarla a mano suele romper programas).\n• Si la cuenta tiene la sesión abierta, el cambio se ve al cerrar sesión.\n\n¿Continuar?",
+                "Cambiar nombre de usuario", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return null;
+            // Autologin: si Winlogon tiene el nombre viejo como usuario de inicio automatico, el arranque automatico fallaria tras renombrar.
+            bool autoLogin = false;
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(WinlogonKey))
+                    if (k != null)
+                        autoLogin = Convert.ToString(k.GetValue("AutoAdminLogon") ?? "0") == "1" && string.Equals(Convert.ToString(k.GetValue("DefaultUserName") ?? ""), oldName, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { }
+            bool fixAuto = autoLogin && GigaBox.Show(owner, "«" + oldName + "» tiene el inicio de sesión automático activado con ese nombre.\n\nSi no se actualiza, Windows no podrá iniciar sesión solo tras el cambio.\n\n¿Actualizar también el usuario del inicio automático a «" + nn + "»?",
+                "Inicio de sesión automático", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+            string e; string o = Ps.Out("$ErrorActionPreference='Stop'; try { Get-LocalUser -SID '" + Ps.Q(sid) + "' | Rename-LocalUser -NewName '" + Ps.Q(nn) + "'; $n = Get-LocalUser -SID '" + Ps.Q(sid) + "'; 'OK|' + $n.Name + '|' + $n.SID.Value } catch { 'ERR|' + $_.Exception.Message }", 60000, out e);
+            string line = o.Replace("\r", "").Split('\n').FirstOrDefault(x => x.StartsWith("OK|") || x.StartsWith("ERR|")) ?? "";
+            if (!line.StartsWith("OK|"))
+                return "No se pudo: " + (line.Length > 4 ? line.Substring(4) : (e != "" ? e : o.Trim())) + " (las cuentas ligadas a un correo Microsoft se renombran desde la cuenta en línea).";
+            var p = line.Split('|'); newName = p[1];
+            string autoMsg = "";
+            if (autoLogin)
+            {
+                if (fixAuto)
+                {
+                    try { using (var k = Registry.LocalMachine.OpenSubKey(WinlogonKey, true)) k.SetValue("DefaultUserName", p[1], RegistryValueKind.String); autoMsg = " Inicio automático actualizado."; }
+                    catch (Exception ex) { autoMsg = " No se pudo actualizar el inicio automático (" + ex.Message + ")."; }
+                }
+                else autoMsg = " Aviso: el inicio automático sigue con el nombre viejo.";
+            }
+            return (p[2] == sid ? "Listo: «" + oldName + "» ahora es «" + p[1] + "». Mismo SID, así que los archivos conservan su propietario." : "Renombrada, pero el SID cambió (revisa la cuenta).") + autoMsg;
+        }
+    }
+
     class AccountsForm : ToolBase
     {
         const string AdminSid = "S-1-5-32-544", UsersSid = "S-1-5-32-545";
@@ -857,57 +912,12 @@ namespace CajaGigaTech
             LoadList();
         }
 
-        // Renombra la cuenta SIN crear otra: el SID no cambia, y los permisos y propietarios de los archivos van atados al SID,
-        // asi que todo lo que era de la cuenta sigue siendo suyo (a diferencia de crear un usuario nuevo y mover los archivos).
         void RenameUser()
         {
             var s = Sel(); if (s == null) return;
-            string nn = Dlg.Ask(this, "Cambiar nombre de usuario", "Nuevo nombre para «" + s[1] + "»:", s[1], false); if (nn == null) return; nn = nn.Trim();
-            if (nn.Length == 0 || nn.Length > 20 || nn.IndexOfAny("\"/\\[]:;|=,+*?<>@".ToCharArray()) >= 0 || nn.EndsWith("."))
-            { st.Text = "Nombre no válido: máximo 20 caracteres y sin \" / \\ [ ] : ; | = , + * ? < > @"; return; }
-            if (string.Equals(nn, s[1], StringComparison.OrdinalIgnoreCase) && nn == s[1]) { st.Text = "Es el mismo nombre."; return; }
-            foreach (var other in lv.Cards) if (other != lv.Selected && string.Equals(other.Title, nn, StringComparison.OrdinalIgnoreCase)) { st.Text = "Ya existe una cuenta llamada «" + nn + "»."; return; }
-            if (GigaBox.Show(this, "«" + s[1] + "» pasará a llamarse «" + nn + "».\n\n• La cuenta conserva su identidad interna (SID): sus archivos y permisos siguen siendo suyos.\n• La carpeta C:\\Users\\" + s[1] + " mantiene su nombre (es lo normal y funciona bien; renombrarla a mano suele romper programas).\n• Si la cuenta tiene la sesión abierta, el cambio se ve al cerrar sesión.\n\n¿Continuar?",
-                "Cambiar nombre de usuario", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            // Autologin: si Winlogon tiene el nombre viejo como usuario de inicio automatico, el arranque automatico fallaria tras renombrar.
-            const string WinlogonKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
-            bool autoLogin = false;
-            try
-            {
-                using (var k = Registry.LocalMachine.OpenSubKey(WinlogonKey))
-                {
-                    if (k != null)
-                    {
-                        string al = Convert.ToString(k.GetValue("AutoAdminLogon") ?? "0");
-                        string du = Convert.ToString(k.GetValue("DefaultUserName") ?? "");
-                        autoLogin = al == "1" && string.Equals(du, s[1], StringComparison.OrdinalIgnoreCase);
-                    }
-                }
-            }
-            catch { }
-            bool fixAuto = false;
-            if (autoLogin)
-                fixAuto = GigaBox.Show(this, "«" + s[1] + "» tiene el inicio de sesión automático activado con ese nombre.\n\nSi no se actualiza, Windows no podrá iniciar sesión solo tras el cambio.\n\n¿Actualizar también el usuario del inicio automático a «" + nn + "»?",
-                    "Inicio de sesión automático", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
-            string e; string o = Ps.Out("$ErrorActionPreference='Stop'; try { Get-LocalUser -SID '" + Ps.Q(s[0]) + "' | Rename-LocalUser -NewName '" + Ps.Q(nn) + "'; $n = Get-LocalUser -SID '" + Ps.Q(s[0]) + "'; 'OK|' + $n.Name + '|' + $n.SID.Value } catch { 'ERR|' + $_.Exception.Message }", 60000, out e);
-            string line = o.Replace("\r", "").Split('\n').FirstOrDefault(x => x.StartsWith("OK|") || x.StartsWith("ERR|")) ?? "";
-            if (line.StartsWith("OK|"))
-            {
-                var p = line.Split('|');
-                string autoMsg = "";
-                if (autoLogin)
-                {
-                    if (fixAuto)
-                    {
-                        try { using (var k = Registry.LocalMachine.OpenSubKey(WinlogonKey, true)) { k.SetValue("DefaultUserName", p[1], RegistryValueKind.String); } autoMsg = " Inicio automático actualizado."; }
-                        catch (Exception ex) { autoMsg = " No se pudo actualizar el inicio automático (" + ex.Message + ")."; }
-                    }
-                    else autoMsg = " Aviso: el inicio automático sigue con el nombre viejo.";
-                }
-                st.Text = (p[2] == s[0] ? "Listo: «" + s[1] + "» ahora es «" + p[1] + "». Mismo SID, así que los archivos conservan su propietario." : "Renombrada, pero el SID cambió (revisa la cuenta).") + autoMsg;
-            }
-            else st.Text = "No se pudo: " + (line.Length > 4 ? line.Substring(4) : (e != "" ? e : o.Trim())) + " (las cuentas ligadas a un correo Microsoft se renombran desde la cuenta en línea).";
-            LoadList();
+            string nn; string msg = UserRename.Run(this, s[0], s[1], out nn);
+            if (msg == null) return;
+            st.Text = msg; LoadList();
         }
 
         void NewAccount()
