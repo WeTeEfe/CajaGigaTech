@@ -29,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.33.6";
+        public const string Version = "1.33.7";
 
         public static void About(IWin32Window owner)
         {
@@ -357,6 +357,7 @@ namespace CajaGigaTech
             try { AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false); AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Crash.Install();                                                               // errores no controlados → crasheos-caja.log (UiWatch.cs)
             Cambios.Recurso = "CAMBIOS.md";                                                // GigaBox.cs compartido: nombre, versión y
             Cambios.Configurar("Caja de Herramientas", AppInfo.Version, "CajaGigaTech");   // dónde anota la versión vista
             if (args.Length >= 2 && args[0] == "--run")

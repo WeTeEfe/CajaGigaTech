@@ -2,6 +2,9 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.33.7
+- **Si algo falla, la Caja ya no se cierra sin avisar.** Antes, un error inesperado en una herramienta mostraba el cuadro gris de Windows y la Caja se cerraba sin dejar rastro. Ahora avisa con un mensaje propio, sigue abierta y anota el detalle (versión, ventanas abiertas y dónde falló) en `%LOCALAPPDATA%\GigaTech\crasheos-caja.log`, para poder encontrar y corregir la causa.
+
 ## 1.33.6
 - **Identidad del equipo: ahora también cambia el nombre de usuario.** La tarjeta «Imagen de usuario» pasa a ser «Cuenta de usuario» y trae «Cambiar nombre de usuario…». Es el mismo cambio que en «Cuentas locales»: la cuenta conserva su identidad (SID), sus archivos y permisos siguen siendo suyos, la carpeta `C:\Users` no se toca y, si tenía inicio de sesión automático, ofrece actualizarlo. Ahora avisa también si el nombre nuevo ya lo usa otra cuenta o un grupo.
 - **Banco de logos con marcas conocidas.** Vienen incluidos 27 logos (Acer, AMD, Apple, ASRock, ASUS, Biostar, Compaq, Dell, Dynabook, Fujitsu, Gigabyte, Honor, HP, Huawei, Intel, Lenovo, LG, Medion, Microsoft, MSI, Panasonic, Razer, Samsung, Sony, Toshiba, Xiaomi y Zotac). Se agregan solos la primera vez que abres el banco; el botón «Marcas conocidas» repone los que falten. Nunca reemplazan un logo tuyo con el mismo nombre, y los que quites no vuelven solos.
