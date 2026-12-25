@@ -29,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.33.8";
+        public const string Version = "1.34.0";
 
         public static void About(IWin32Window owner)
         {
@@ -60,6 +60,7 @@ namespace CajaGigaTech
             new Tool("bsod", "Sistema", "Pantallazos azules", "Qué código falló, cuándo y qué hacer", delegate { return new ReportForm("Pantallazos azules", "Historial de pantallazos azules y apagados inesperados", Bsod.Run, 860, 640); }),
             new Tool("diag", "Sistema", "Recolectar Diagnóstico", "Informe del equipo para soporte", delegate { return new DiagForm(); }),
             new Tool("identity", "Sistema", "Identidad del equipo", "Nombre del equipo, grupo, nombre e imagen de usuario, fabricante y logo", delegate { return new IdentityForm(); }),
+            new Tool("sensors", "Sistema", "Temperaturas y pila", "Procesador, gráfica, ventiladores y pila de la placa, en vivo", delegate { return new SensorForm(); }),
             // ---- Discos
             new Tool("search", "Discos", "Buscador de archivos", "Búsqueda instantánea con vista previa", delegate { return new FileSearchForm(); }),
             new Tool("space", "Discos", "Mapa de espacio", "Qué carpetas ocupan más (bloques)", delegate { return new SpaceForm(); }),
@@ -318,6 +319,7 @@ namespace CajaGigaTech
             }
             switch (id)     // herramientas nuevas (los glifos se escriben con \u para no depender de la codificación)
             {
+                case "sensors": c = "\uE9CA"; break;
                 case "assoc": c = "\uE7AC"; break;
                 case "ipcfg": c = "\uE968"; break;
                 case "optimize": c = "\uE9F5"; break;

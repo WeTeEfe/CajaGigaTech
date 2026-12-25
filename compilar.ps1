@@ -26,7 +26,14 @@ if ((Test-Path $calc) -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 }
 $marca += Get-ChildItem "$p\assets\apps\*.exe" -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),app_$($_.Name)" }      # programas nuestros incluidos (Calculadora)
 New-Item -ItemType Directory -Force "$p\build" | Out-Null
-& $csc /nologo /target:winexe /codepage:65001 /platform:anycpu /win32icon:"$p\icono.ico" /win32manifest:"$p\app.manifest" $refs $marca /out:"$p\build\CajaGigaTech.exe" "$p\Program.cs" "$p\Brand.cs" "$p\InfoHardware.cs" "$p\OfficeRemover.cs" "$p\DiskTools.cs" "$p\DiskHealthView.cs" "$p\Treemap.cs" "$p\FileIndex.cs" "$p\DesignThumb.cs" "$p\UiWatch.cs" "$p\FileSearch.cs" "$p\Tools_Base.cs" "$p\ItemsView.cs" "$p\Cards.cs" "$p\Tools_Cards.cs" "$p\Tools_Kit.cs" "$p\Tools_Net.cs" "$p\Tools_Ip.cs" "$p\Tools_Maint.cs" "$p\UninstallWizard.cs" "$p\UninstallForm.cs" "$p\LeftoversView.cs" "$p\InstallTracker.cs" "$p\StartupTools.cs" "$p\Tools_Misc.cs" "$p\Tools_Soporte.cs" "$p\Tools_Seguridad.cs" "$p\Tools_Identidad.cs" "$p\ContextMenu.cs" "$p\Installer.cs" "$p\Tools_Assoc.cs" "$p\Tools_Usb.cs" "$p\LongPaths.cs" "$p\Tools_DrvClean.cs" "$p\AllToolsView.cs" "$p\Tools_Integradas.cs" "$p\GigaBox.cs" "$p\Actualizar.cs" "$p\Tools_Optimizar.cs" "$p\Tools_Perfiles.cs"
+# Sensores (Temperaturas y pila): las DLL de assets\sensores van dentro del .exe, comprimidas con gzip
+$refs += "/r:$p\assets\sensores\LibreHardwareMonitorLib.dll"
+foreach ($d in Get-ChildItem "$p\assets\sensores\*.dll") {
+    $gz = "$p\build\$($d.Name).gz"; $sal = [IO.File]::Create($gz); $z = New-Object IO.Compression.GZipStream($sal, [IO.Compression.CompressionMode]::Compress)
+    $b = [IO.File]::ReadAllBytes($d.FullName); $z.Write($b, 0, $b.Length); $z.Close(); $sal.Close()
+    $marca += "/resource:$gz,sensor_$($d.Name).gz"
+}
+& $csc /nologo /target:winexe /codepage:65001 /platform:anycpu /win32icon:"$p\icono.ico" /win32manifest:"$p\app.manifest" $refs $marca /out:"$p\build\CajaGigaTech.exe" "$p\Program.cs" "$p\Brand.cs" "$p\InfoHardware.cs" "$p\OfficeRemover.cs" "$p\DiskTools.cs" "$p\DiskHealthView.cs" "$p\Treemap.cs" "$p\FileIndex.cs" "$p\DesignThumb.cs" "$p\UiWatch.cs" "$p\FileSearch.cs" "$p\Tools_Base.cs" "$p\ItemsView.cs" "$p\Cards.cs" "$p\Tools_Cards.cs" "$p\Tools_Kit.cs" "$p\Tools_Net.cs" "$p\Tools_Ip.cs" "$p\Tools_Maint.cs" "$p\UninstallWizard.cs" "$p\UninstallForm.cs" "$p\LeftoversView.cs" "$p\InstallTracker.cs" "$p\StartupTools.cs" "$p\Tools_Misc.cs" "$p\Tools_Soporte.cs" "$p\Tools_Seguridad.cs" "$p\Tools_Identidad.cs" "$p\ContextMenu.cs" "$p\Installer.cs" "$p\Tools_Assoc.cs" "$p\Tools_Usb.cs" "$p\LongPaths.cs" "$p\Tools_DrvClean.cs" "$p\AllToolsView.cs" "$p\Tools_Integradas.cs" "$p\GigaBox.cs" "$p\Actualizar.cs" "$p\Tools_Optimizar.cs" "$p\Tools_Perfiles.cs" "$p\Tools_Sensores.cs"
 if ($LASTEXITCODE -ne 0) { throw "fallo la compilacion" }
 if (-not $SinCopiar) { Copy-Item "$p\build\CajaGigaTech.exe" "$rel\CajaGigaTech.exe" -Force }
 

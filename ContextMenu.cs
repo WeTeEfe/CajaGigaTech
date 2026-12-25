@@ -84,7 +84,7 @@ namespace CajaGigaTech
             { "Red", "imageres.dll,20" }, { "Rendimiento", "imageres.dll,144" }, { "Utilidades", "imageres.dll,124" } };
         public static readonly Dictionary<string, string> ToolIcons = new Dictionary<string, string> {
             // Sistema
-            { "hw", "imageres.dll,104" }, { "report", "imageres.dll,85" }, { "licenses", "shell32.dll,44" }, { "win11", "imageres.dll,1" }, { "bsod", "imageres.dll,102" }, { "diag", "imageres.dll,62" },
+            { "hw", "imageres.dll,104" }, { "report", "imageres.dll,85" }, { "licenses", "shell32.dll,44" }, { "win11", "imageres.dll,1" }, { "bsod", "imageres.dll,102" }, { "sensors", "imageres.dll,144" }, { "diag", "imageres.dll,62" },
             // Disco
             { "search", "imageres.dll,168" }, { "space", "imageres.dll,187" }, { "diskhealth", "imageres.dll,23" }, { "backup", "imageres.dll,277" },
             // Mantenimiento

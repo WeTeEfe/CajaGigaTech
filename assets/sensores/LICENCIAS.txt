@@ -1,0 +1,8 @@
+Librerías de lectura de sensores incluidas sin modificar (salen del ZIP oficial de LibreHardwareMonitor 0.9.6, compilación para .NET Framework 4.7.2):
+
+- LibreHardwareMonitorLib   MPL 2.0      https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6
+- DiskInfoToolkit, RAMSPDToolkit-NDD, BlackSharp.Core   dependencias de la anterior   https://github.com/Blacktempel
+- HidSharp                  Apache 2.0   https://www.zer7.com/software/hidsharp
+- System.Memory, System.Buffers, System.Numerics.Vectors, System.Runtime.CompilerServices.Unsafe   MIT   https://github.com/dotnet
+
+PawnIO (driver, GPL 2) NO va incluido: la Caja baja el instalador oficial desde https://github.com/namazso/PawnIO.Setup solo si el técnico acepta.

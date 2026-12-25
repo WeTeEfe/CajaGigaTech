@@ -201,6 +201,7 @@ namespace CajaGigaTech
             var r = new List<Item>();
             r.Add(new Item("Equipo", "Nombre", Environment.MachineName)); r.Add(new Item("Equipo", "Usuario", Environment.UserName)); r.Add(new Item("Equipo", "Fecha del informe", DateTime.Now.ToString("dd/MM/yyyy HH:mm")));
             try { r.AddRange(Collector.Collect()); } catch { }
+            try { r.AddRange(SensorEngine.Collect()); } catch { }
             try { r.AddRange(DiskHealth.Collect()); } catch { }
             foreach (var a in NetUtil.ActiveAdapters())
                 r.Add(new Item("Red", a.Name, NetUtil.Ipv4(a) + "   MAC " + string.Join(":", a.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2")).ToArray()) + (NetUtil.Gateway(a) != "" ? "   puerta " + NetUtil.Gateway(a) : "")));

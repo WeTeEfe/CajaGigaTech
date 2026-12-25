@@ -15,4 +15,8 @@ La última versión está en [Releases](https://github.com/WeTeEfe/CajaGigaTech/
 
 `release.ps1 [versión]` publica una versión nueva: sube la versión, compila, copia a `Desktop\Release`, hace commit y etiqueta, y crea el Release en GitHub con las notas de `CAMBIOS.md`.
 
+## Componentes de terceros
+
+«Temperaturas y pila» usa [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) 0.9.6 (MPL 2.0), sin modificar; detalle en `assets/sensores/LICENCIAS.txt`. El driver [PawnIO](https://pawnio.eu) no va incluido: se descarga del sitio oficial solo si el técnico acepta.
+
 © GigaTech

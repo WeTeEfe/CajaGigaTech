@@ -2,6 +2,12 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.34.0
+- **Herramienta nueva «Temperaturas y pila» (pestaña Sistema).** Muestra en vivo la temperatura del procesador y de la gráfica, la velocidad de los ventiladores y el voltaje de la pila de la placa, con el valor máximo y un veredicto: todo normal, caliente o pila por cambiar. También sale en el Informe completo.
+  - Oculta las lecturas imposibles que dan las entradas de la placa sin sensor conectado.
+  - Si el equipo no informa el voltaje de la pila (casi todas las laptops), busca en el registro de Windows saltos de fecha, un indicio de pila agotada.
+  - El procesador, los ventiladores y la pila necesitan el driver PawnIO (Windows 10 u 11 de 64 bits). La Caja pregunta antes de instalarlo, descarga el oficial, comprueba que sea auténtico y al cerrar ofrece quitarlo.
+
 ## 1.33.8
 - **«Bajar consumo de Defender» ahora avisa y queda marcado.** El cuadro que pide las carpetas a excluir podía quedar escondido detrás de la ventana, y entonces la acción se quedaba esperando sin avisar nada. Ahora se abre siempre delante; al terminar se comprueba si Windows aceptó los ajustes y se avisa de una forma u otra (aplicado, o rechazado por la «Protección contra manipulaciones» o por una directiva). Cuando está puesto, el botón sale marcado como «actual» y el estado muestra «Bajo consumo: ✔ puesto».
 
