@@ -218,7 +218,7 @@ namespace CajaGigaTech
         bool logOpen; ToolTip tips = new ToolTip();
         public Func<List<Item>> StateProvider;
         // Veredicto opcional sacado del estado: se muestra en un banner grande arriba (gira mientras se lee el estado)
-        public Func<List<Item>, Verdict> VerdictProvider; protected string BusyTitle = "Revisando…", BusyLine = "Leyendo el estado del equipo"; VerdictBanner banner;
+        public Func<List<Item>, Verdict> VerdictProvider; protected string BusyTitle = "Revisando…", BusyLine = "Leyendo el estado del equipo"; protected VerdictBanner banner;
 
         // ---- Resultado de la acción en curso (lo muestra el aviso de «Terminado»)
         List<string> runLines = new List<string>(); string resTitle, resDetail; bool resOk = true, resSet;
@@ -351,6 +351,12 @@ namespace CajaGigaTech
             };
             btns.Controls.Add(b); if (IsHandleCreated) FitButtons();
             return b;
+        }
+        // Botón para detener la acción en curso: solo se puede pulsar mientras hay una (la acción lo activa y desactiva)
+        protected Button AddStop(string text, Action stop)
+        {
+            var b = Btn(text, false, 256); b.Margin = new Padding(Sc(4), Sc(3), Sc(4), Sc(3)); b.TextAlign = ContentAlignment.MiddleLeft; b.Padding = new Padding(Sc(8), 0, Sc(4), 0); b.Enabled = false;
+            b.Click += delegate { b.Enabled = false; stop(); }; btns.Controls.Add(b); return b;
         }
         // Titulo de grupo en la columna de acciones (ordena los botones por tema)
         public void AddGroup(string title)

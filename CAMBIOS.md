@@ -2,6 +2,15 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.35.0
+- **Límite de CPU: prueba larga de 3 minutos que dice qué frena al procesador.** Lo pone al 100 % con una carga pesada y muestra en vivo temperatura, velocidad y vatios. Al final da la causa más probable: calor, cargador o límite de energía, plan de Windows, o que aguanta bien. Se detiene sola antes del límite de temperatura y también a mano. Necesita el driver PawnIO (se instala desde «Temperaturas y pila»). La medición de 5 segundos y la comparación de cargadores muestran también esos datos.
+- **Temperaturas y pila: batería de la laptop.** Cuánta capacidad conserva frente a la de fábrica, ciclos y estado de carga.
+- **Temperaturas y pila: «Grabar registro».** Guarda las lecturas cada 2 segundos en un archivo para Excel; si el equipo se apaga de golpe, queda la última lectura.
+- **Temperaturas y pila: aviso de ventilador parado.** Si uno que giraba baja a 0 RPM con el procesador o la gráfica calientes, lo marca en rojo y lo pone en el veredicto.
+- **Temperaturas y pila: más datos de la gráfica.** Uso, velocidad y memoria de video ocupada (y consumo, si lo informa).
+- **Info de Hardware: tiempos de cada módulo de RAM** (p. ej. CL16-18-18-39), si el driver PawnIO ya está instalado.
+- Corregido: con dos ventanas leyendo sensores a la vez, cerrar una podía dejar a la otra sin datos o cerrar la Caja.
+
 ## 1.34.0
 - **Herramienta nueva «Temperaturas y pila» (pestaña Sistema).** Muestra en vivo la temperatura del procesador y de la gráfica, la velocidad de los ventiladores y el voltaje de la pila de la placa, con el valor máximo y un veredicto: todo normal, caliente o pila por cambiar. También sale en el Informe completo.
   - Oculta las lecturas imposibles que dan las entradas de la placa sin sensor conectado.

@@ -27,7 +27,7 @@ if ((Test-Path $calc) -and (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 $marca += Get-ChildItem "$p\assets\apps\*.exe" -ErrorAction SilentlyContinue | ForEach-Object { "/resource:$($_.FullName),app_$($_.Name)" }      # programas nuestros incluidos (Calculadora)
 New-Item -ItemType Directory -Force "$p\build" | Out-Null
 # Sensores (Temperaturas y pila): las DLL de assets\sensores van dentro del .exe, comprimidas con gzip
-$refs += "/r:$p\assets\sensores\LibreHardwareMonitorLib.dll"
+$refs += "/r:$p\assets\sensores\LibreHardwareMonitorLib.dll", "/r:$p\assets\sensores\System.Numerics.Vectors.dll", "/r:System.Numerics.dll"
 foreach ($d in Get-ChildItem "$p\assets\sensores\*.dll") {
     $gz = "$p\build\$($d.Name).gz"; $sal = [IO.File]::Create($gz); $z = New-Object IO.Compression.GZipStream($sal, [IO.Compression.CompressionMode]::Compress)
     $b = [IO.File]::ReadAllBytes($d.FullName); $z.Write($b, 0, $b.Length); $z.Close(); $sal.Close()

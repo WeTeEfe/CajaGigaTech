@@ -29,7 +29,7 @@ namespace CajaGigaTech
     // Única fuente de la versión: súbela aquí en cada entrega (y anótala en CAMBIOS.md y en el commit/tag de git)
     static class AppInfo
     {
-        public const string Version = "1.34.0";
+        public const string Version = "1.35.0";
 
         public static void About(IWin32Window owner)
         {
@@ -60,7 +60,7 @@ namespace CajaGigaTech
             new Tool("bsod", "Sistema", "Pantallazos azules", "Qué código falló, cuándo y qué hacer", delegate { return new ReportForm("Pantallazos azules", "Historial de pantallazos azules y apagados inesperados", Bsod.Run, 860, 640); }),
             new Tool("diag", "Sistema", "Recolectar Diagnóstico", "Informe del equipo para soporte", delegate { return new DiagForm(); }),
             new Tool("identity", "Sistema", "Identidad del equipo", "Nombre del equipo, grupo, nombre e imagen de usuario, fabricante y logo", delegate { return new IdentityForm(); }),
-            new Tool("sensors", "Sistema", "Temperaturas y pila", "Procesador, gráfica, ventiladores y pila de la placa, en vivo", delegate { return new SensorForm(); }),
+            new Tool("sensors", "Sistema", "Temperaturas y pila", "Procesador, gráfica, ventiladores, pila y batería, en vivo", delegate { return new SensorForm(); }),
             // ---- Discos
             new Tool("search", "Discos", "Buscador de archivos", "Búsqueda instantánea con vista previa", delegate { return new FileSearchForm(); }),
             new Tool("space", "Discos", "Mapa de espacio", "Qué carpetas ocupan más (bloques)", delegate { return new SpaceForm(); }),
@@ -104,7 +104,7 @@ namespace CajaGigaTech
             // ---- Rendimiento
             new Tool("optimize", "Rendimiento", "Optimizar Windows", "Las optimizaciones del Windows personalizado de GigaTech, con deshacer", delegate { return new OptimizarForm(); }),
             new Tool("tweaks", "Rendimiento", "Ajustes rápidos", "Energía, hibernación, núcleos, efectos y rutas largas", delegate { return new TweaksForm(); }),
-            new Tool("cpulimit", "Rendimiento", "Límite de CPU", "Mide si un cargador débil limita la velocidad", delegate { return new CpuLimitForm(); }),
+            new Tool("cpulimit", "Rendimiento", "Límite de CPU", "Mide si el calor o un cargador débil limitan la velocidad", delegate { return new CpuLimitForm(); }),
             new Tool("nosleep", "Rendimiento", "Sin Suspensión", "Para LDPlayer: evita que el equipo se duerma mientras esté abierto", delegate { return new NoSleepForm(); }),
             // ---- Utilidades
             new Tool("quick", "Utilidades", "Herramientas de Windows", "Accesos rápidos y acciones de un clic", delegate { return new QuickToolsForm(); }),

@@ -40,7 +40,7 @@ namespace CajaGigaTech
     }
     class HwMod
 {
-    public string Loc = "", Type = "", Form = "", Maker = "", Part = ""; public ulong Bytes, Mhz;
+    public string Loc = "", Type = "", Form = "", Maker = "", Part = "", Timing = ""; public ulong Bytes, Mhz;
     public int Fix;   // 0 = no se puede saber, 1 = reemplazable (módulo en ranura), 2 = soldada a la placa
     public string FixText { get { return Fix == 2 ? "Soldada" : Fix == 1 ? "Reemplazable" : ""; } }
     public string FixLong { get { return Fix == 2 ? "Soldada a la placa (no se puede cambiar)" : Fix == 1 ? "Reemplazable (módulo en ranura)" : "No determinado"; } }
@@ -110,6 +110,7 @@ namespace CajaGigaTech
                 i++;
                 add(RM, "Módulo " + i + " (" + m.Loc + ")", Collector.Gb(m.Bytes) + (m.Type != "" ? "  " + m.Type : "") + (m.Form != "" ? "  " + m.Form : "") + (m.Mhz > 0 ? "  " + m.Mhz + " MHz" : ""));
                 add(RM, "     tipo de montaje", m.FixLong);
+                add(RM, "     tiempos del módulo", m.Timing);
                 add(RM, "     fabricante / parte", (m.Maker + " " + m.Part).Trim());
             }
 
@@ -206,7 +207,7 @@ namespace CajaGigaTech
 
         public static string BoardMaker = "", BoardModel = "", SysMaker = "", SysModel = "", BiosVer = "";
 
-        public static List<Item> Collect() { return Read().ToItems(); }
+        public static List<Item> Collect() { var h = Read(); try { SensorEngine.RamTimings(h.Mods); } catch { } return h.ToItems(); }
 
         public static HwInfo Read()
         {
@@ -505,7 +506,7 @@ namespace CajaGigaTech
             var rm = new List<Row>();
             if (h.Channel.IndexOf('(') > 0) add(rm, "Modo de canal", h.Channel.Replace("ACTIVO", "activo"));
             int i = 0;
-            foreach (var m in h.Mods) { i++; add(rm, "Módulo " + i, Join(" · ", Join(" ", m.Maker, m.Part), m.FixText)); }
+            foreach (var m in h.Mods) { i++; add(rm, "Módulo " + i, Join(" · ", Join(" ", m.Maker, m.Part), m.Timing, m.FixText)); }
             cards.Add(new Card
             {
                 Glyph = "", Title = "Memoria RAM", Col = 1,
@@ -830,8 +831,12 @@ namespace CajaGigaTech
                 UI(delegate
                 {
                     if (r == null) { status.Text = "No se pudo leer: " + err; return; }
-                    info = r; view.SetInfo(r); status.Text = Hint;
+                    info = r; view.SetInfo(r); status.Text = PawnIo.Ready ? "Leyendo los tiempos de la RAM…" : Hint;
                 });
+                // los tiempos (CL) tardan unos segundos: se agregan cuando ya se ve todo lo demás. Solo si ya está el driver PawnIO
+                if (r == null || !PawnIo.Ready) return;
+                try { SensorEngine.RamTimings(r.Mods); } catch { }
+                UI(delegate { if (info != r) return; if (r.Mods.Any(m => m.Timing != "")) view.SetInfo(r); status.Text = Hint; });
             });
             th.IsBackground = true; th.Start();
         }

@@ -337,20 +337,25 @@ namespace CajaGigaTech
     }
 
     // ============================================================ LIMITE DE CPU (cargador debil, plan de energia, nucleos)
-    // No lee los registros internos del CPU (MSR): eso solo lo hacen herramientas con driver propio, como ThrottleStop.
-    // En vez de eso, MIDE el techo real de velocidad bajo carga con el contador "% Processor Performance" de Windows
+    // Con el driver PawnIO (ver Tools_Sensores.cs) lee además temperatura, MHz y vatios, y permite la prueba larga con la causa probable.
+    // Sin él, MIDE el techo real de velocidad bajo carga con el contador "% Processor Performance" de Windows
     // (el mismo dato que usa el Administrador de tareas) y deja comparar ese techo entre dos cargadores: si el equipo
     // rinde claramente mas con uno que con otro, confirma con certeza que el cargador debil era el limitante. Es el
     // mismo metodo que usa un tecnico a mano, con numeros en vez de "se siente mas rapido".
     class CpuLimitForm : ActionForm
     {
         const string SubProc = "SUB_PROCESSOR";
-        double? ultimaMedicion; string ultimoRotulo;
+        double? ultimaMedicion; string ultimoRotulo; Verdict ultimaLarga; List<Item> datosLarga; volatile bool detener; Button bStop;
 
-        public CpuLimitForm() : base("Límite de CPU", "Mide si un cargador débil, el plan de energía o los núcleos limitan la velocidad", 1000, 760, 230)
+        class Medida { public double Pct; public double? Temp, Watts, Mhz; public string Extra() { return (Temp.HasValue ? "  ·  " + Temp.Value.ToString("0") + " °C" : "") + (Mhz.HasValue ? "  ·  " + Mhz.Value.ToString("0") + " MHz" : "") + (Watts.HasValue ? "  ·  " + Watts.Value.ToString("0") + " W" : ""); } }
+
+        public CpuLimitForm() : base("Límite de CPU", "Mide si el calor, un cargador débil o el plan de energía limitan la velocidad", 1000, 760, 230)
         {
             StateProvider = State; VerdictProvider = Judge; BusyLine = "Leyendo el procesador y el plan de energía";
             AddAction("Medir el techo real ahora (5 s de carga)", delegate (Action<string> l) { Medir(l, null); }, null, true, 230);
+            AddAction("Prueba larga con temperatura (3 min)", PruebaLarga, "Pone el procesador al 100 % durante 3 minutos con una carga pesada y vigila temperatura, velocidad y vatios.\n\nSe detiene sola si se acerca al límite de temperatura. Guarda antes lo que tengas abierto.\n\n¿Empezar?", false, 230);
+            bStop = AddStop("Detener la prueba", delegate { detener = true; });
+            FormClosed += delegate { detener = true; };
             AddAction("Comparar con otro cargador", delegate (Action<string> l) { Comparar(l); },
                 "Mide con el cargador actual, te pide cambiarlo y mide otra vez con el otro, para comparar los dos resultados.", false, 220);
             AddAction("Plan: Alto rendimiento + estado máximo 100 %", delegate (Action<string> l)
@@ -370,7 +375,7 @@ namespace CajaGigaTech
 
         // Pone a trabajar todos los hilos logicos un rato y mide, con el contador de Windows, que porcentaje de su
         // velocidad maxima alcanza el CPU durante esa carga. Es el mismo numero que muestra el Administrador de tareas.
-        static double MedirTecho(Action<string> l, int segundos)
+        static Medida MedirTecho(Action<string> l, int segundos)
         {
             bool stop = false;
             var hilos = new List<Thread>();
@@ -383,30 +388,117 @@ namespace CajaGigaTech
                 });
                 th.IsBackground = true; th.Priority = ThreadPriority.Normal; th.Start(); hilos.Add(th);
             }
+            var sen = AbrirSensores(); var r = new Medida();
             try
             {
                 using (var pc = new PerformanceCounter("Processor Information", "% Processor Performance", "_Total"))
                 {
                     pc.NextValue(); Thread.Sleep(400);     // el primer valor de un contador de tasa siempre es 0: se descarta
-                    double max = 0; var muestras = new List<double>();
+                    double max = 0;
                     int pasos = Math.Max(3, segundos * 2);
                     for (int i = 0; i < pasos; i++)
                     {
-                        Thread.Sleep(500); double v = pc.NextValue(); muestras.Add(v); if (v > max) max = v;
-                        if (l != null) l("  midiendo… " + v.ToString("0") + " %");
+                        Thread.Sleep(500); double v = pc.NextValue(); if (v > max) max = v;
+                        var s = Leer(sen); if (s != null && s.Cpu.HasValue) { r.Temp = Math.Max(r.Temp ?? 0, s.Cpu.Value); r.Mhz = s.CpuMhz ?? r.Mhz; r.Watts = s.CpuWatts ?? r.Watts; }
+                        if (l != null) l("  midiendo… " + v.ToString("0") + " %" + (s == null ? "" : new Medida { Temp = s.Cpu, Mhz = s.CpuMhz, Watts = s.CpuWatts }.Extra()));
                     }
-                    return max;
+                    r.Pct = max; return r;
                 }
             }
-            finally { stop = true; foreach (var th in hilos) th.Join(1500); }
+            finally { stop = true; foreach (var th in hilos) th.Join(1500); if (sen != null) sen.Dispose(); }
+        }
+
+        // Sensores del procesador; null si falta el driver o no cargan (la medición sigue sin ellos)
+        static SensorEngine AbrirSensores()
+        {
+            if (!PawnIo.Ready) return null;
+            try { SensorLibs.Init(); var e = new SensorEngine(); e.Open(true); return e; } catch { return null; }
+        }
+        static SensorSnap Leer(SensorEngine e) { if (e == null) return null; try { return e.Read(); } catch { return null; } }
+
+        // Carga pesada: multiplicaciones y sumas vectoriales con lectura de memoria. En un i7-7700 gasta 79 W; la raíz cuadrada de la medición corta, 46 W.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static double Quemar(Func<bool> seguir)
+        {
+            int n = System.Numerics.Vector<double>.Count; var b = new double[2048]; for (int i = 0; i < b.Length; i++) b[i] = 1 + i * 1e-6;
+            var m = new System.Numerics.Vector<double>(0.9999); var a0 = new System.Numerics.Vector<double>(1e-4); var a1 = a0; var a2 = a0; var a3 = a0; var a4 = a0; var a5 = a0; var a6 = a0; var a7 = a0; int lim = b.Length - 8 * n;
+            while (seguir())
+                for (int r = 0; r < 200; r++)
+                    for (int i = 0; i <= lim; i += 8 * n)
+                    {
+                        a0 = a0 * m + new System.Numerics.Vector<double>(b, i); a1 = a1 * m + new System.Numerics.Vector<double>(b, i + n); a2 = a2 * m + new System.Numerics.Vector<double>(b, i + 2 * n); a3 = a3 * m + new System.Numerics.Vector<double>(b, i + 3 * n);
+                        a4 = a4 * m + new System.Numerics.Vector<double>(b, i + 4 * n); a5 = a5 * m + new System.Numerics.Vector<double>(b, i + 5 * n); a6 = a6 * m + new System.Numerics.Vector<double>(b, i + 6 * n); a7 = a7 * m + new System.Numerics.Vector<double>(b, i + 7 * n);
+                    }
+            return (a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7)[0];      // se usa el resultado para que el compilador no elimine el cálculo
+        }
+
+        int segundosLarga = 180;
+        void PruebaLarga(Action<string> l)
+        {
+            if (!PawnIo.Ready) { Result("Falta el driver de sensores", "Sin leer la temperatura no es seguro cargar el equipo 3 minutos.\n\nInstálalo en Sistema > Temperaturas y pila y vuelve a intentarlo.", false); return; }
+            var sen = AbrirSensores(); if (sen == null) { Result("No se pudieron abrir los sensores", "La prueba larga no se hizo.", false); return; }
+            bool fin = false; var hilos = new List<Thread>(); detener = false;
+            try
+            {
+                sen.Read(); Thread.Sleep(500); var s = sen.Read();
+                if (!s.Cpu.HasValue) { Result("Este equipo no informa la temperatura", "Sin ese dato no es seguro cargarlo 3 minutos. La medición de 5 segundos sí funciona.", false); return; }
+                double tope = Math.Min(97, (s.CpuLimit ?? 100) - 3), inicio = s.Cpu.Value, maxT = inicio, maxW = 0; bool calor = false; int seg = 0, sinDato = 0;
+                var pct = new List<double>(); var mhz = new List<double>();
+                l("Antes de empezar: " + inicio.ToString("0") + " °C. Se detiene sola a los " + tope.ToString("0") + " °C.");
+                for (int i = 0; i < Environment.ProcessorCount; i++) { var th = new Thread(delegate () { Quemar(delegate { return !Volatile.Read(ref fin); }); }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }; th.Start(); hilos.Add(th); }
+                UI(delegate { bStop.Enabled = true; });
+                using (var pc = new PerformanceCounter("Processor Information", "% Processor Performance", "_Total"))
+                {
+                    pc.NextValue(); var reloj = Stopwatch.StartNew();
+                    while (!detener && reloj.Elapsed.TotalSeconds < segundosLarga)
+                    {
+                        Thread.Sleep(1000); seg = (int)reloj.Elapsed.TotalSeconds; double v = pc.NextValue(); pct.Add(v); s = Leer(sen);
+                        if (s == null || !s.Cpu.HasValue) { if (++sinDato >= 3) { Result("Se perdió la lectura de temperatura", "La prueba se detuvo por seguridad.", false); return; } continue; }
+                        sinDato = 0; double t = s.Cpu.Value; maxT = Math.Max(maxT, t); maxW = Math.Max(maxW, s.CpuWatts ?? 0); if (s.CpuMhz.HasValue) mhz.Add(s.CpuMhz.Value);
+                        string ex = new Medida { Mhz = s.CpuMhz, Watts = s.CpuWatts }.Extra();
+                        if (pct.Count % 10 == 0) l("  " + seg + " s  ·  " + t.ToString("0") + " °C" + ex + "  ·  velocidad " + v.ToString("0") + " %");
+                        Brand.Percent(this, Math.Min(99, seg * 100 / segundosLarga));
+                        UI(delegate { banner.Busy(t.ToString("0") + " °C", "Prueba en curso: " + seg + " de " + segundosLarga + " s" + ex, "Máxima hasta ahora: " + maxT.ToString("0") + " °C  ·  se detiene sola a los " + tope.ToString("0") + " °C"); });
+                        if (t >= tope) { calor = true; break; }
+                    }
+                }
+                Volatile.Write(ref fin, true);
+                if (pct.Count < 5) { l("Prueba detenida antes de tener datos."); Result("Prueba detenida", "No alcanzó a medir.", false); return; }
+                double antes = pct.Skip(2).Take(10).Average(), final = pct.Skip(Math.Max(0, pct.Count - 20)).Average(); var ps = SystemInformation.PowerStatus;
+                bool laptop = ps.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery && ps.BatteryChargeStatus != BatteryChargeStatus.Unknown;
+                ultimaLarga = Diagnosticar(antes, final, maxT, tope + 3, calor, seg, seg < segundosLarga - 2, Sys.PowercfgAcPercent(Sys.Out("powercfg.exe", "/q SCHEME_CURRENT " + SubProc + " PROCTHROTTLEMAX")), laptop, laptop && ps.PowerLineStatus != PowerLineStatus.Online);
+                const string S = "Prueba larga"; datosLarga = new List<Item> { new Item(S, "Duración", seg + " s"), new Item(S, "Temperatura", "de " + inicio.ToString("0") + " a " + maxT.ToString("0") + " °C (máx.)"), new Item(S, "Velocidad", "al inicio " + antes.ToString("0") + " %, al final " + final.ToString("0") + " % de la base") };
+                if (mhz.Count > 0) datosLarga.Add(new Item(S, "Frecuencia al final", mhz.Skip(Math.Max(0, mhz.Count - 20)).Average().ToString("0") + " MHz"));
+                if (maxW > 0) datosLarga.Add(new Item(S, "Consumo máximo", maxW.ToString("0") + " W"));
+                foreach (var it in datosLarga) l(it.Label + ": " + it.Value);
+                Result(ultimaLarga.Title, ultimaLarga.Line + (ultimaLarga.Hint != "" ? "\n\n" + ultimaLarga.Hint : ""), ultimaLarga.Kind == 1);
+            }
+            finally { Volatile.Write(ref fin, true); foreach (var th in hilos) th.Join(1500); sen.Dispose(); Brand.Percent(this, -1); UI(delegate { bStop.Enabled = false; }); }
+        }
+
+        // Causa probable. antes / final = % de la velocidad base al inicio y al final. Por encima de 100 es turbo: que baje hasta la base es normal;
+        // por debajo de la base (menos de 90 %) algo lo está frenando. limite = temperatura a la que el procesador se protege.
+        static Verdict Diagnosticar(double antes, double final, double maxT, double limite, bool calor, int seg, bool incompleta, int planMax, bool laptop, bool enBateria)
+        {
+            const string Q = "¿Aguanta la carga?"; const string Limpiar = "Revisa polvo, ventilador, disipador y pasta térmica; luego repite la prueba para comparar";
+            string t = maxT.ToString("0") + " °C", v = final.ToString("0") + " %"; bool caliente = maxT >= limite - 7, lenta = final < 90;
+            if (calor) return new Verdict(3, "Se calienta demasiado", "Llegó a " + t + " en " + seg + " s y la prueba se detuvo", Limpiar, Q, "NO");
+            if (lenta && caliente) return new Verdict(3, "Frenado por calor", "Con " + t + " baja al " + v + " de su velocidad base", Limpiar, Q, "NO");
+            if (lenta && enBateria) return new Verdict(2, "Limitado en batería", "Se queda en el " + v + " de su velocidad base", "Conecta el cargador y repite la prueba", Q, "NO");
+            if (lenta && planMax >= 0 && planMax < 100) return new Verdict(2, "Limitado por el plan", "El plan de energía no deja pasar del " + planMax + " %", "Usa «Plan: Alto rendimiento + estado máximo 100 %»", Q, "NO");
+            if (lenta) return new Verdict(2, "Limitado por energía", "Está a " + t + " pero se queda en el " + v + " de su velocidad base", laptop ? "Lo más probable es el cargador: usa «Comparar con otro cargador»" : "Lo más probable es un límite de energía de la placa o la BIOS", Q, "NO");
+            if (caliente) return new Verdict(2, "Aguanta, pero muy caliente", "Mantiene la velocidad, pero llega a " + t, Limpiar, Q, "CASI");
+            if (incompleta) return new Verdict(0, "Prueba incompleta", "Se detuvo a los " + seg + " s: hasta ahí todo iba bien", "Máxima: " + t, "", "");
+            return new Verdict(1, "Aguanta bien", "Máxima de " + t + " y mantiene la velocidad (" + v + " de la base)", antes - final > 15 ? "Empezó al " + antes.ToString("0") + " %: es normal que el turbo baje tras unos segundos" : "", Q, "SÍ");
         }
 
         void Medir(Action<string> l, string etiqueta)
         {
             l("Cargando los " + Environment.ProcessorCount + " hilos durante 5 s y midiendo con el contador de Windows…");
-            double v = MedirTecho(l, 5);
-            ultimaMedicion = v; ultimoRotulo = etiqueta;
-            l("Techo alcanzado" + (etiqueta != null ? " (" + etiqueta + ")" : "") + ": " + v.ToString("0") + " % de la velocidad máxima.");
+            var md = MedirTecho(l, 5); double v = md.Pct;
+            ultimaMedicion = v; ultimoRotulo = etiqueta; ultimaLarga = null;
+            l("Techo alcanzado" + (etiqueta != null ? " (" + etiqueta + ")" : "") + ": " + v.ToString("0") + " % de la velocidad máxima" + md.Extra() + ".");
+            if (v < 60 && md.Temp >= 90) l("Estaba a " + md.Temp.Value.ToString("0") + " °C: lo más probable es el calor. Confírmalo con la prueba larga.");
             if (v < 60) l("Es bajo: puede ser un límite de energía del cargador/firmware, el plan de energía, o temperatura. Sigue con «Comparar con otro cargador» si sospechas del cargador.");
             if (v >= 95)
             {
@@ -419,23 +511,23 @@ namespace CajaGigaTech
         void Comparar(Action<string> l)
         {
             l("Paso 1 de 2: con el cargador que tiene puesto ahora.");
-            double a = MedirTecho(l, 5);
-            l("Techo con el cargador actual: " + a.ToString("0") + " %.");
+            var ma = MedirTecho(l, 5); double a = ma.Pct;
+            l("Techo con el cargador actual: " + a.ToString("0") + " %" + ma.Extra() + ".");
             bool ok = (bool)Invoke(new Func<bool>(delegate
             {
                 return GigaBox.Show(this, "Cambia ahora al otro cargador (o al original) y espera unos segundos a que el equipo lo reconozca.\n\nPulsa Aceptar cuando ya esté conectado.", "Comparar con otro cargador", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
             }));
             if (!ok) { l("Cancelado."); return; }
             l("Paso 2 de 2: con el otro cargador.");
-            double b = MedirTecho(l, 5);
-            l("Techo con el otro cargador: " + b.ToString("0") + " %.");
+            var mb = MedirTecho(l, 5); double b = mb.Pct;
+            l("Techo con el otro cargador: " + b.ToString("0") + " %" + mb.Extra() + ".");
             double dif = b - a;
             l("—");
             l("Cargador 1 (el de antes): " + a.ToString("0") + " %    ·    Cargador 2 (el de ahora): " + b.ToString("0") + " %");
             if (Math.Abs(dif) < 12) l("✔ Resultado: casi igual con los dos. El cargador NO parece ser la causa; revisa el plan de energía, los núcleos, el polvo o la pasta térmica.");
             else if (dif > 0) l("⚠ Resultado: con el cargador de ahora el CPU llega " + dif.ToString("0") + " puntos más alto. CONFIRMADO: el cargador anterior limitaba al CPU. Usa siempre un cargador del vataje original (o mayor) de este equipo.");
             else l("⚠ Resultado: con el cargador de ahora el CPU rinde " + (-dif).ToString("0") + " puntos MENOS. Ese cargador nuevo es el que está limitando: vuelve al anterior o usa uno del vataje original.");
-            ultimaMedicion = b; ultimoRotulo = "última comparación";
+            ultimaMedicion = b; ultimoRotulo = "última comparación"; ultimaLarga = null;
         }
 
         List<Item> State()
@@ -455,6 +547,7 @@ namespace CajaGigaTech
             r.Add(new Item("Plan de energía", "Estado máximo (corriente)", acMax < 0 ? "no se pudo leer" : acMax + " %" + (acMax < 100 ? "  ⚠ limita la velocidad" : "  ✔")));
             int acCores = Sys.PowercfgAcPercent(Sys.Out("powercfg.exe", "/q SCHEME_CURRENT " + SubProc + " CPMINCORES"));
             r.Add(new Item("Plan de energía", "Núcleos mínimos (corriente)", acCores < 0 ? "oculto por Windows (usa «Desbloquear núcleos»)" : acCores + " %"));
+            if (datosLarga != null) r.InsertRange(0, datosLarga);
             if (ultimaMedicion.HasValue) r.Add(new Item("Última medición", ultimoRotulo ?? "Techo alcanzado", ultimaMedicion.Value.ToString("0") + " % de la velocidad máxima"));
             r.Add(new Item("Qué hacer", "Cargador débil sospechoso", "usa «Comparar con otro cargador» con uno original o del mismo vataje."));
             r.Add(new Item("Qué hacer", "Sin cargador de repuesto", "compara los vatios de la etiqueta del cargador con los que pide la placa o el manual del equipo."));
@@ -464,6 +557,7 @@ namespace CajaGigaTech
         // ¿El CPU va a toda velocidad? Manda la última medición; sin ella, solo se puede avisar del plan de energía
         Verdict Judge(List<Item> r)
         {
+            if (ultimaLarga != null) return ultimaLarga;
             const string Q = "¿Velocidad completa?";
             var plan = r.FirstOrDefault(x => x.Label == "Estado máximo (corriente)"); bool planLimit = plan != null && plan.Value.Contains("⚠");
             var src = r.FirstOrDefault(x => x.Label == "Fuente"); bool bat = src != null && src.Value.Contains("batería");
