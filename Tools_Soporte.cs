@@ -217,7 +217,69 @@ namespace CajaGigaTech
             if (!Test)
                 foreach (string pn in new[] { "MusNotifyIcon", "MusNotification", "MusNotificationUx" })
                     foreach (var p in Process.GetProcessesByName(pn)) try { p.Kill(); } catch { } finally { p.Dispose(); }
+            Toasts(false);
             l("Sin icono de Windows Update junto a la hora ni avisos de actualizaciones pendientes.");
+        }
+
+        // Notificaciones de Windows Update («Necesitas algunas actualizaciones»): van por usuario, igual que en Configuración > Notificaciones.
+        // La Caja corre como administrador, que puede ser otra cuenta: se cambian las de todos los usuarios con sesión abierta.
+        const string Toast = @"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Windows.SystemToast.WindowsUpdate.Notification";
+        static List<string> UserSids()
+        {
+            return Registry.Users.GetSubKeyNames().Where(x => (x.StartsWith("S-1-5-21-") || x.StartsWith("S-1-12-1-")) && !x.EndsWith("_Classes")).ToList();
+        }
+        static void ToastKey(RegistryKey root, string path, bool on)
+        {
+            if (on) { using (var k = root.OpenSubKey(path, true)) if (k != null) k.DeleteValue("Enabled", false); }
+            else using (var k = root.CreateSubKey(path)) k.SetValue("Enabled", 0, RegistryValueKind.DWord);
+        }
+        static void Toasts(bool on)
+        {
+            if (Test) { ToastKey(Hive, P(Toast), on); return; }
+            foreach (string sid in UserSids()) try { ToastKey(Registry.Users, sid + @"\" + Toast, on); } catch { }
+        }
+        static bool ToastOff(RegistryKey root, string path)
+        {
+            try { using (var k = root.OpenSubKey(path)) return k != null && Is(k.GetValue("Enabled"), 0); } catch { return false; }
+        }
+        static bool Is(object v, int n) { try { return v != null && Convert.ToInt32(v) == n; } catch { return false; } }
+
+        public static bool NoticesHidden()
+        {
+            return Is(Get(UX, "TrayIconVisibility"), 0) && Is(Get(Pol, "SetUpdateNotificationLevel"), 1) && Is(Get(Pol, "UpdateNotificationLevel"), 2)
+                && (Test ? ToastOff(Hive, P(Toast)) : UserSids().All(x => ToastOff(Registry.Users, x + @"\" + Toast)));
+        }
+
+        static bool Future(object v, out DateTime d)
+        {
+            return DateTime.TryParse(Convert.ToString(v), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out d) && d > DateTime.UtcNow;
+        }
+        // La pausa quedó solo en la clave equivocada (Caja 1.22.2 o anterior): Windows no la está respetando
+        static bool PauseLost() { DateTime d; return ActiveDays() == 0 && Future(Get(UXViejo, "PauseUpdatesExpiryTime"), out d); }
+
+        // Qué le falta a una postergación hecha con una Caja anterior ("" = nada). Una pausa corta puesta desde Configuración no cuenta.
+        public static string Incomplete()
+        {
+            if (PauseLost()) return "La hizo una Caja antigua y Windows no respeta la pausa";
+            bool ours = Is(Get(PolAU, "NoAutoUpdate"), 1) || (ActiveDays() > 0 && Is(Get(PolAU, "AUOptions"), 2));
+            return ours && !NoticesHidden() ? "Windows todavía puede avisar de actualizaciones pendientes" : "";
+        }
+
+        // Completa lo que falta sin cambiar el modo ni el plazo que ya tenía el equipo
+        public static void Repair(Action<string> l)
+        {
+            if (PauseLost())
+            {
+                using (var o = Hive.OpenSubKey(P(UXViejo))) using (var k = Hive.CreateSubKey(P(UX)))
+                {
+                    foreach (string n in UxValues) { object v = o.GetValue(n); if (v != null && n != "TrayIconVisibility") k.SetValue(n, v, o.GetValueKind(n)); }
+                    k.SetValue("PauseFeatureUpdates", 1, RegistryValueKind.DWord); k.SetValue("PauseQualityUpdates", 1, RegistryValueKind.DWord);
+                }
+                DateTime d; Future(Get(UX, "PauseUpdatesExpiryTime"), out d);
+                l("✔ Pausa puesta donde Windows la lee, con el mismo plazo: hasta el " + d.ToLocalTime().ToString("dd/MM/yyyy") + ".");
+            }
+            try { Hive.DeleteSubKeyTree(P(UXViejo), false); } catch { }
+            Silence(l);
         }
         static readonly string[] AuValues = { "NoAutoRebootWithLoggedOnUsers", "AUOptions" };      // NoAutoUpdate lo gestiona el bloqueo total
 
@@ -285,6 +347,7 @@ namespace CajaGigaTech
             };
             del(UX, UxValues); del(Pol, PolValues); del(PolAU, AuValues);
             if (!Test) try { Registry.LocalMachine.DeleteSubKeyTree(UXViejo, false); } catch { }
+            Toasts(true);
             l("Postergación quitada: pausa, aplazamientos, versión fijada, modo «avisar» y avisos ocultos.");
             if (!Test) Sys.Run("schtasks.exe", "/Change /TN \"" + RebootTask + "\" /Enable", null, 30000, false);
         }
@@ -329,8 +392,7 @@ namespace CajaGigaTech
             r.Add(new Item("Postergación", "Drivers por Windows Update", sinDrv ? "✔ excluidos" : "permitidos"));
             object so = Get(DrvSearch, "SearchOrderConfig");
             r.Add(new Item("Postergación", "Buscar drivers al conectar un dispositivo", so != null && Convert.ToInt32(so) == 0 ? "no" : "sí"));
-            object ti = Get(UX, "TrayIconVisibility"), un = Get(Pol, "UpdateNotificationLevel");
-            r.Add(new Item("Postergación", "Icono junto a la hora y avisos", (ti != null && Convert.ToInt32(ti) == 0) || (un != null && Convert.ToInt32(un) == 2) ? "✔ ocultos" : "visibles"));
+            r.Add(new Item("Postergación", "Icono junto a la hora y avisos", NoticesHidden() ? "✔ ocultos" : Incomplete() != "" ? "⚠ visibles" : "visibles"));
             return r;
         }
     }
@@ -343,7 +405,14 @@ namespace CajaGigaTech
 
         public UpdateControlForm() : base("Control de Windows Update", "Pospone las actualizaciones automáticas por meses o años", 900, 640, 270)
         {
-            StateProvider = State;
+            StateProvider = State; VerdictProvider = Judge; BusyLine = "Leyendo la postergación y los servicios";
+            bFix = AddAction("Corregir la postergación", delegate (Action<string> l)
+            {
+                WuPolicy.Repair(l);
+                string falta = WuPolicy.Incomplete();
+                if (falta != "") l("✖ No se pudo completar: " + falta); else l("Listo. No hace falta reiniciar.");
+            }, null, true, 210);
+            bFix.Visible = false;     // solo aparece si a la postergación le falta algo (Judge)
             var bDrv = AddAction("Solo drivers", delegate (Action<string> l)
             {
                 foreach (string s in SvcsBloqueo) if (SvcDisabled(s)) SvcOn(s, false, l);     // si venía de un bloqueo total
@@ -362,7 +431,7 @@ namespace CajaGigaTech
             };
             plazo("Postergar 1 año", 365, true); plazo("Postergar 5 años", 1825, true); plazo("Postergar 10 años", 3650, true);
             var bNone = AddAction("Quitar la postergación", delegate (Action<string> l) { WuPolicy.Remove(l); l("Listo."); }, null, false, 200);
-            Current(bNone, delegate { return WuPolicy.ActiveDays() == 0 && !Blocked() && !WuPolicy.IsDriversOnly(); });
+            Current(bNone, delegate { return WuPolicy.ActiveDays() == 0 && !Blocked() && !WuPolicy.IsDriversOnly() && WuPolicy.Incomplete() == ""; });
             var bBlock = AddAction("Bloqueo total (apaga los servicios)", delegate (Action<string> l)
             {
                 foreach (string s in SvcsBloqueo) SvcOff(s, l);
@@ -486,6 +555,18 @@ namespace CajaGigaTech
         {
             try { foreach (ManagementObject m in new ManagementObjectSearcher("SELECT StartMode FROM Win32_Service WHERE Name='wuauserv'").Get()) return Convert.ToString(m["StartMode"]) == "Disabled"; } catch { }
             return false;
+        }
+
+        Button bFix;
+        Verdict Judge(List<Item> items)
+        {
+            string falta = WuPolicy.Incomplete();
+            UI(delegate { bFix.Visible = falta != ""; });
+            if (falta != "") return new Verdict(2, "Postergación incompleta", falta, "Pulsa «Corregir la postergación»: conserva el modo y el plazo que ya tenía el equipo.", "", "");
+            if (Blocked()) return new Verdict(1, "Bloqueo total", "Los servicios de Windows Update están apagados", "Para volver a actualizar, pulsa «Reactivar todo».", "", "");
+            if (WuPolicy.IsDriversOnly()) return new Verdict(1, "Solo drivers", "Windows no se actualiza solo, pero los drivers sí llegan", "", "", "");
+            if (WuPolicy.ActiveDays() > 0) return new Verdict(1, "Actualizaciones en pausa", items.Where(x => x.Label == "Pausada hasta").Select(x => "Hasta el " + x.Value.Replace("✔ ", "")).FirstOrDefault(), "Conviene instalar los parches de seguridad a mano de vez en cuando.", "", "");
+            return new Verdict(0, "Sin postergación", "Windows se actualiza por su cuenta", "", "", "");
         }
 
         List<Item> State()

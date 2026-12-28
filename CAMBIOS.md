@@ -2,6 +2,11 @@
 
 La versión se define en `AppInfo.Version` (Program.cs) y se muestra arriba a la derecha de cada ventana.
 
+## 1.35.1
+- **Control de Windows Update: ya no sale «Necesitas algunas actualizaciones».** Al postergar, dejar solo drivers o bloquear, la Caja apaga también las notificaciones de Windows Update de los usuarios con sesión abierta. «Quitar la postergación» y «Reactivar todo» las vuelven a mostrar.
+- **Control de Windows Update: avisa si la postergación quedó incompleta.** Pasa en equipos postergados con una Caja anterior, donde Windows seguía avisando o no respetaba la pausa. Aparece un aviso arriba y el botón **«Corregir la postergación»**, que completa lo que falta y conserva el modo y el plazo del equipo.
+- Control de Windows Update: arriba se ve de un vistazo cómo está el equipo (en pausa y hasta cuándo, solo drivers, bloqueo total o sin postergación).
+
 ## 1.35.0
 - **Límite de CPU: prueba larga de 3 minutos que dice qué frena al procesador.** Lo pone al 100 % con una carga pesada y muestra en vivo temperatura, velocidad y vatios. Al final da la causa más probable: calor, cargador o límite de energía, plan de Windows, o que aguanta bien. Se detiene sola antes del límite de temperatura y también a mano. Necesita el driver PawnIO (se instala desde «Temperaturas y pila»). La medición de 5 segundos y la comparación de cargadores muestran también esos datos.
 - **Temperaturas y pila: batería de la laptop.** Cuánta capacidad conserva frente a la de fábrica, ciclos y estado de carga.
